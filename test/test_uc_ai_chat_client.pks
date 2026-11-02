@@ -90,5 +90,19 @@ create or replace package test_uc_ai_chat_client as
   --%test(clean_message_text removes control characters)
   procedure test_clean_message_text;
 
+  -- ---- built-in tools -----------------------------------------------------------
+
+  --%test(the four built-in tools are registered as active client tools with the schema)
+  procedure test_builtins_registered_as_client;
+
+  --%test(registering the built-in tools again keeps the rows and their ids)
+  procedure test_builtins_reregister_idempotent;
+
+  --%test(no built-in tool is offered outside an enabled turn)
+  procedure test_builtins_hidden_outside_turn;
+
+  --%test(every built-in tool rejects a bad call with a rejected result)
+  procedure test_builtins_reject_bad_input;
+
 end test_uc_ai_chat_client;
 /

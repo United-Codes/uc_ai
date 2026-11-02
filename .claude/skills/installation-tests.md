@@ -55,7 +55,7 @@ Expected counts for UC_AI* objects (verified against a fresh v26.4 install):
 | FUNCTION | 1 | `UC_AI_GET_KEY` |
 | INDEX | 31 | all named `UC_AI%`; none system-generated |
 
-A fresh install also creates one tool row: `select count(*) from uc_ai_tools where code = 'MEMORY'` must return 1 (from `src/post-scripts/register_memory_tool.sql`).
+A fresh install also creates one tool row: `select count(*) from uc_ai_tools where code = 'MEMORY'` must return 1 (from `src/post-scripts/register_memory_tool.sql`). It creates four client tool rows too: `select count(*) from uc_ai_tools where execution_target = 'client' and code like 'apex\_%' escape '\'` must return 4 (from `src/post-scripts/register_client_tools.sql`).
 
 A tool row that exists is not a tool that runs. Also call the registered handler
 through the tool layer, because that is what binds the arguments:

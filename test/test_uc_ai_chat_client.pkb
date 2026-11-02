@@ -753,5 +753,216 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(uc_ai_chat_client.clean_message_text(null)).to_be_null();
   end test_clean_message_text;
 
+  -- ==========================================================================
+  -- Built-in tools
+  -- ==========================================================================
+
+  -- The built-in tools in the tool table, whoever registered them
+  function builtin_rows return pls_integer
+  as
+    l_count pls_integer;
+  begin
+    select count(*)
+      into l_count
+      from uc_ai_tools t
+     where t.code in (uc_ai_chat_client.c_tool_refresh_region, uc_ai_chat_client.c_tool_navigate,
+                      uc_ai_chat_client.c_tool_set_item, uc_ai_chat_client.c_tool_show_message);
+    return l_count;
+  end builtin_rows;
+
+  -- Comma list of the parameter names of a tool, optionally only the required ones
+  function param_names(
+    p_tool_code in varchar2,
+    p_required  in boolean default false
+  ) return varchar2
+  as
+    l_names varchar2(4000 char);
+  begin
+    select listagg(p.name, ',') within group (order by p.name)
+      into l_names
+      from uc_ai_tool_parameters p
+      join uc_ai_tools t on t.id = p.tool_id
+     where t.code = p_tool_code
+       and (not p_required or p.required = 1);
+    return l_names;
+  end param_names;
+
+  -- How many built-in tools the tools array of the current state offers
+  function offered_builtins return pls_integer
+  as
+    l_tools json_array_t;
+    l_count pls_integer := 0;
+  begin
+    l_tools := uc_ai_tools_api.get_tools_array(
+      p_provider     => uc_ai.c_provider_anthropic,
+      p_tool_tags    => apex_t_varchar2('apex_client'),
+      p_enable_tools => true
+    );
+    <<tool_loop>>
+    for i in 0 .. l_tools.get_size - 1 loop
+      if treat(l_tools.get(i) as json_object_t).get_string('name') in (
+           uc_ai_chat_client.c_tool_refresh_region, uc_ai_chat_client.c_tool_navigate,
+           uc_ai_chat_client.c_tool_set_item, uc_ai_chat_client.c_tool_show_message)
+      then
+        l_count := l_count + 1;
+      end if;
+    end loop tool_loop;
+    return l_count;
+  end offered_builtins;
+
+  procedure test_builtins_registered_as_client
+  as
+    l_ok pls_integer;
+  begin
+    uc_ai_chat_client.register_builtin_tools;
+
+    ut.expect(builtin_rows, 'four rows').to_equal(4);
+
+    select count(*)
+      into l_ok
+      from uc_ai_tools t
+     where t.code in (uc_ai_chat_client.c_tool_refresh_region, uc_ai_chat_client.c_tool_navigate,
+                      uc_ai_chat_client.c_tool_set_item, uc_ai_chat_client.c_tool_show_message)
+       and t.execution_target = 'client'
+       and t.code_mode_access = 'direct'
+       and t.active = 1
+       and sys.dbms_lob.substr(t.function_call, 4000, 1) = 'return uc_ai_chat_client.validate_call(''' || t.code || ''', :ARGUMENTS);'
+       and exists (select 1 from uc_ai_tool_tags g where g.tool_id = t.id and g.tag_name = 'apex_client');
+    ut.expect(l_ok, 'client, direct, active, tagged, validator body').to_equal(4);
+
+    ut.expect(param_names(uc_ai_chat_client.c_tool_refresh_region), 'refresh_region params').to_equal('region');
+    ut.expect(param_names(uc_ai_chat_client.c_tool_navigate), 'navigate params').to_equal('page');
+    ut.expect(param_names(uc_ai_chat_client.c_tool_set_item), 'set_item params').to_equal('item,value');
+    ut.expect(param_names(uc_ai_chat_client.c_tool_show_message), 'show_message params').to_equal('text,type');
+    ut.expect(param_names(uc_ai_chat_client.c_tool_show_message, true), 'show_message required').to_equal('text');
+    ut.expect(param_names(uc_ai_chat_client.c_tool_set_item, true), 'set_item required').to_equal('item,value');
+  end test_builtins_registered_as_client;
+
+  procedure test_builtins_reregister_idempotent
+  as
+    l_ids_before varchar2(4000 char);
+    l_ids_after  varchar2(4000 char);
+    l_params_1   varchar2(4000 char);
+    l_params_2   varchar2(4000 char);
+    l_tags_1     pls_integer;
+    l_tags_2     pls_integer;
+
+    function ids return varchar2
+    as
+      l_list varchar2(4000 char);
+    begin
+      select listagg(t.code || '=' || t.id, ',') within group (order by t.code)
+        into l_list
+        from uc_ai_tools t
+       where t.code in (uc_ai_chat_client.c_tool_refresh_region, uc_ai_chat_client.c_tool_navigate,
+                        uc_ai_chat_client.c_tool_set_item, uc_ai_chat_client.c_tool_show_message);
+      return l_list;
+    end ids;
+
+    function tag_count return pls_integer
+    as
+      l_count pls_integer;
+    begin
+      select count(*)
+        into l_count
+        from uc_ai_tool_tags g
+        join uc_ai_tools t on t.id = g.tool_id
+       where t.code in (uc_ai_chat_client.c_tool_refresh_region, uc_ai_chat_client.c_tool_navigate,
+                        uc_ai_chat_client.c_tool_set_item, uc_ai_chat_client.c_tool_show_message);
+      return l_count;
+    end tag_count;
+  begin
+    uc_ai_chat_client.register_builtin_tools;
+    l_ids_before := ids;
+    l_params_1   := param_names('apex_set_item') || '|' || param_names('apex_show_message');
+    l_tags_1     := tag_count;
+
+    uc_ai_chat_client.register_builtin_tools;
+    l_ids_after := ids;
+    l_params_2  := param_names('apex_set_item') || '|' || param_names('apex_show_message');
+    l_tags_2    := tag_count;
+
+    ut.expect(builtin_rows, 'still four rows').to_equal(4);
+    ut.expect(l_ids_after, 'ids unchanged').to_equal(l_ids_before);
+    ut.expect(l_params_2, 'parameters unchanged').to_equal(l_params_1);
+    ut.expect(l_tags_2, 'tags unchanged').to_equal(l_tags_1);
+    ut.expect(l_tags_2, 'one tag per tool').to_equal(4);
+  end test_builtins_reregister_idempotent;
+
+  procedure test_builtins_hidden_outside_turn
+  as
+    l_exec number;
+    l_turn number;
+  begin
+    uc_ai_chat_client.register_builtin_tools;
+
+    ut.expect(offered_builtins, 'no exec context').to_equal(0);
+
+    l_exec := top_exec;
+    ut.expect(offered_builtins, 'exec context, no turn').to_equal(0);
+
+    l_turn := make_turn(gc_session, 'pending', gc_policy_all);
+    ut.expect(offered_builtins, 'turn pending').to_equal(0);
+
+    set_status(l_turn, 'done');
+    ut.expect(offered_builtins, 'turn done').to_equal(0);
+
+    -- a processing turn that enables one tool offers only this tool
+    set_status(l_turn, 'processing');
+    update uc_ai_chat_messages set client_tools = '{"apex_show_message":[]}' where id = l_turn;
+    ut.expect(offered_builtins, 'turn processing, one tool enabled').to_equal(1);
+
+    -- control: a processing turn that enables all four
+    update uc_ai_chat_messages set client_tools = gc_policy_all where id = l_turn;
+    ut.expect(offered_builtins, 'turn processing, all enabled').to_equal(4);
+  end test_builtins_hidden_outside_turn;
+
+  -- The "status" of the result of a call through execute_agent_tool, as the
+  -- provider makes it, or 'raised <sqlcode>'
+  function call_status(
+    p_tool in varchar2,
+    p_args in varchar2
+  ) return varchar2
+  as
+    l_settings uc_ai_settings.t_settings;
+  begin
+    l_settings              := uc_ai_settings.build_from_globals;
+    l_settings.initialized  := true;
+    l_settings.enable_tools := true;
+    l_settings.tool_tags    := apex_t_varchar2('apex_client');
+    return json_value(
+             uc_ai_tools_api.execute_agent_tool(
+               p_tool_code => p_tool,
+               p_arguments => json_object_t.parse(p_args),
+               p_settings  => l_settings
+             ),
+             '$.status');
+  exception
+    when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+      return 'raised ' || sqlcode;
+  end call_status;
+
+  procedure test_builtins_reject_bad_input
+  as
+    l_exec number;
+    l_turn number;
+  begin
+    uc_ai_chat_client.register_builtin_tools;
+    l_exec := top_exec;
+    l_turn := make_turn(gc_session, 'processing', gc_policy_all);
+
+    -- control: a call that the policy allows is queued
+    ut.expect(call_status('apex_refresh_region', '{"region":"orders"}'), 'refresh ok').to_equal('queued');
+    ut.expect(call_status('apex_navigate', '{"page":"orders"}'), 'navigate ok').to_equal('queued');
+    ut.expect(call_status('apex_set_item', '{"item":"P1_NAME","value":"x"}'), 'set_item ok').to_equal('queued');
+    ut.expect(call_status('apex_show_message', '{"text":"Done."}'), 'message ok').to_equal('queued');
+
+    -- one canonical bad input for each tool
+    ut.expect(call_status('apex_refresh_region', '{"region":"secret"}'), 'region not allowed').to_equal('rejected');
+    ut.expect(call_status('apex_navigate', '{"page":"https://example.com/"}'), 'url as page').to_equal('rejected');
+    ut.expect(call_status('apex_set_item', '{"item":"P9_OTHER","value":"x"}'), 'item not allowed').to_equal('rejected');
+    ut.expect(call_status('apex_show_message', '{"text":"ok","type":"warning"}'), 'bad type').to_equal('rejected');
+  end test_builtins_reject_bad_input;
+
 end test_uc_ai_chat_client;
 /

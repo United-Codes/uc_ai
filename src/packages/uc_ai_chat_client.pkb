@@ -12,6 +12,12 @@ create or replace package body uc_ai_chat_client as
   c_type_success constant varchar2(10 char) := 'success';
   c_type_error   constant varchar2(10 char) := 'error';
 
+  -- The same words end every built-in tool description: the model must know the
+  -- limits of a client tool before it calls one.
+  c_client_note constant varchar2(1000 char) :=
+       ' The action runs in the browser of the user after your answer. You get no result.'
+    || ' Only the allowed values work. A rejection lists them. Never pass a URL.';
+
   -- ============================================================================
   -- Small helpers
   -- ============================================================================
@@ -561,6 +567,105 @@ create or replace package body uc_ai_chat_client as
     end if;
     return validate_call(p_tool_code, p_arguments, current_policy);
   end validate_call;
+
+  -- ============================================================================
+  -- Registration of the built-in tools
+  -- ============================================================================
+
+  procedure merge_builtin(
+    p_tool_code   in varchar2,
+    p_description in varchar2,
+    p_json_schema in varchar2
+  )
+  as
+    -- @dblinter ignore(g-2135): merge_tool_from_schema is a function; the tool id it
+    -- returns is of no use to the registration
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code        => p_tool_code,
+      p_description      => p_description || c_client_note,
+      p_function_call    => 'return uc_ai_chat_client.validate_call(''' || p_tool_code || ''', :ARGUMENTS);',
+      p_json_schema      => json_object_t.parse(p_json_schema),
+      p_tags             => apex_t_varchar2('apex_client'),
+      p_code_mode_access => 'direct',
+      p_execution_target => 'client'
+    );
+  end merge_builtin;
+
+  procedure register_builtin_tools
+  as
+  begin
+    merge_builtin(
+      c_tool_refresh_region,
+      'Refreshes one region of the APEX page the user looks at. Pass the static id of the region.',
+      q'[{
+        "type": "object",
+        "properties": {
+          "region": {
+            "type": "string",
+            "description": "Static id of the region to refresh, for example orders."
+          }
+        },
+        "required": ["region"]
+      }]'
+    );
+
+    merge_builtin(
+      c_tool_navigate,
+      'Opens another page of the APEX application. Pass the page id or the page alias.',
+      q'[{
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string",
+            "description": "Page id or page alias, for example 10 or ORDERS. Not a URL."
+          }
+        },
+        "required": ["page"]
+      }]'
+    );
+
+    merge_builtin(
+      c_tool_set_item,
+      'Sets the value of one page item on the APEX page the user looks at.',
+      q'[{
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "Name of the page item, for example P10_CUSTOMER."
+          },
+          "value": {
+            "type": "string",
+            "description": "The new value of the item."
+          }
+        },
+        "required": ["item", "value"]
+      }]'
+    );
+
+    merge_builtin(
+      c_tool_show_message,
+      'Shows a short message to the user on the APEX page.',
+      q'[{
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "The message as plain text, at most 500 characters."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["success", "error"],
+            "description": "Kind of message. The default is success."
+          }
+        },
+        "required": ["text"]
+      }]'
+    );
+  end register_builtin_tools;
 
 end uc_ai_chat_client;
 /

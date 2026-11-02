@@ -54,6 +54,12 @@ as
   -- A client tool that is not a built-in has no check in this package (the result
   -- is null): its own function body validates its arguments.
   --
+  -- REGISTRATION
+  -- register_builtin_tools adds or updates the four built-in tools as client tools
+  -- (tag apex_client). src/post-scripts/register_client_tools.sql calls it on every
+  -- install and upgrade. A tool is offered to the model only in a chat turn whose
+  -- policy enables it (see THE GATE).
+  --
   -- ERROR CODE
   -- -20910  allow_tool / revoke_tool got a wrong tool or value. The code is not
   --         used anywhere else in the repository (checked when this package was
@@ -165,6 +171,14 @@ as
     p_arguments in clob,
     p_policy    in clob
   ) return varchar2;
+
+  /**
+   * Adds or updates the four built-in client tools (apex_refresh_region,
+   * apex_navigate, apex_set_item, apex_show_message). It uses
+   * uc_ai_tools_api.merge_tool_from_schema, so it is safe to call again: the rows
+   * keep their ids. Does not commit.
+   */
+  procedure register_builtin_tools;
 
 end uc_ai_chat_client;
 /
