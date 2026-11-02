@@ -13,9 +13,6 @@ create or replace package body uc_ai_tools_api as
   -- What the model reads when a validator fails: no error text, it could name tables or code
   gc_client_check_failed constant varchar2(200 char) :=
     'The call could not be checked. Do not repeat it.';
-  -- What the model reads when it calls a client tool that the chat turn does not enable (any more)
-  gc_client_not_enabled constant varchar2(200 char) :=
-    'This tool is not enabled in this chat right now.';
 
   -- Programmatic tool-calling (code mode) run context. Set by execute_agent_tool
   -- around a sandboxed run and read by the uc_ai_ptc_api gateway (same session,
@@ -909,39 +906,12 @@ create or replace package body uc_ai_tools_api as
   end is_scheme_authorized;
 
   /*
-   * The two gates of the tool row: the authorization scheme and the server
-   * condition. The scheme runs first: it is cheaper, and a condition does not run
-   * for a user who has no access to the tool.
-   */
-  function passes_row_gates(
-    p_tool_code   in uc_ai_tools.code%type
-  , p_scheme      in uc_ai_tools.authorization_schema%type
-  , p_condition   in clob
-  , p_run_context in clob
-  ) return boolean
-  as
-  begin
-    if p_scheme is not null and not is_scheme_authorized(p_tool_code, p_scheme) then
-      return false;
-    end if;
-
-    if p_condition is not null
-       and sys.dbms_lob.getlength(p_condition) > 0
-       and not evaluate_condition(p_tool_code, p_condition, p_run_context)
-    then
-      return false;
-    end if;
-
-    return true;
-  end passes_row_gates;
-
-  /*
    * The gates of one tool. A client tool (p_execution_target = 'client') needs
-   * more than the two gates of its row: the chat turn that runs now must have
-   * enabled it (uc_ai_chat_client.is_tool_enabled), so it is hidden outside a
-   * chat turn. That check runs first: it is the one that decides if the tool
-   * exists for this turn at all. Then the gates of the row (passes_row_gates).
-   * An unknown execution target hides the tool.
+   * a chat turn that enables it now (uc_ai_chat_client.is_tool_enabled), so it is
+   * hidden outside a chat turn. That check runs first: it decides if the tool
+   * exists for this turn at all. An unknown execution target hides the tool.
+   * Then the two gates of the row: the scheme runs first, because it is cheaper,
+   * and a condition does not run for a user who has no access to the tool.
    */
   function passes_gates(
     p_tool_code        in uc_ai_tools.code%type
@@ -960,12 +930,18 @@ create or replace package body uc_ai_tools_api as
       return false;
     end if;
 
-    return passes_row_gates(
-             p_tool_code   => p_tool_code
-           , p_scheme      => p_scheme
-           , p_condition   => p_condition
-           , p_run_context => p_run_context
-           );
+    if p_scheme is not null and not is_scheme_authorized(p_tool_code, p_scheme) then
+      return false;
+    end if;
+
+    if p_condition is not null
+       and sys.dbms_lob.getlength(p_condition) > 0
+       and not evaluate_condition(p_tool_code, p_condition, p_run_context)
+    then
+      return false;
+    end if;
+
+    return true;
   end passes_gates;
 
 
@@ -1146,6 +1122,109 @@ create or replace package body uc_ai_tools_api as
 
 
   /*
+   * True when the tool belongs to the set this run offered to the model: tools
+   * enabled, tool active, tag filter, code mode access, and the authorization
+   * scheme and server condition. A model can name a tool it was never offered, or
+   * one that a gate has hidden since (a time window that closed, a name from an
+   * earlier turn); the tool list alone is not a permission.
+   *
+   * A client tool also needs a chat turn that enables it now
+   * (uc_ai_chat_client.is_tool_enabled, see passes_gates). That gate can close in
+   * the middle of a turn (the user sends a second message), so a client tool that
+   * was in the tool list can be "not offered" for a later call of the same run.
+   *
+   * The code-mode meta-tool is offered only to a run with tools and code mode on.
+   *
+   * The providers always pass the per-call settings of the run. A caller that
+   * passes none (or a record that is not initialized) does not tell which tools
+   * the run offered, so only the gates of the tool itself apply: active, scheme
+   * and condition. The condition still sees the run context of the record.
+   */
+  function is_tool_offered(
+    p_tool_code in uc_ai_tools.code%type
+  , p_settings  in uc_ai_settings.t_settings
+  ) return boolean
+  as
+    l_known_run    boolean;
+    l_tool_tags    apex_t_varchar2; -- @dbLinter ignore(G-2410) used in SQL
+    l_tag_filter   number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_scheme       uc_ai_tools.authorization_schema%type;
+    l_condition    uc_ai_tools.server_condition%type;
+    l_target       uc_ai_tools.execution_target%type;
+  begin
+    l_known_run := nvl(p_settings.initialized, false);
+
+    if p_tool_code = c_code_mode_tool_code then
+      -- the meta-tool is not a row; a run that did not turn code mode on never offered it
+      return not l_known_run
+             or (nvl(p_settings.enable_tools, false) and nvl(p_settings.enable_programmatic_tools, false));
+    end if;
+
+    if l_known_run and not nvl(p_settings.enable_tools, false) then
+      return false; -- tools are switched off for the run: nothing was offered
+    end if;
+
+    if l_known_run then
+      l_tool_tags := p_settings.tool_tags;
+      if l_tool_tags is not null and l_tool_tags.count > 0 then
+        l_tag_filter := 1;
+      end if;
+      if nvl(p_settings.enable_programmatic_tools, false) then
+        l_programmatic := 1;
+      end if;
+    end if;
+
+    begin
+      select t.authorization_schema, t.server_condition, t.execution_target
+        into l_scheme, l_condition, l_target
+        from uc_ai_tools t
+       where t.code = p_tool_code
+         and t.active = 1
+         -- with code mode on, a 'code' tool is reachable only through callTool
+         and (l_programmatic = 0 or t.code_mode_access in ('direct', 'both'))
+         and (
+              l_tag_filter = 0
+               or t.id in (
+                 select tt.tool_id
+                   from uc_ai_tool_tags tt
+                  where tt.tag_name member of l_tool_tags
+               )
+             );
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): no row means the tool was not offered, which is the answer
+        return false;
+    end;
+
+    return passes_gates(
+             p_tool_code        => p_tool_code
+           , p_scheme           => l_scheme
+           , p_condition        => l_condition
+           , p_run_context      => p_settings.ctx_run_context
+           , p_execution_target => l_target
+           );
+  end is_tool_offered;
+
+  /*
+   * The result the model gets for a call to a tool that is not available. It names
+   * the tool and nothing else: the reason (a scheme, a condition) is not for the model.
+   */
+  function tool_unavailable_result(
+    p_tool_code in varchar2
+  ) return clob
+  as
+    l_result json_object_t := json_object_t();
+  begin
+    l_result.put(
+      'error'
+    , 'The tool ' || coalesce(substr(p_tool_code, 1, 255), '(no name)')
+      || ' is not available anymore. Do not call it again.'
+    );
+    return l_result.to_clob;
+  end tool_unavailable_result;
+
+
+  /*
    * Executes a tool by calling its stored PL/SQL function with JSON arguments
    * 
    * Critical workflow for AI tool execution:
@@ -1159,11 +1238,24 @@ create or replace package body uc_ai_tools_api as
    * The PL/SQL function should parse the JSON and extract needed values
    */
   procedure before_tool_call(
-    p_tool_code in uc_ai_tools.code%type
-  , p_settings  in uc_ai_settings.t_settings default null
+    p_tool_code           in uc_ai_tools.code%type
+  , p_settings            in uc_ai_settings.t_settings default null
+  , p_skip_offered_check  in boolean default false
   )
   as
   begin
+    -- The hook sees only a call that will run. A tool the run did not offer gets an
+    -- error result from execute_agent_tool, so the hook must not count, audit or
+    -- rate-limit it. A record that is not initialized does not describe a run
+    -- (it is what a test passes to drive the hook), so the check needs an
+    -- initialized one.
+    if not p_skip_offered_check
+       and nvl(p_settings.initialized, false)
+       and not is_tool_offered(p_tool_code, p_settings)
+    then
+      return;
+    end if;
+
     uc_ai_agents_api.fire_before_tool_hook(
       p_tool_code   => p_tool_code
     , p_agent_id    => p_settings.ctx_agent_id
@@ -1572,7 +1664,7 @@ create or replace package body uc_ai_tools_api as
     -- re-raises it after the run, so a veto still aborts the request rather than
     -- being swallowed into an error result the model may retry.
     begin
-      before_tool_call(p_tool_code => p_tool_code, p_settings => g_ptc_settings);
+      before_tool_call(p_tool_code => p_tool_code, p_settings => g_ptc_settings, p_skip_offered_check => true);
     exception
       -- @dblinter ignore(G-5040): the veto is re-raised immediately; it is only recorded on the way out
       -- @dblinter ignore(G-5080): the hook's own error is re-raised unchanged; adding a backtrace here would hide the veto message the caller asserts on
@@ -1650,114 +1742,6 @@ create or replace package body uc_ai_tools_api as
     return l_result;
   end run_in_sandbox;
 
-  /*
-   * Raises tool-not-found unless the tool belongs to the set this run offered to
-   * the model: tools enabled, tool active, tag filter, code mode access, and the
-   * authorization scheme and server condition. A model can name a tool it was
-   * never offered (a hallucination, or a name from an earlier turn); the tool
-   * list alone is not a permission.
-   *
-   * The providers always pass the per-call settings of the run. A caller that
-   * passes none (or a record that is not initialized) does not tell which tools
-   * the run offered, so only the gates of the tool itself apply: active, scheme
-   * and condition. The condition still sees the run context of the record.
-   *
-   * One case is no error: a client tool whose row gates let the call through, but
-   * whose chat turn does not enable it. The gate can close in the middle of a turn
-   * (the user sends a second message). po_gate_closed is true then and the call
-   * returns normally, so the caller can give the model a rejected result.
-   */
-  procedure assert_tool_offered(
-    p_tool_code      in  uc_ai_tools.code%type
-  , p_settings       in  uc_ai_settings.t_settings
-  , po_gate_closed   out boolean
-  )
-  as
-    l_scope        uc_ai_logger.scope := gc_scope_prefix || 'assert_tool_offered';
-    l_known_run    boolean;
-    l_tool_tags    apex_t_varchar2; -- @dbLinter ignore(G-2410) used in SQL
-    l_tag_filter   number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
-    l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
-    l_scheme       uc_ai_tools.authorization_schema%type;
-    l_condition    uc_ai_tools.server_condition%type;
-    l_target       uc_ai_tools.execution_target%type;
-    l_offered      boolean := false;
-  begin
-    po_gate_closed := false;
-    l_known_run := nvl(p_settings.initialized, false);
-
-    if l_known_run and not nvl(p_settings.enable_tools, false) then
-      null; -- tools are switched off for the run: nothing was offered
-    else
-      if l_known_run then
-        l_tool_tags := p_settings.tool_tags;
-        if l_tool_tags is not null and l_tool_tags.count > 0 then
-          l_tag_filter := 1;
-        end if;
-        if nvl(p_settings.enable_programmatic_tools, false) then
-          l_programmatic := 1;
-        end if;
-      end if;
-
-      begin
-        select t.authorization_schema, t.server_condition, t.execution_target
-          into l_scheme, l_condition, l_target
-          from uc_ai_tools t
-         where t.code = p_tool_code
-           and t.active = 1
-           -- with code mode on, a 'code' tool is reachable only through callTool
-           and (l_programmatic = 0 or t.code_mode_access in ('direct', 'both'))
-           and (
-                l_tag_filter = 0
-                 or t.id in (
-                   select tt.tool_id
-                     from uc_ai_tool_tags tt
-                    where tt.tag_name member of l_tool_tags
-                 )
-               );
-        if l_target = 'client' then
-          -- The gates of the row decide like for any tool. Only when they let the
-          -- call through and the chat turn does not enable the tool (any more),
-          -- the gate is "closed": that can happen in the middle of a turn, when
-          -- the user sends a second message (two processing turns). It is no
-          -- error of the model, so the caller answers with a rejected result.
-          l_offered := passes_row_gates(
-                         p_tool_code   => p_tool_code
-                       , p_scheme      => l_scheme
-                       , p_condition   => l_condition
-                       , p_run_context => p_settings.ctx_run_context
-                       );
-          if l_offered and not uc_ai_chat_client.is_tool_enabled(p_tool_code) then
-            l_offered      := false;
-            po_gate_closed := true;
-          end if;
-        else
-          l_offered := passes_gates(
-                         p_tool_code   => p_tool_code
-                       , p_scheme      => l_scheme
-                       , p_condition   => l_condition
-                       , p_run_context => p_settings.ctx_run_context
-                       , p_execution_target => l_target
-                       );
-        end if;
-      exception
-        when no_data_found then -- @dblinter ignore(G-5040): "not offered" is the answer, raised as tool-not-found below
-          l_offered := false;
-      end;
-    end if;
-
-    if po_gate_closed then
-      uc_ai_logger.log_warn('Client tool call rejected, the chat turn does not enable the tool (any more)', l_scope, p_tool_code);
-    elsif not l_offered then
-      uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
-      uc_ai_error.raise_error(
-        p_error_code => uc_ai_error.c_err_tool_not_found
-      , p_scope      => l_scope
-      , p0           => p_tool_code
-      );
-    end if;
-  end assert_tool_offered;
-
   function execute_agent_tool(
     p_tool_code in uc_ai_tools.code%type
   , p_arguments in json_object_t
@@ -1769,42 +1753,21 @@ create or replace package body uc_ai_tools_api as
     l_code   clob;
     l_outer  t_ptc_ctx;
     l_veto   varchar2(4000 char);
-    l_gate_closed boolean;
   begin
-    -- Normal tool: only a tool this run offered to the model may run. A null
-    -- code is a normal (unknown) tool, never the meta-tool.
+    -- Only a tool this run offered to the model may run. The model gets an error
+    -- result for any other, and the run goes on: the model can answer without the
+    -- tool. A null code is never the meta-tool.
+    if not is_tool_offered(p_tool_code, p_settings) then
+      uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
+      return tool_unavailable_result(p_tool_code);
+    end if;
+
     if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
-      assert_tool_offered(
-        p_tool_code    => p_tool_code
-      , p_settings     => p_settings
-      , po_gate_closed => l_gate_closed
-      );
-
-      -- A client tool whose chat turn closed the gate in the middle of the run:
-      -- the model gets a result it can read. An error would stop the whole run
-      -- with several providers.
-      if l_gate_closed then
-        return client_result(false, gc_client_not_enabled);
-      end if;
-
       return execute_tool(
                p_tool_code   => p_tool_code
              , p_arguments   => p_arguments
              , p_run_context => p_settings.ctx_run_context
              );
-    end if;
-
-    -- The meta-tool exists only for a run that offered it. A model can name it
-    -- anyway; without this check it would get up to gc_ptc_max_inner_calls tool
-    -- calls on top of the run's own p_max_tool_calls.
-    if nvl(p_settings.initialized, false)
-       and not (nvl(p_settings.enable_tools, false) and nvl(p_settings.enable_programmatic_tools, false))
-    then
-      uc_ai_error.raise_error(
-        p_error_code => uc_ai_error.c_err_tool_not_found
-      , p_scope      => l_scope
-      , p0           => p_tool_code
-      );
     end if;
 
     -- Code mode is mandatory-sandboxed: run the model-authored program in the

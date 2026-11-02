@@ -297,7 +297,7 @@ To restrict a tool in a run without the real session of the user, use a server c
 ### When a gate hides the tool
 
 - **The tool is not offered.** The tool list that the model receives does not contain the tool. This check runs for each call to `uc_ai.generate_text`. In an APEX chat, each message of the user is a new call.
-- **A call for a tool that was not offered is refused.** UC AI raises the error `ORA-20504` (tool not found). A tool counts as offered when all of these are true:
+- **A call for a tool that was not offered gets an error result.** UC AI does not run the tool. The model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. The result does not give the reason. UC AI does not call the [`before_tool_call` hook](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional) for such a call. UC AI writes a warning to the log. A tool counts as offered when all of these are true:
   - Tools are enabled for the run.
   - The tool is active. If the run has tags, the tool has one of them.
   - The gates of the tool let it through.
@@ -315,7 +315,7 @@ The condition runs with the privileges of the UC AI schema, as the function of t
 
 A client tool starts a fixed action in the browser of the user, for example a refresh of an APEX region. Register it with `p_execution_target => 'client'`. The function body of a client tool does not run the action. It is a validator that returns `null` when the call is valid, and a reason for the model when it is not.
 
-The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. It never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the four built-in tools, and how to register your own.
+The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. UC AI does this check again for each call. If the turn does not enable the tool at the time of the call, the model gets the error result of a tool that was not offered. UC AI never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the four built-in tools, and how to register your own.
 
 ## Using tools
 

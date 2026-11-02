@@ -88,8 +88,10 @@ as
    * For a normal tool this is execute_tool, after a check that the run offered
    * the tool: tools enabled, tool active, tag filter, code mode access, and the
    * authorization scheme and server condition. A client tool also needs a chat
-   * turn that enabled it (uc_ai_chat_client.is_tool_enabled). A tool that was not offered raises
-   * tool-not-found (ORA-20504). For the code-mode meta-tool
+   * turn that enables it now (uc_ai_chat_client.is_tool_enabled). For a tool that
+   * was not offered it returns an error result instead of running the tool, and the
+   * run goes on: the result is a JSON object whose "error" says that the tool is not
+   * available anymore. For the code-mode meta-tool
    * (c_code_mode_tool_code) it runs the model-authored JavaScript in the
    * dedicated low-privilege sandbox schema (via the c_ptc_runner_synonym synonym),
    * having first published this run's allow-list + inner-call budget (derived from
@@ -153,12 +155,20 @@ as
    * stop the run would be swallowed. A raise from the hook propagates out of
    * generate_text and stops the run mid-flight. No-ops when no hook is installed.
    *
-   * @param p_tool_code  uc_ai_tools.code about to be executed
-   * @param p_settings   the current per-call settings (carries the exec context)
+   * The hook fires only for a call that will run. For a tool the run did not
+   * offer (see execute_agent_tool) this procedure returns without calling the
+   * hook, and execute_agent_tool then returns an error result to the model. The
+   * check needs an initialized settings record.
+   *
+   * @param p_tool_code           uc_ai_tools.code about to be executed
+   * @param p_settings            the current per-call settings (carries the exec context)
+   * @param p_skip_offered_check  internal: true for a call inside a code-mode program,
+   *                              where check_ptc_tool_allowed already decided
    */
   procedure before_tool_call(
-    p_tool_code in uc_ai_tools.code%type
-  , p_settings  in uc_ai_settings.t_settings default null
+    p_tool_code           in uc_ai_tools.code%type
+  , p_settings            in uc_ai_settings.t_settings default null
+  , p_skip_offered_check  in boolean default false
   );
 
 

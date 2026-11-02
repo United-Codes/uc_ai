@@ -9,10 +9,9 @@ create or replace package body test_uc_ai_tools_api as
   gc_empty_schema constant varchar2(200 char) := '{"type": "object", "properties": {}, "required": []}';
   gc_client_ok constant varchar2(50 char) := gc_test_prefix || 'CLIENT_OK';
   gc_failure_rounds constant pls_integer := 50;
-  -- call_status of a client tool that the chat turn does not enable: a rejected
-  -- result. Every other refusal stays an error (tool-not-found).
-  gc_rejected_not_enabled constant varchar2(100 char) := 'rejected';
-  gc_raised_not_found     constant varchar2(100 char) := 'raised ' || uc_ai_error.c_err_tool_not_found;
+  -- call_status of a tool that the run did not offer (also a client tool whose chat
+  -- turn does not enable it): the error result of execute_agent_tool, no raise
+  gc_unavailable constant varchar2(100 char) := 'unavailable';
 
   /*
    * Setup procedure to initialize test environment
@@ -991,35 +990,42 @@ create or replace package body test_uc_ai_tools_api as
     ut.expect(sys.dbms_lob.substr(l_result, 100, 1)).to_equal('{"ran":"yes"}');
   end test_execute_offered_tool;
 
+  -- the model gets an error result that names the tool, and no exception
+  procedure expect_unavailable(
+    p_tool_code in varchar2
+  , p_settings  in uc_ai_settings.t_settings
+  , p_label     in varchar2
+  )
+  as
+    l_result clob;
+  begin
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => p_tool_code
+    , p_arguments => json_object_t()
+    , p_settings  => p_settings
+    );
+    ut.expect(json_object_t.parse(l_result).get_string('error'), p_label)
+      .to_be_like('The tool % is not available anymore.%');
+  end expect_unavailable;
+
   procedure test_execute_refuses_unoffered_tool as
     l_id uc_ai_tools.id%type;
-
-    procedure expect_refused(p_suffix in varchar2, p_settings in uc_ai_settings.t_settings) is
-      l_result clob;
-    begin
-      l_result := uc_ai_tools_api.execute_agent_tool(
-        p_tool_code => gc_test_prefix || p_suffix
-      , p_arguments => json_object_t()
-      , p_settings  => p_settings
-      );
-      ut.fail(p_suffix || ' must be refused');
-    exception
-      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-        ut.expect(sqlcode, p_suffix).to_equal(uc_ai_error.c_err_tool_not_found);
-    end expect_refused;
   begin
     l_id := register_gated_tool('EXEC_COND', p_condition => 'return false;');
-    expect_refused('EXEC_COND', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_COND', gate_settings, 'condition');
 
     l_id := register_gated_tool('EXEC_INACTIVE', p_active => 0);
-    expect_refused('EXEC_INACTIVE', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_INACTIVE', gate_settings, 'inactive');
 
     -- the tool carries another tag than the run offers
     l_id := register_gated_tool('EXEC_TAG', p_tag => 'test_gate_other');
-    expect_refused('EXEC_TAG', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_TAG', gate_settings, 'tag');
 
     l_id := register_gated_tool('EXEC_SCHEME', p_scheme => 'SOME_SCHEME');
-    expect_refused('EXEC_SCHEME', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_SCHEME', gate_settings, 'scheme');
+
+    -- a tool that does not exist
+    expect_unavailable(gc_test_prefix || 'NO_SUCH_TOOL', gate_settings, 'unknown');
 
     -- a tool that only code mode may call is not a direct tool of a code-mode run
     l_id := register_gated_tool('EXEC_CODE_ONLY', p_access => 'code');
@@ -1027,7 +1033,7 @@ create or replace package body test_uc_ai_tools_api as
       l_settings uc_ai_settings.t_settings := gate_settings;
     begin
       l_settings.enable_programmatic_tools := true;
-      expect_refused('EXEC_CODE_ONLY', l_settings);
+      expect_unavailable(gc_test_prefix || 'EXEC_CODE_ONLY', l_settings, 'code only');
     end;
 
     -- tools are switched off for the run
@@ -1036,7 +1042,7 @@ create or replace package body test_uc_ai_tools_api as
       l_settings uc_ai_settings.t_settings := gate_settings;
     begin
       l_settings.enable_tools := false;
-      expect_refused('EXEC_DISABLED', l_settings);
+      expect_unavailable(gc_test_prefix || 'EXEC_DISABLED', l_settings, 'tools off');
     end;
   end test_execute_refuses_unoffered_tool;
 
@@ -1072,22 +1078,11 @@ create or replace package body test_uc_ai_tools_api as
   end test_condition_allows_colons_in_literals;
 
   procedure test_execute_refuses_meta_tool as
-    l_result   clob;
     l_settings uc_ai_settings.t_settings := gate_settings;
   begin
     -- tools are on, code mode is off: the meta-tool was never offered
     l_settings.enable_programmatic_tools := false;
-    begin
-      l_result := uc_ai_tools_api.execute_agent_tool(
-        p_tool_code => uc_ai_tools_api.c_code_mode_tool_code
-      , p_arguments => json_object_t('{"code": "result = 1"}')
-      , p_settings  => l_settings
-      );
-      ut.fail('The meta-tool must be refused when code mode is off');
-    exception
-      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-        ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
-    end;
+    expect_unavailable(uc_ai_tools_api.c_code_mode_tool_code, l_settings, 'meta-tool');
   end test_execute_refuses_meta_tool;
 
   procedure test_execute_refuses_null_tool_code as
@@ -1098,10 +1093,7 @@ create or replace package body test_uc_ai_tools_api as
     , p_arguments => json_object_t()
     , p_settings  => gate_settings
     );
-    ut.fail('A null tool code must be refused');
-  exception
-    when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-      ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
+    ut.expect(json_object_t.parse(l_result).get_string('error')).to_be_like('The tool (no name) is not available anymore.%');
   end test_execute_refuses_null_tool_code;
 
   -- ---- Client tools (execution_target = 'client') ----------------------------
@@ -1232,7 +1224,8 @@ create or replace package body test_uc_ai_tools_api as
   end tools_in_array;
 
   -- The outcome of calling a tool through execute_agent_tool: the "status" of its
-  -- JSON result, or 'raised <sqlcode>'
+  -- JSON result, gc_unavailable for the error result of a tool that was not
+  -- offered (exactly that text), or 'raised <sqlcode>'
   function call_status(
     p_suffix   in varchar2
   , p_settings in uc_ai_settings.t_settings
@@ -1245,6 +1238,12 @@ create or replace package body test_uc_ai_tools_api as
     , p_arguments => json_object_t()
     , p_settings  => p_settings
     );
+    if json_value(l_result, '$.error') = 'The tool ' || gc_test_prefix || p_suffix
+                                         || ' is not available anymore. Do not call it again.'
+       and json_object_t.parse(l_result).get_size = 1
+    then
+      return gc_unavailable;
+    end if;
     return coalesce(json_value(l_result, '$.status'), 'no status');
   exception
     when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
@@ -1367,8 +1366,8 @@ create or replace package body test_uc_ai_tools_api as
   end test_client_tool_code_access_rejected;
 
   -- The tool is missing from the list of tools (offered_count 0), and a call that
-  -- comes anyway gets a rejected result, never an error (see
-  -- test_client_gate_closed_mid_turn_rejects).
+  -- comes anyway gets the unavailable result, never an error (see
+  -- test_client_gate_closed_mid_turn_unavailable).
   procedure test_client_tool_hidden_outside_chat_turn as
     l_id       uc_ai_tools.id%type;
     l_turn     number;
@@ -1380,12 +1379,12 @@ create or replace package body test_uc_ai_tools_api as
     l_id := register_client_tool('CLIENT_OK');
 
     ut.expect(offered_count, 'no exec context').to_equal(0);
-    ut.expect(call_status('CLIENT_OK', l_settings), 'no exec context, call').to_equal(gc_rejected_not_enabled);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'no exec context, call').to_equal(gc_unavailable);
 
     -- a turn that is not processing
     l_turn := start_chat_turn(p_status => 'pending');
     ut.expect(offered_count, 'turn pending').to_equal(0);
-    ut.expect(call_status('CLIENT_OK', l_settings), 'turn pending, call').to_equal(gc_rejected_not_enabled);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'turn pending, call').to_equal(gc_unavailable);
     update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
     ut.expect(offered_count, 'turn done').to_equal(0);
 
@@ -1394,7 +1393,7 @@ create or replace package body test_uc_ai_tools_api as
        set turn_status = 'processing', client_tools = '{"other_tool":[]}'
      where id = l_turn;
     ut.expect(offered_count, 'tool not in the policy').to_equal(0);
-    ut.expect(call_status('CLIENT_OK', l_settings), 'tool not in the policy, call').to_equal(gc_rejected_not_enabled);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'tool not in the policy, call').to_equal(gc_unavailable);
 
     -- a processing turn without a policy
     update uc_ai_chat_messages set client_tools = null where id = l_turn;
@@ -1407,7 +1406,7 @@ create or replace package body test_uc_ai_tools_api as
     l_child := make_client_exec(l_session, l_top);
     set_client_ctx(l_session, l_child);
     ut.expect(offered_count, 'nested execution').to_equal(0);
-    ut.expect(call_status('CLIENT_OK', l_settings), 'nested execution, call').to_equal(gc_rejected_not_enabled);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'nested execution, call').to_equal(gc_unavailable);
   end test_client_tool_hidden_outside_chat_turn;
 
   procedure test_client_tool_offered_in_enabled_turn as
@@ -1732,20 +1731,26 @@ create or replace package body test_uc_ai_tools_api as
   end test_server_tool_unaffected;
 
   -- A gate that closes in the middle of a turn must not stop the run: several
-  -- providers do not catch the error of a tool call.
-  procedure test_client_gate_closed_mid_turn_rejects as
+  -- providers do not catch the error of a tool call. The call is a call for a tool
+  -- that was not offered: the validator does not run, and the hook does not fire.
+  procedure test_client_gate_closed_mid_turn_unavailable as
     l_id       uc_ai_tools.id%type;
     l_first    number;
     l_second   number;
     l_settings uc_ai_settings.t_settings := gate_settings;
-    l_args     json_object_t := json_object_t();
     l_result   clob;
   begin
+    -- the validator accepts every call: a "queued" result would show that it ran
     l_id    := register_client_tool('CLIENT_OK');
     l_first := start_chat_turn;
     ut.expect(l_first, 'first turn').to_be_not_null();
     ut.expect(offered_count, 'control: offered in the first turn').to_equal(1);
     ut.expect(call_status('CLIENT_OK', l_settings), 'control: runs').to_equal('queued');
+
+    test_uc_ai_hook_stub.reset;
+    uc_ai_agents_api.set_execution_hook('TEST_UC_AI_HOOK_STUB');
+    uc_ai_tools_api.before_tool_call(gc_client_ok, l_settings);
+    ut.expect(test_uc_ai_hook_stub.g_tool_count, 'control: hook fires while the gate is open').to_equal(1);
 
     -- the user sends a second message: two processing turns of the session
     insert into uc_ai_chat_messages (session_id, role, content, turn_status, client_tools, created_by)
@@ -1754,24 +1759,36 @@ create or replace package body test_uc_ai_tools_api as
     ut.expect(l_second).to_be_not_null();
     ut.expect(offered_count, 'two processing turns').to_equal(0);
 
-    -- the call of the model comes anyway
+    -- the call of the model comes anyway: the provider fires the hook, then runs it
+    uc_ai_tools_api.before_tool_call(gc_client_ok, l_settings);
+    ut.expect(test_uc_ai_hook_stub.g_tool_count, 'no hook for a closed gate').to_equal(1);
     l_result := uc_ai_tools_api.execute_agent_tool(
       p_tool_code => gc_client_ok
-    , p_arguments => l_args
+    , p_arguments => json_object_t()
     , p_settings  => l_settings
     );
-    ut.expect(json_value(l_result, '$.status'), 'status').to_equal('rejected');
-    ut.expect(json_value(l_result, '$.reason'), 'reason')
-      .to_equal('This tool is not enabled in this chat right now.');
-    ut.expect(json_object_t.parse(l_result).get_size, 'only status and reason').to_equal(2);
+    ut.expect(json_value(l_result, '$.error'), 'error result')
+      .to_equal('The tool ' || gc_client_ok || ' is not available anymore. Do not call it again.');
+    ut.expect(json_object_t.parse(l_result).get_size, 'only the error').to_equal(1);
+    ut.expect(json_value(l_result, '$.status'), 'not queued, the validator did not run').to_be_null();
 
     -- no processing turn at all
     update uc_ai_chat_messages set turn_status = 'done' where session_id = gc_test_prefix || 'SESSION';
-    ut.expect(call_status('CLIENT_OK', l_settings), 'no processing turn').to_equal('rejected');
-  end test_client_gate_closed_mid_turn_rejects;
+    ut.expect(call_status('CLIENT_OK', l_settings), 'no processing turn').to_equal(gc_unavailable);
+    uc_ai_tools_api.before_tool_call(gc_client_ok, l_settings);
+    ut.expect(test_uc_ai_hook_stub.g_tool_count, 'no hook without a processing turn').to_equal(1);
 
-  -- Everything else that is not offered keeps raising tool-not-found
-  procedure test_client_gate_closed_other_refusals_raise as
+    uc_ai_agents_api.set_execution_hook(null);
+  exception
+    when others then -- @dblinter ignore(G-5040): the hook must be unset when the test fails, then the error goes on
+      uc_ai_agents_api.set_execution_hook(null);
+      raise;
+  end test_client_gate_closed_mid_turn_unavailable;
+
+  -- A closed client gate is one more reason why a tool was not offered. The model
+  -- gets the same result for it as for every other reason, so the result does not
+  -- tell which gate refused the call.
+  procedure test_client_gate_closed_like_other_refusals as
     l_id       uc_ai_tools.id%type;
     l_turn     number;
     l_settings uc_ai_settings.t_settings := gate_settings;
@@ -1787,7 +1804,7 @@ create or replace package body test_uc_ai_tools_api as
     ut.expect(call_status('CLIENT_OK', l_settings), 'control: enabled turn').to_equal('queued');
 
     l_id := register_client_tool('CLIENT_INACTIVE', p_active => 0);
-    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive client tool').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive client tool').to_equal(gc_unavailable);
 
     -- another tag than the run offers
     l_id := uc_ai_tools_api.merge_tool_from_schema(
@@ -1799,9 +1816,9 @@ create or replace package body test_uc_ai_tools_api as
     , p_tags             => apex_t_varchar2('test_gate_other')
     , p_execution_target => 'client'
     );
-    ut.expect(call_status('CLIENT_TAG', l_settings), 'client tool of another tag').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_TAG', l_settings), 'client tool of another tag').to_equal(gc_unavailable);
 
-    -- the scheme and the condition of the row decide before the turn is asked
+    -- the turn enables the tool, the scheme or the condition of the row refuses it
     l_id := uc_ai_tools_api.merge_tool_from_schema(
       p_tool_code            => gc_test_prefix || 'CLIENT_SCHEME'
     , p_description          => 'Client tool test'
@@ -1812,7 +1829,7 @@ create or replace package body test_uc_ai_tools_api as
     , p_tags                 => apex_t_varchar2(gc_gate_tag)
     , p_execution_target     => 'client'
     );
-    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'client tool with a denying scheme').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'client tool with a denying scheme').to_equal(gc_unavailable);
 
     l_id := uc_ai_tools_api.merge_tool_from_schema(
       p_tool_code        => gc_test_prefix || 'CLIENT_COND'
@@ -1824,29 +1841,28 @@ create or replace package body test_uc_ai_tools_api as
     , p_tags             => apex_t_varchar2(gc_gate_tag)
     , p_execution_target => 'client'
     );
-    ut.expect(call_status('CLIENT_COND', l_settings), 'client tool with a false condition').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_COND', l_settings), 'client tool with a false condition').to_equal(gc_unavailable);
 
     -- unknown tool, and a server tool that is not offered
-    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool').to_equal(gc_raised_not_found);
+    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool').to_equal(gc_unavailable);
     l_id := register_gated_tool('SERVER_COND', p_condition => 'return false;');
-    ut.expect(call_status('SERVER_COND', l_settings), 'server tool with a false condition').to_equal(gc_raised_not_found);
+    ut.expect(call_status('SERVER_COND', l_settings), 'server tool with a false condition').to_equal(gc_unavailable);
     l_id := register_gated_tool('SERVER_INACTIVE', p_active => 0);
-    ut.expect(call_status('SERVER_INACTIVE', l_settings), 'inactive server tool').to_equal(gc_raised_not_found);
+    ut.expect(call_status('SERVER_INACTIVE', l_settings), 'inactive server tool').to_equal(gc_unavailable);
 
-    -- the same refusals when the turn does not enable the tools either: the row
-    -- gates and the offered set come first, "gate closed" is only the last reason
+    -- the same result when the turn does not enable the tools either
     update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
-    ut.expect(call_status('CLIENT_OK', l_settings), 'control: gate closed').to_equal(gc_rejected_not_enabled);
-    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive, gate closed').to_equal(gc_raised_not_found);
-    ut.expect(call_status('CLIENT_TAG', l_settings), 'other tag, gate closed').to_equal(gc_raised_not_found);
-    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'scheme, gate closed').to_equal(gc_raised_not_found);
-    ut.expect(call_status('CLIENT_COND', l_settings), 'condition, gate closed').to_equal(gc_raised_not_found);
-    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool, gate closed').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'control: gate closed').to_equal(gc_unavailable);
+    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive, gate closed').to_equal(gc_unavailable);
+    ut.expect(call_status('CLIENT_TAG', l_settings), 'other tag, gate closed').to_equal(gc_unavailable);
+    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'scheme, gate closed').to_equal(gc_unavailable);
+    ut.expect(call_status('CLIENT_COND', l_settings), 'condition, gate closed').to_equal(gc_unavailable);
+    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool, gate closed').to_equal(gc_unavailable);
 
     -- tools are switched off for the run
     l_settings.enable_tools := false;
-    ut.expect(call_status('CLIENT_OK', l_settings), 'tools off, gate closed').to_equal(gc_raised_not_found);
-  end test_client_gate_closed_other_refusals_raise;
+    ut.expect(call_status('CLIENT_OK', l_settings), 'tools off, gate closed').to_equal(gc_unavailable);
+  end test_client_gate_closed_like_other_refusals;
 
   procedure test_client_validator_failures_do_not_leak as
     l_id uc_ai_tools.id%type;
@@ -2026,6 +2042,29 @@ create or replace package body test_uc_ai_tools_api as
     ut.expect(l_reason, 'the single bind reaches the validator').to_equal('got ORDERS "q"' || chr(10) || 'x');
     ut.expect(l_failed, 'failing validators are rejected, without error text').to_equal('rejected/rejected');
   end test_client_tool_in_apex_session;
+
+  procedure test_hook_skips_unoffered_tool as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool('HOOK_OFFERED');
+    l_id := register_gated_tool('HOOK_HIDDEN', p_condition => 'return false;');
+
+    test_uc_ai_hook_stub.reset;
+    uc_ai_agents_api.set_execution_hook('TEST_UC_AI_HOOK_STUB');
+
+    uc_ai_tools_api.before_tool_call(gc_test_prefix || 'HOOK_HIDDEN', gate_settings);
+    ut.expect(nvl(test_uc_ai_hook_stub.g_tool_count, 0), 'hidden tool').to_equal(0);
+
+    uc_ai_tools_api.before_tool_call(gc_test_prefix || 'HOOK_OFFERED', gate_settings);
+    ut.expect(test_uc_ai_hook_stub.g_tool_count, 'offered tool').to_equal(1);
+    ut.expect(test_uc_ai_hook_stub.g_last_tool_code).to_equal(gc_test_prefix || 'HOOK_OFFERED');
+
+    uc_ai_agents_api.set_execution_hook(null);
+  exception
+    when others then -- @dblinter ignore(G-5040): the hook must be unset when the test fails, then the error goes on
+      uc_ai_agents_api.set_execution_hook(null);
+      raise;
+  end test_hook_skips_unoffered_tool;
 
 end test_uc_ai_tools_api;
 /

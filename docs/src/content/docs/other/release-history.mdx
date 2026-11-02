@@ -25,6 +25,7 @@ Tools:
 **Behavior notes**:
 
 - **UC AI now enforces the authorization scheme of a tool.** UC AI offers a tool with `p_authorization_schema` only when `apex_authorization.is_authorized` grants access. The scheme denies access without an APEX session, and in the technical session of a background agent run. Make sure that each tool with a scheme is still offered in your runs. See [Add an authorization scheme](/products/uc-ai/docs/guides/tools/#add-an-authorization-scheme).
+- **A call for a tool that was not offered does not stop the run.** Before, the call raised `ORA-20504`. Now the model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. UC AI does not call the `before_tool_call` hook for such a call. The same result applies to a client tool that the chat turn does not enable at the time of the call. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
 - **The upgrade adds columns and tables.** `upgrade_uc_ai.sql` adds the columns `uc_ai_tools.server_condition`, `uc_ai_tools.execution_target`, and `uc_ai_chat_messages.client_tools`. It adds the tables `uc_ai_chat_client_policy` and `uc_ai_chat_client_actions`. It registers the four built-in client tools.
 
 ## v26.5

@@ -36,8 +36,9 @@ One chat turn goes through these steps:
    application and page. It copies them to the message row as a snapshot.
 2. The background job runs the agent. The model sees a client tool only when the
    snapshot enables it.
-3. The model calls a client tool. The validator checks the arguments. The model
-   gets `{"status":"queued", ...}` or `{"status":"rejected","reason":"..."}`.
+3. The model calls a client tool. The server makes sure that the snapshot still
+   enables the tool. The validator checks the arguments. The model gets
+   `{"status":"queued", ...}` or `{"status":"rejected","reason":"..."}`.
 4. After the run, the plug-in checks each queued call again against the snapshot.
    It stores one action row for each valid call, in `UC_AI_CHAT_CLIENT_ACTIONS`.
 5. The browser polls for the messages of the turn. When the turn has the status
@@ -211,9 +212,9 @@ bind variable, as for any other tool. The body returns `null` when the call is
 valid. It returns a text when the call is not valid. The model gets this text as
 the reason, so write it for the model.
 
-The model gets one of two replies, `queued` or `rejected`. It never gets an error.
-If the validator raises an error, the server writes the error to the log and
-rejects the call.
+The validator gives one of two replies to the model, `queued` or `rejected`. If
+the validator raises an error, the server writes the error to the log and rejects
+the call. The error does not stop the run.
 
 A client tool is never part of code mode. The value `both` of
 `p_code_mode_access` becomes `direct`, and the value `code` raises an error. See
@@ -490,6 +491,14 @@ a process, for example an item that holds a role or an approval flag.
   client tool.
 - **Calls outside a chat turn.** A call to `uc_ai.generate_text` outside the
   plug-in has no snapshot. The tools are not offered.
+
+The server does the same checks again for each call of a client tool. The result
+can change during a run, for example when the user sends a second message. If the
+turn does not enable the tool at the time of the call, the server does not run the
+validator. The model gets the result
+`{"error": "The tool NAME is not available anymore. Do not call it again."}`, and
+the run goes on. This is the result for every tool that was not offered. See
+[When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
 
 ## Limits of a turn
 

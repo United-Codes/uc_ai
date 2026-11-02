@@ -40,6 +40,14 @@ as
   -- Any error gives false. Two parallel turns of one session give false, because
   -- the package cannot tell which snapshot belongs to the call.
   --
+  -- uc_ai_tools_api applies the gate twice: when it builds the tool list, and
+  -- again for each call (is_tool_offered). The gate can close in the middle of a
+  -- turn (the user sends a second message). A call for a closed gate is a call for
+  -- a tool that was not offered: the validator does not run, the before_tool_call
+  -- hook does not fire, and the model gets the error result
+  -- {"error":"The tool <code> is not available anymore. Do not call it again."}.
+  -- The run goes on. Nothing raises.
+  --
   -- THE VALIDATION
   -- validate_call checks the arguments of a call against the snapshot. It never
   -- raises: a bad call gives a reason text that the model gets back, so it can
