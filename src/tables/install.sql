@@ -8,7 +8,8 @@ create table uc_ai_tools(
   response_schema      clob,
   version              varchar2(50 char) default on null '1.0' not null,
   function_call        clob not null,
-  authorization_schema varchar2(255 char),
+  authorization_schema varchar2(255 char),                -- APEX authorization scheme; the tool is offered only when it grants access
+  server_condition     clob,                              -- PL/SQL function body returning boolean; the tool is offered only when it returns true
   code_mode_access     varchar2(10 char) default on null 'both' not null,
   created_by           varchar2(255 char) not null,
   created_at           timestamp not null,

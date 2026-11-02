@@ -4,6 +4,8 @@ create or replace package body test_uc_ai_tools_api as
 
   gc_test_user constant varchar2(255 char) := 'TEST_USER';
   gc_test_prefix constant varchar2(50 char) := 'TEST_TOOL_';
+  gc_gate_tag constant varchar2(30 char) := 'test_gate';
+  gc_empty_schema constant varchar2(200 char) := '{"type": "object", "properties": {}, "required": []}';
 
   /*
    * Setup procedure to initialize test environment
@@ -820,6 +822,266 @@ create or replace package body test_uc_ai_tools_api as
 
     uc_ai.g_enable_tools := false;
   end test_enable_tools_param_wins;
+
+  -- ---- Tool gates: server condition, authorization scheme, offered set ----
+
+  function register_gated_tool(
+    p_suffix       in varchar2
+  , p_condition    in clob default null
+  , p_scheme       in varchar2 default null
+  , p_active       in number default 1
+  , p_tag          in varchar2 default gc_gate_tag
+  , p_access       in varchar2 default 'both'
+  ) return uc_ai_tools.id%type
+  as
+  begin
+    return uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code            => gc_test_prefix || p_suffix
+    , p_description          => 'Gate test tool'
+    , p_function_call        => 'return ''{"ran":"yes"}'';'
+    , p_json_schema          => json_object_t.parse(gc_empty_schema)
+    , p_active               => p_active
+    , p_authorization_schema => p_scheme
+    , p_created_by           => gc_test_user
+    , p_tags                 => apex_t_varchar2(p_tag)
+    , p_code_mode_access     => p_access
+    , p_server_condition     => p_condition
+    );
+  end register_gated_tool;
+
+  function offered_count(
+    p_run_context in clob default null
+  ) return pls_integer
+  as
+  begin
+    return uc_ai_tools_api.get_tools_array(
+      p_provider     => uc_ai.c_provider_openai
+    , p_tool_tags    => apex_t_varchar2(gc_gate_tag)
+    , p_enable_tools => true
+    , p_run_context  => p_run_context
+    ).get_size;
+  end offered_count;
+
+  function gate_settings(
+    p_run_context in clob default null
+  , p_tags        in apex_t_varchar2 default apex_t_varchar2(gc_gate_tag)
+  ) return uc_ai_settings.t_settings
+  as
+    l_settings uc_ai_settings.t_settings;
+  begin
+    l_settings                  := uc_ai_settings.build_from_globals;
+    l_settings.initialized      := true;
+    l_settings.enable_tools     := true;
+    l_settings.tool_tags        := p_tags;
+    l_settings.ctx_run_context  := p_run_context;
+    return l_settings;
+  end gate_settings;
+
+  procedure test_condition_gates_tool as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool('COND_TRUE', p_condition => 'return true;');
+    ut.expect(offered_count).to_equal(1);
+
+    l_id := register_gated_tool('COND_FALSE', p_condition => 'return false;');
+    -- COND_TRUE stays offered, COND_FALSE is hidden
+    ut.expect(offered_count).to_equal(1);
+
+    l_id := register_gated_tool('COND_NONE');
+    ut.expect(offered_count).to_equal(2);
+  end test_condition_gates_tool;
+
+  procedure test_condition_reads_run_context as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool(
+      'COND_CTX'
+    , p_condition => q'[return json_value(:ctx, '$.tenant') = 'ACME';]'
+    );
+
+    ut.expect(offered_count('{"tenant":"ACME"}')).to_equal(1);
+    ut.expect(offered_count('{"tenant":"OTHER"}')).to_equal(0);
+    -- no run context: :CTX is an empty object, so the condition is false
+    ut.expect(offered_count).to_equal(0);
+  end test_condition_reads_run_context;
+
+  procedure test_condition_fails_closed as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool('COND_NULL', p_condition => 'return null;');
+    l_id := register_gated_tool(
+      'COND_RAISE'
+    , p_condition => q'[raise_application_error(-20001, 'boom'); return true;]'
+    );
+    ut.expect(offered_count).to_equal(0);
+  end test_condition_fails_closed;
+
+  procedure test_condition_syntax_error_rejected as
+    l_id  uc_ai_tools.id%type;
+    l_cnt pls_integer;
+  begin
+    begin
+      l_id := register_gated_tool('COND_SYNTAX', p_condition => 'retrun tru;');
+      ut.fail('A syntax error in the condition must be raised at registration');
+    exception
+      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+        ut.expect(sqlcode).to_equal(uc_ai_error.c_err_invalid_config);
+    end;
+
+    select count(*) into l_cnt from uc_ai_tools where code = gc_test_prefix || 'COND_SYNTAX';
+    ut.expect(l_cnt).to_equal(0);
+  end test_condition_syntax_error_rejected;
+
+  procedure test_auth_scheme_denies_without_session as
+    l_id uc_ai_tools.id%type;
+  begin
+    -- the test run has no APEX session, so no scheme can grant access
+    l_id := register_gated_tool('AUTH_SCHEME', p_scheme => 'SOME_SCHEME');
+    ut.expect(offered_count).to_equal(0);
+  end test_auth_scheme_denies_without_session;
+
+  procedure test_merge_replaces_condition as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool('COND_MERGE', p_condition => 'return false;');
+    ut.expect(offered_count).to_equal(0);
+
+    l_id := register_gated_tool('COND_MERGE', p_condition => 'return true;');
+    ut.expect(offered_count).to_equal(1);
+
+    l_id := register_gated_tool('COND_MERGE');
+    ut.expect(offered_count).to_equal(1);
+  end test_merge_replaces_condition;
+
+  procedure test_execute_offered_tool as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+  begin
+    l_id := register_gated_tool(
+      'EXEC_OK'
+    , p_condition => q'[return json_value(:ctx, '$.tenant') = 'ACME';]'
+    );
+
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => gc_test_prefix || 'EXEC_OK'
+    , p_arguments => json_object_t()
+    , p_settings  => gate_settings('{"tenant":"ACME"}')
+    );
+    ut.expect(sys.dbms_lob.substr(l_result, 100, 1)).to_equal('{"ran":"yes"}');
+  end test_execute_offered_tool;
+
+  procedure test_execute_refuses_unoffered_tool as
+    l_id uc_ai_tools.id%type;
+
+    procedure expect_refused(p_suffix in varchar2, p_settings in uc_ai_settings.t_settings) is
+      l_result clob;
+    begin
+      l_result := uc_ai_tools_api.execute_agent_tool(
+        p_tool_code => gc_test_prefix || p_suffix
+      , p_arguments => json_object_t()
+      , p_settings  => p_settings
+      );
+      ut.fail(p_suffix || ' must be refused');
+    exception
+      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+        ut.expect(sqlcode, p_suffix).to_equal(uc_ai_error.c_err_tool_not_found);
+    end expect_refused;
+  begin
+    l_id := register_gated_tool('EXEC_COND', p_condition => 'return false;');
+    expect_refused('EXEC_COND', gate_settings);
+
+    l_id := register_gated_tool('EXEC_INACTIVE', p_active => 0);
+    expect_refused('EXEC_INACTIVE', gate_settings);
+
+    -- the tool carries another tag than the run offers
+    l_id := register_gated_tool('EXEC_TAG', p_tag => 'test_gate_other');
+    expect_refused('EXEC_TAG', gate_settings);
+
+    l_id := register_gated_tool('EXEC_SCHEME', p_scheme => 'SOME_SCHEME');
+    expect_refused('EXEC_SCHEME', gate_settings);
+
+    -- a tool that only code mode may call is not a direct tool of a code-mode run
+    l_id := register_gated_tool('EXEC_CODE_ONLY', p_access => 'code');
+    declare
+      l_settings uc_ai_settings.t_settings := gate_settings;
+    begin
+      l_settings.enable_programmatic_tools := true;
+      expect_refused('EXEC_CODE_ONLY', l_settings);
+    end;
+
+    -- tools are switched off for the run
+    l_id := register_gated_tool('EXEC_DISABLED');
+    declare
+      l_settings uc_ai_settings.t_settings := gate_settings;
+    begin
+      l_settings.enable_tools := false;
+      expect_refused('EXEC_DISABLED', l_settings);
+    end;
+  end test_execute_refuses_unoffered_tool;
+
+  procedure test_condition_rejects_other_bind as
+    l_id  uc_ai_tools.id%type;
+    l_cnt pls_integer;
+  begin
+    begin
+      l_id := register_gated_tool('COND_BIND', p_condition => 'return :APP_USER is not null;');
+      ut.fail('A bind variable other than :CTX must be rejected at registration');
+    exception
+      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+        ut.expect(sqlcode).to_equal(uc_ai_error.c_err_invalid_config);
+    end;
+
+    select count(*) into l_cnt from uc_ai_tools where code = gc_test_prefix || 'COND_BIND';
+    ut.expect(l_cnt).to_equal(0);
+  end test_condition_rejects_other_bind;
+
+  procedure test_condition_allows_colons_in_literals as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool(
+      'COND_COLONS'
+    , p_condition => q'[
+        -- a comment with :not_a_bind
+        /* and another :one */
+        return to_char(sysdate, 'HH24:MI') is not null
+           and q'(a :b c)' is not null
+           and 'it''s :fine' is not null;]'
+    );
+    ut.expect(offered_count).to_equal(1);
+  end test_condition_allows_colons_in_literals;
+
+  procedure test_execute_refuses_meta_tool as
+    l_result   clob;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+  begin
+    -- tools are on, code mode is off: the meta-tool was never offered
+    l_settings.enable_programmatic_tools := false;
+    begin
+      l_result := uc_ai_tools_api.execute_agent_tool(
+        p_tool_code => uc_ai_tools_api.c_code_mode_tool_code
+      , p_arguments => json_object_t('{"code": "result = 1"}')
+      , p_settings  => l_settings
+      );
+      ut.fail('The meta-tool must be refused when code mode is off');
+    exception
+      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+        ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
+    end;
+  end test_execute_refuses_meta_tool;
+
+  procedure test_execute_refuses_null_tool_code as
+    l_result clob;
+  begin
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => null
+    , p_arguments => json_object_t()
+    , p_settings  => gate_settings
+    );
+    ut.fail('A null tool code must be refused');
+  exception
+    when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+      ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
+  end test_execute_refuses_null_tool_code;
 
 end test_uc_ai_tools_api;
 /

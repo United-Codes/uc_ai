@@ -130,10 +130,16 @@ no tools, and raises no error.
 **Your agent has a number.** Run the first block after every deployment. A number
 that grew is a capability you did not grant.
 
-## authorization_schema is not a permission
+## Restrict a tool with an authorization scheme
 
-`uc_ai_tools` has an `authorization_schema` column. The name invites you to treat
-it as a permission. Do not take this page's word for it. Run the probe.
+`uc_ai_tools` has an `authorization_schema` column. It holds the name of an APEX
+authorization scheme. UC AI offers the tool to the model only when the scheme
+grants access in the running application. A scheme does not grant access without
+the APEX session of the user. This includes a scheduler job, where an agent run
+gets only a technical session.
+
+The probe registers a tool that names a scheme that does not exist. It counts the
+tools that the run offers. It then calls `execute_tool` directly.
 
 ```sql
 declare
@@ -154,9 +160,9 @@ begin
              , p_tool_tags    => apex_t_varchar2('approbe')
              , p_enable_tools => true
              );
-  sys.dbms_output.put_line('offered although the scheme does not exist: '
-    || l_tools.get_size || ' tool');
-  sys.dbms_output.put_line('and it runs: '
+  sys.dbms_output.put_line('offered with a scheme that grants no access: '
+    || l_tools.get_size || ' tools');
+  sys.dbms_output.put_line('execute_tool called directly: '
     || uc_ai_tools_api.execute_tool('AP_AUTH_PROBE', json_object_t()));
 
   delete from uc_ai_tools where code = 'AP_AUTH_PROBE';
@@ -166,18 +172,24 @@ end;
 ```
 
 ```
-offered although the scheme does not exist: 1 tool
-and it runs: {"probe":"ran"}
+offered with a scheme that grants no access: 0 tools
+execute_tool called directly: {"probe":"ran"}
 ```
 
-<Aside type="caution" title="authorization_schema is recorded, not enforced">
-UC AI 26.3 stores the value and reads it nowhere. It records what somebody asked
-for. It is not a permission. The controls that work are the tag set, the `active`
-flag, and the [execution hook](/products/uc-ai/docs/guides/execution-hooks/).
+The first line shows that the scheme removes the tool from the list that the model
+receives. A tool call that a model requests for a tool that was not offered is
+also refused.
 
-Repeat the probe after an upgrade to detect changes in how UC AI enforces
-the column.
+<Aside type="caution" title="Direct calls are not checked">
+`execute_tool` is the PL/SQL API for your own code. It runs the tool without a
+check of the tag set, the `active` flag, or the scheme. A handler that your code
+calls must do its own authorization.
 </Aside>
+
+A scheme belongs to one APEX application. The tool is offered only in an
+application that has a scheme with this name, and only when that scheme grants
+access. For a rule that does not depend on an application, use a server condition.
+See [Offer a tool only when a condition is true](/products/uc-ai/docs/guides/tools/#offer-a-tool-only-when-a-condition-is-true).
 
 ## Three ways to remove a capability
 

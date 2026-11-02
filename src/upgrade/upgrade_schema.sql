@@ -988,6 +988,17 @@ end;]';
   constraint uc_ai_chat_wtypes_en_ck check (enabled in ('Y', 'N'))
 )]');
   end release_v26_5;
+
+  -- ==========================================================================
+  -- v26.6: server condition on tools
+  -- ==========================================================================
+
+  procedure release_v26_6 is
+  begin
+    step('v26.6: server condition on tools');
+
+    ensure_column('uc_ai_tools', 'server_condition', 'clob');
+  end release_v26_6;
 begin
   say('Upgrading the UC AI schema objects...');
   execute immediate 'alter session set ddl_lock_timeout = 30';
@@ -998,6 +1009,7 @@ begin
   release_v26_1;
   release_v26_3;
   release_v26_5;
+  release_v26_6;
 
   if g_changes = 0 then
     say('The schema is up to date. Nothing to change.');

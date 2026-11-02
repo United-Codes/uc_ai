@@ -3,6 +3,10 @@ create or replace package body uc_ai_tools_api as
 
   gc_scope_prefix constant varchar2(31 char) := lower($$plsql_unit) || '.';
 
+  -- ORA-01006: a bind variable that the statement text does not have
+  e_bind_not_found exception;
+  pragma exception_init(e_bind_not_found, -1006);
+
   -- Programmatic tool-calling (code mode) run context. Set by execute_agent_tool
   -- around a sandboxed run and read by the uc_ai_ptc_api gateway (same session,
   -- same package instantiation) to enforce the allow-list + inner-call budget.
@@ -705,6 +709,222 @@ create or replace package body uc_ai_tools_api as
   end tool_param_names;
 
 
+  -- ---- Tool gates: authorization scheme and server condition ------------------
+  --
+  -- A tool is offered to the model, and may be executed, only when every gate that
+  -- is set on its row lets it through:
+  --   authorization_schema  an APEX authorization scheme of the running application
+  --   server_condition      a PL/SQL function body that returns a boolean
+  -- Both fail closed: an error, a null result or a missing APEX session hides the
+  -- tool. The error is logged, so a wrong gate is visible there and not in the
+  -- model's tool list.
+
+  -- defined further down; the condition needs the run context as a JSON object
+  function run_context_object(
+    p_run_context in clob
+  ) return json_object_t;
+
+  -- The user's function body, wrapped so that the block returns 1 for true and 0
+  -- for everything else (false and null).
+  function condition_block(
+    p_condition in clob
+  ) return clob
+  as
+  begin
+    return '
+        DECLARE
+          function user_condition
+          return boolean
+          as
+          begin
+            ' || p_condition || '
+          end user_condition;
+        BEGIN
+          if user_condition then
+            :uc_ai_result := 1;
+          else
+            :uc_ai_result := 0;
+          end if;
+        END;';
+  end condition_block;
+
+  procedure validate_server_condition(
+    p_tool_code in uc_ai_tools.code%type
+  , p_condition in clob
+  )
+  as
+    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'validate_server_condition';
+    l_cursor pls_integer;
+    l_other_binds apex_t_varchar2;
+  begin
+    if p_condition is null or sys.dbms_lob.getlength(p_condition) = 0 then
+      return;
+    end if;
+
+    -- :CTX is the only bind variable the evaluator supplies. A text that names
+    -- another one (:APP_USER, :P1_ITEM) parses, then fails at every evaluation and
+    -- hides the tool. Literals and comments are removed first, so 'HH24:MI' is fine.
+    l_other_binds := apex_string.grep(
+      p_str           => regexp_replace(
+                           regexp_replace(
+                             regexp_replace(
+                               regexp_replace(p_condition, q'~q'\[.*?\]'~', null, 1, 0, 'in')
+                             , q'~q'\(.*?\)'~', null, 1, 0, 'in')
+                           , '''([^'']|'''')*''', null, 1, 0, 'n')
+                         , '(--[^' || chr(10) || ']*|/\*.*?\*/)', null, 1, 0, 'n')
+    , p_pattern       => ':([a-zA-Z_][a-zA-Z0-9_$#]*)'
+    , p_modifier      => 'i'
+    , p_subexpression => '1'
+    );
+    -- grep returns an uninitialized collection when nothing matches
+    if l_other_binds is not null then
+      <<bind_check>>
+      for i in 1 .. l_other_binds.count loop
+        if upper(l_other_binds(i)) != 'CTX' then
+          uc_ai_error.raise_error(
+            p_error_code => uc_ai_error.c_err_invalid_config
+          , p_scope      => l_scope
+          , p0           => 'server condition of tool ' || p_tool_code
+          , p1           => 'The only bind variable is :CTX, found :' || l_other_binds(i)
+                            || '. Use v() or sys_context() to read an APEX value.'
+          );
+        end if;
+      end loop bind_check;
+    end if;
+
+    l_cursor := sys.dbms_sql.open_cursor;
+    begin
+      -- parsing an anonymous block checks its syntax, so a syntax error surfaces here
+      sys.dbms_sql.parse(l_cursor, condition_block(p_condition), sys.dbms_sql.native);
+    exception
+      -- @dblinter ignore(G-5080): the compile error text is the message; a backtrace of this wrapper would add nothing
+      when others then
+        sys.dbms_sql.close_cursor(l_cursor);
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => 'server condition of tool ' || p_tool_code
+        , p1           => sqlerrm
+        );
+    end;
+    sys.dbms_sql.close_cursor(l_cursor);
+  end validate_server_condition;
+
+  /*
+   * Runs the server condition of one tool. The run context of the run is the only
+   * bind variable (:CTX, a JSON object, "{}" when the run has no context).
+   * Returns false when the condition does not return true, and when it fails.
+   */
+  function evaluate_condition(
+    p_tool_code   in uc_ai_tools.code%type
+  , p_condition   in clob
+  , p_run_context in clob
+  ) return boolean
+  as
+    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'evaluate_condition';
+    l_cursor pls_integer;
+    l_ctx    clob;
+    l_result number;
+    l_rows   pls_integer; -- @dblinter ignore(G-2135): dbms_sql.execute is a function; the value carries no information for an anonymous block
+  begin
+    l_cursor := sys.dbms_sql.open_cursor;
+    sys.dbms_sql.parse(l_cursor, condition_block(p_condition), sys.dbms_sql.native);
+
+    -- bind :CTX only when the text uses it. A text that names it only inside a
+    -- string literal makes the bind fail with ORA-01006, which is harmless.
+    if regexp_instr(p_condition, ':ctx($|[^a-z0-9_$#])', 1, 1, 0, 'i') > 0 then
+      l_ctx := run_context_object(p_run_context).to_clob;
+      begin
+        sys.dbms_sql.bind_variable(l_cursor, ':ctx', l_ctx);
+      exception
+        when e_bind_not_found then
+          null; -- the text names :ctx only inside a literal
+      end;
+    end if;
+
+    sys.dbms_sql.bind_variable(l_cursor, ':uc_ai_result', l_result);
+    l_rows := sys.dbms_sql.execute(l_cursor);
+    sys.dbms_sql.variable_value(l_cursor, ':uc_ai_result', l_result);
+    sys.dbms_sql.close_cursor(l_cursor);
+
+    return l_result = 1;
+  exception
+    when others then -- @dblinter ignore(G-5030): a failing condition hides the tool and is logged; it must not break the run
+      if l_cursor is not null and sys.dbms_sql.is_open(l_cursor) then
+        sys.dbms_sql.close_cursor(l_cursor);
+      end if;
+      uc_ai_logger.log_error(
+        'Server condition of tool ' || p_tool_code || ' failed, the tool is hidden'
+      , l_scope
+      , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
+      );
+      return false;
+  end evaluate_condition;
+
+  /*
+   * True when the APEX authorization scheme grants access in the running
+   * application. Outside an APEX session the check returns false.
+   */
+  function is_scheme_authorized(
+    p_tool_code in uc_ai_tools.code%type
+  , p_scheme    in uc_ai_tools.authorization_schema%type
+  ) return boolean
+  as
+    l_scope uc_ai_logger.scope := gc_scope_prefix || 'is_scheme_authorized';
+  begin
+    -- Agent runs that start without an APEX session (the chat plug-in job, A2A,
+    -- scheduler jobs) get a technical session: the user UC_AI_AGENT_EXEC in the
+    -- first application the workspace query returns. That session does not
+    -- identify the real user or the real application, so a scheme result is
+    -- meaningless there. Deny access; a server condition on the run context is
+    -- the way to restrict a tool in such runs.
+    if apex_application.g_user = uc_ai_agent_exec_api.c_synthetic_apex_user then
+      uc_ai_logger.log_warn(
+        'Authorization scheme ' || p_scheme || ' of tool ' || p_tool_code
+        || ' cannot be checked in a technical APEX session, the tool is hidden'
+      , l_scope
+      );
+      return false;
+    end if;
+
+    return apex_authorization.is_authorized(p_scheme);
+  exception
+    when others then -- @dblinter ignore(G-5030): a failing scheme check hides the tool and is logged
+      uc_ai_logger.log_error(
+        'Authorization scheme ' || p_scheme || ' of tool ' || p_tool_code || ' failed, the tool is hidden'
+      , l_scope
+      , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
+      );
+      return false;
+  end is_scheme_authorized;
+
+  /*
+   * Both gates of one tool. The scheme runs first: it is cheaper, and a condition
+   * does not run for a user who has no access to the tool.
+   */
+  function passes_gates(
+    p_tool_code   in uc_ai_tools.code%type
+  , p_scheme      in uc_ai_tools.authorization_schema%type
+  , p_condition   in clob
+  , p_run_context in clob
+  ) return boolean
+  as
+  begin
+    if p_scheme is not null and not is_scheme_authorized(p_tool_code, p_scheme) then
+      return false;
+    end if;
+
+    if p_condition is not null
+       and sys.dbms_lob.getlength(p_condition) > 0
+       and not evaluate_condition(p_tool_code, p_condition, p_run_context)
+    then
+      return false;
+    end if;
+
+    return true;
+  end passes_gates;
+
+
   function get_tools_array (
     p_provider        in uc_ai.provider_type
   , p_additional_info in varchar2 default null
@@ -712,6 +932,7 @@ create or replace package body uc_ai_tools_api as
   , p_enable_tools    in boolean default null
   , p_provider_tools  in json_array_t default null
   , p_programmatic_tools       in boolean default false
+  , p_run_context     in clob default null
   ) return json_array_t
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'get_tools_array';
@@ -763,7 +984,7 @@ create or replace package body uc_ai_tools_api as
 
     <<fetch_tools>>
     for rec in (
-      select id, code_mode_access
+      select id, code, code_mode_access, authorization_schema, server_condition
         from uc_ai_tools
        where (
               l_enable_tool_filter = 0
@@ -777,6 +998,15 @@ create or replace package body uc_ai_tools_api as
          and active = 1
     )
     loop
+      -- authorization scheme and server condition: a tool that fails a gate is
+      -- not offered, and not counted
+      continue fetch_tools when not passes_gates(
+        p_tool_code   => rec.code
+      , p_scheme      => rec.authorization_schema
+      , p_condition   => rec.server_condition
+      , p_run_context => p_run_context
+      );
+
       l_found_tools := l_found_tools + 1;
       l_tool_base := get_tool_schema(rec.id, p_provider, p_additional_info);
 
@@ -1098,8 +1328,10 @@ create or replace package body uc_ai_tools_api as
   , po_run_context out nocopy clob
   )
   as
-    l_scope uc_ai_logger.scope := gc_scope_prefix || 'check_ptc_tool_allowed';
-    l_cnt   pls_integer;
+    l_scope     uc_ai_logger.scope := gc_scope_prefix || 'check_ptc_tool_allowed';
+    l_allowed   boolean := false;
+    l_scheme    uc_ai_tools.authorization_schema%type;
+    l_condition uc_ai_tools.server_condition%type;
   begin
     if not g_ptc_active then
       uc_ai_error.raise_error(
@@ -1123,26 +1355,43 @@ create or replace package body uc_ai_tools_api as
     -- The tool must belong to THIS run's exposed set: active, and matching the
     -- run's tag filter (same predicate get_tools_array uses). This stops a
     -- program from reaching tools that were never offered for the run.
-    if not g_ptc_enable then
-      l_cnt := 0;
-    else
-      select count(*)
-        into l_cnt
-        from uc_ai_tools t
-       where t.code = p_tool_code
-         and t.active = 1
-         and t.code_mode_access in ('code', 'both')
-         and (
-              g_ptc_tag_filter = 0
-               or t.id in (
-                 select tt.tool_id
-                   from uc_ai_tool_tags tt
-                  where tt.tag_name member of g_ptc_tags
-               )
-             );
+    if g_ptc_enable then
+      begin
+        select t.authorization_schema, t.server_condition
+          into l_scheme, l_condition
+          from uc_ai_tools t
+         where t.code = p_tool_code
+           and t.active = 1
+           and t.code_mode_access in ('code', 'both')
+           and (
+                g_ptc_tag_filter = 0
+                 or t.id in (
+                   select tt.tool_id
+                     from uc_ai_tool_tags tt
+                    where tt.tag_name member of g_ptc_tags
+                 )
+               );
+        l_allowed := true;
+      exception
+        when no_data_found then -- @dblinter ignore(G-5040): "not offered" is the answer, raised as tool-not-found below
+          l_allowed := false;
+      end;
     end if;
 
-    if l_cnt = 0 then
+    -- the same gates get_tools_array applies: a tool the program was never told
+    -- about must not be reachable either
+    if l_allowed
+       and not passes_gates(
+                 p_tool_code   => p_tool_code
+               , p_scheme      => l_scheme
+               , p_condition   => l_condition
+               , p_run_context => g_ptc_settings.ctx_run_context
+               )
+    then
+      l_allowed := false;
+    end if;
+
+    if not l_allowed then
       uc_ai_error.raise_error(
         p_error_code => uc_ai_error.c_err_tool_not_found
       , p_scope      => l_scope
@@ -1234,6 +1483,85 @@ create or replace package body uc_ai_tools_api as
     return l_result;
   end run_in_sandbox;
 
+  /*
+   * Raises tool-not-found unless the tool belongs to the set this run offered to
+   * the model: tools enabled, tool active, tag filter, code mode access, and the
+   * authorization scheme and server condition. A model can name a tool it was
+   * never offered (a hallucination, or a name from an earlier turn); the tool
+   * list alone is not a permission.
+   *
+   * The providers always pass the per-call settings of the run. A caller that
+   * passes none (or a record that is not initialized) does not tell which tools
+   * the run offered, so only the gates of the tool itself apply: active, scheme
+   * and condition. The condition still sees the run context of the record.
+   */
+  procedure assert_tool_offered(
+    p_tool_code in uc_ai_tools.code%type
+  , p_settings  in uc_ai_settings.t_settings
+  )
+  as
+    l_scope        uc_ai_logger.scope := gc_scope_prefix || 'assert_tool_offered';
+    l_known_run    boolean;
+    l_tool_tags    apex_t_varchar2; -- @dbLinter ignore(G-2410) used in SQL
+    l_tag_filter   number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_scheme       uc_ai_tools.authorization_schema%type;
+    l_condition    uc_ai_tools.server_condition%type;
+    l_offered      boolean := false;
+  begin
+    l_known_run := nvl(p_settings.initialized, false);
+
+    if l_known_run and not nvl(p_settings.enable_tools, false) then
+      null; -- tools are switched off for the run: nothing was offered
+    else
+      if l_known_run then
+        l_tool_tags := p_settings.tool_tags;
+        if l_tool_tags is not null and l_tool_tags.count > 0 then
+          l_tag_filter := 1;
+        end if;
+        if nvl(p_settings.enable_programmatic_tools, false) then
+          l_programmatic := 1;
+        end if;
+      end if;
+
+      begin
+        select t.authorization_schema, t.server_condition
+          into l_scheme, l_condition
+          from uc_ai_tools t
+         where t.code = p_tool_code
+           and t.active = 1
+           -- with code mode on, a 'code' tool is reachable only through callTool
+           and (l_programmatic = 0 or t.code_mode_access in ('direct', 'both'))
+           and (
+                l_tag_filter = 0
+                 or t.id in (
+                   select tt.tool_id
+                     from uc_ai_tool_tags tt
+                    where tt.tag_name member of l_tool_tags
+                 )
+               );
+        l_offered := passes_gates(
+                       p_tool_code   => p_tool_code
+                     , p_scheme      => l_scheme
+                     , p_condition   => l_condition
+                     , p_run_context => p_settings.ctx_run_context
+                     );
+      exception
+        when no_data_found then -- @dblinter ignore(G-5040): "not offered" is the answer, raised as tool-not-found below
+          l_offered := false;
+      end;
+    end if;
+
+    if not l_offered then
+      uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_tool_not_found
+      , p_scope      => l_scope
+      , p0           => p_tool_code
+      );
+    end if;
+  end assert_tool_offered;
+
   function execute_agent_tool(
     p_tool_code in uc_ai_tools.code%type
   , p_arguments in json_object_t
@@ -1246,13 +1574,29 @@ create or replace package body uc_ai_tools_api as
     l_outer  t_ptc_ctx;
     l_veto   varchar2(4000 char);
   begin
-    -- Normal tool: unchanged behaviour.
-    if p_tool_code <> c_code_mode_tool_code then
+    -- Normal tool: only a tool this run offered to the model may run. A null
+    -- code is a normal (unknown) tool, never the meta-tool.
+    if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
+      assert_tool_offered(p_tool_code => p_tool_code, p_settings => p_settings);
+
       return execute_tool(
                p_tool_code   => p_tool_code
              , p_arguments   => p_arguments
              , p_run_context => p_settings.ctx_run_context
              );
+    end if;
+
+    -- The meta-tool exists only for a run that offered it. A model can name it
+    -- anyway; without this check it would get up to gc_ptc_max_inner_calls tool
+    -- calls on top of the run's own p_max_tool_calls.
+    if nvl(p_settings.initialized, false)
+       and not (nvl(p_settings.enable_tools, false) and nvl(p_settings.enable_programmatic_tools, false))
+    then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_tool_not_found
+      , p_scope      => l_scope
+      , p0           => p_tool_code
+      );
     end if;
 
     -- Code mode is mandatory-sandboxed: run the model-authored program in the
@@ -1853,7 +2197,8 @@ create or replace package body uc_ai_tools_api as
     p_authorization_schema  in uc_ai_tools.authorization_schema%type default null,
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
-    p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both'
+    p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
+    p_server_condition      in uc_ai_tools.server_condition%type default null
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'create_tool_from_schema';
@@ -1866,6 +2211,8 @@ create or replace package body uc_ai_tools_api as
   begin
     uc_ai_logger.log('Creating tool from schema', l_scope, 'Tool: ' || p_tool_code);
 
+    validate_server_condition(p_tool_code, p_server_condition);
+
     l_schema_clob := case when p_json_schema is not null then p_json_schema.to_clob else null end;
 
     -- Create the tool record
@@ -1877,6 +2224,7 @@ create or replace package body uc_ai_tools_api as
       version,
       function_call,
       authorization_schema,
+      server_condition,
       code_mode_access,
       created_by,
       created_at,
@@ -1890,6 +2238,7 @@ create or replace package body uc_ai_tools_api as
       p_version,
       p_function_call,
       p_authorization_schema,
+      p_server_condition,
       p_code_mode_access,
       p_created_by,
       systimestamp,
@@ -1958,7 +2307,8 @@ create or replace package body uc_ai_tools_api as
     p_authorization_schema  in uc_ai_tools.authorization_schema%type default null,
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
-    p_code_mode_access      in uc_ai_tools.code_mode_access%type default null
+    p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
+    p_server_condition      in uc_ai_tools.server_condition%type default null
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'merge_tool_from_schema';
@@ -1971,6 +2321,8 @@ create or replace package body uc_ai_tools_api as
     l_schema_clob clob;
   begin
     uc_ai_logger.log('Merging tool from schema', l_scope, 'Tool: ' || p_tool_code);
+
+    validate_server_condition(p_tool_code, p_server_condition);
 
     l_schema_clob := case when p_json_schema is not null then p_json_schema.to_clob else null end;
 
@@ -1994,6 +2346,7 @@ create or replace package body uc_ai_tools_api as
              version              = p_version,
              function_call        = p_function_call,
              authorization_schema = p_authorization_schema,
+             server_condition     = p_server_condition,
              -- null keeps the stored value: re-running a merge script must not
              -- silently widen a tool that was narrowed to 'direct' or 'code'
              code_mode_access     = nvl(p_code_mode_access, code_mode_access),
@@ -2022,6 +2375,7 @@ create or replace package body uc_ai_tools_api as
         version,
         function_call,
         authorization_schema,
+        server_condition,
         code_mode_access,
         created_by,
         created_at,
@@ -2035,6 +2389,7 @@ create or replace package body uc_ai_tools_api as
         p_version,
         p_function_call,
         p_authorization_schema,
+        p_server_condition,
         nvl(p_code_mode_access, 'both'),
         p_created_by,
         systimestamp,

@@ -38,6 +38,10 @@ as
    * server-side by the provider, not locally. They are returned even when
    * p_enable_tools is false (local function tools disabled), so callers should
    * still attach the array whenever it is non-empty.
+   *
+   * A tool with an authorization scheme or a server condition is included only
+   * when its gates let it through (see create_tool_from_schema). p_run_context is
+   * the run context handed to the server condition as :CTX.
    */
   function get_tools_array (
     p_provider        in uc_ai.provider_type
@@ -46,6 +50,7 @@ as
   , p_enable_tools    in boolean default null
   , p_provider_tools  in json_array_t default null
   , p_programmatic_tools       in boolean default false
+  , p_run_context     in clob default null
   ) return json_array_t;
 
   /*
@@ -69,7 +74,10 @@ as
   /*
    * Provider-facing tool executor that is aware of code mode.
    *
-   * For a normal tool this is just execute_tool. For the code-mode meta-tool
+   * For a normal tool this is execute_tool, after a check that the run offered
+   * the tool: tools enabled, tool active, tag filter, code mode access, and the
+   * authorization scheme and server condition. A tool that was not offered raises
+   * tool-not-found (ORA-20504). For the code-mode meta-tool
    * (c_code_mode_tool_code) it runs the model-authored JavaScript in the
    * dedicated low-privilege sandbox schema (via the c_ptc_runner_synonym synonym),
    * having first published this run's allow-list + inner-call budget (derived from
@@ -179,12 +187,22 @@ as
    * @param p_json_schema        JSON schema defining the tool parameters
    * @param p_active             Whether the tool is active (default 1)
    * @param p_version            Tool version (default '1.0')
-   * @param p_authorization_schema Authorization schema if needed
+   * @param p_authorization_schema Name of an APEX authorization scheme. The tool is
+   *                             offered and runs only when the scheme grants access
+   *                             in the running application. Without an APEX session,
+   *                             and in the technical session of a background agent
+   *                             run (UC_AI_AGENT_EXEC), the scheme denies access.
    * @param p_created_by         User creating the tool
    * @param p_tags               Array of tags to associate with the tool
    * @param p_code_mode_access   Code-mode availability: 'direct' (normal tool only),
    *                             'code' (only callable via callTool in a program), or
    *                             'both' (default)
+   * @param p_server_condition   Body of a PL/SQL function that returns boolean. The
+   *                             tool is offered and runs only when it returns true.
+   *                             The run context is bound as :CTX (a JSON object).
+   *                             Null, false and an error hide the tool. The syntax is
+   *                             checked at registration, and a bind variable other
+   *                             than :CTX is rejected.
    *
    * @return tool_id             The ID of the created tool
    */
@@ -198,7 +216,8 @@ as
     p_authorization_schema  in uc_ai_tools.authorization_schema%type default null,
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
-    p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both'
+    p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
+    p_server_condition      in uc_ai_tools.server_condition%type default null
   ) return uc_ai_tools.id%type;
 
   /*
@@ -215,7 +234,10 @@ as
    * @param p_json_schema        JSON schema defining the tool parameters
    * @param p_active             Whether the tool is active (default 1)
    * @param p_version            Tool version (default '1.0')
-   * @param p_authorization_schema Authorization schema if needed
+   * @param p_authorization_schema Name of an APEX authorization scheme. The tool is
+   *                             offered and runs only when the scheme grants access
+   *                             in the running application. Without an APEX session
+   *                             the scheme denies access.
    * @param p_created_by         User creating the tool
    * @param p_tags               Array of tags to associate with the tool
    * @param p_code_mode_access   Code-mode availability: 'direct' (normal tool only),
@@ -224,6 +246,12 @@ as
    *                             stored for an existing tool and uses 'both' for a
    *                             new one, so re-running a merge script never widens
    *                             a tool that was deliberately narrowed.
+   * @param p_server_condition   Body of a PL/SQL function that returns boolean. The
+   *                             tool is offered and runs only when it returns true.
+   *                             The run context is bound as :CTX (a JSON object).
+   *                             Null, false and an error hide the tool. A merge
+   *                             replaces the stored condition, as it does the
+   *                             authorization scheme.
    *
    * @return tool_id             The ID of the created or updated tool
    */
@@ -237,7 +265,8 @@ as
     p_authorization_schema  in uc_ai_tools.authorization_schema%type default null,
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
-    p_code_mode_access      in uc_ai_tools.code_mode_access%type default null
+    p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
+    p_server_condition      in uc_ai_tools.server_condition%type default null
   ) return uc_ai_tools.id%type;
 
 end uc_ai_tools_api;

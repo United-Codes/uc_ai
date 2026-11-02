@@ -1314,6 +1314,7 @@ create or replace package body uc_ai_oci as
     , p_enable_tools => l_settings.enable_tools
     , p_provider_tools => l_settings.provider_tools
     , p_programmatic_tools => l_settings.enable_programmatic_tools
+    , p_run_context => l_settings.ctx_run_context
     );
 
     if l_tools.get_size > 0 then
