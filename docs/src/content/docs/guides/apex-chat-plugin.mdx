@@ -292,6 +292,12 @@ Types](/products/uc-ai/docs/guides/chat-widgets-custom-types/).
   href="/products/uc-ai/docs/guides/chat-widgets/"
 />
 
+**Client tools** let the agent start a fixed action in the browser of the user:
+refresh a region, open a page, set a page item, or show a message. No region
+attribute turns them on. You enable them for an application and page with
+`uc_ai_chat_client.allow_tool`. The model never writes JavaScript. Needs UC AI
+26.6. See [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/).
+
 The title goes to `uc_ai_agent_sessions.title`. The rating goes to
 `uc_ai_agent_sessions.feedback_rating`, with `feedback_comment` and
 `feedback_at`. `uc_ai_agents_api.list_sessions` returns all four columns, so one
@@ -418,6 +424,7 @@ plug-in is 26.5. This table gives the UC AI version that introduced each feature
 | Chat region, tools, reasoning | 26.1 |
 | Auto Generate Title, Collect Feedback, Agent Run Context, Run Context Drift | 26.3 |
 | Widgets, Custom Widgets | 26.5 |
+| Client tools (server side) | 26.6 |
 
 <LinkCard
   title="The run context"

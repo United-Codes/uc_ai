@@ -126,6 +126,7 @@ export default defineConfig({
 								"guides/apex-chat-plugin",
 								"guides/chat-widgets",
 								"guides/chat-widgets-custom-types",
+								"guides/chat-client-tools",
 							],
 						},
 						{

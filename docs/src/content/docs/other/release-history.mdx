@@ -5,6 +5,28 @@ sidebar:
   order: 3
 ---
 
+## v26.6
+
+Version 26.6 is in development and not released yet.
+
+To upgrade, run the `upgrade_uc_ai.sql` script attached to the [GitHub release](https://github.com/United-Codes/uc_ai/releases). See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).
+
+**Features**:
+
+Chat plug-in:
+
+- **[Client tools](/products/uc-ai/docs/guides/chat-client-tools/)** (`uc_ai_chat_client`): let the model of an APEX Chat region start a fixed action in the browser of the user, without writing JavaScript. Four built-in tools exist: `apex_refresh_region`, `apex_navigate`, `apex_set_item` and `apex_show_message`. You enable them for an application and a page with `uc_ai_chat_client.allow_tool`, and you remove them with `revoke_tool`. The server validates each call against this policy. The browser fetches the stored actions once and claims each action once. The model gets no result of the action. This release contains the server side. The JavaScript API for the handlers is in the documentation of the plug-in.
+- **Custom client tools.** `create_tool_from_schema` and `merge_tool_from_schema` have the new parameter `p_execution_target` (`server` or `client`). The function body of a client tool is a validator. A custom client tool can send rows of another tool to the browser with the parameter `data_source`. See [Register a custom client tool](/products/uc-ai/docs/guides/chat-client-tools/#register-a-custom-client-tool).
+
+Tools:
+
+- **Offer a tool only when a condition is true.** The new parameter `p_server_condition` of `create_tool_from_schema` and `merge_tool_from_schema` takes the body of a PL/SQL function that returns a `BOOLEAN`. UC AI offers the tool only when the function returns `true`. The run context is available as `:CTX`. See [Offer a tool only when a condition is true](/products/uc-ai/docs/guides/tools/#offer-a-tool-only-when-a-condition-is-true).
+
+**Behavior notes**:
+
+- **UC AI now enforces the authorization scheme of a tool.** UC AI offers a tool with `p_authorization_schema` only when `apex_authorization.is_authorized` grants access. The scheme denies access without an APEX session, and in the technical session of a background agent run. Make sure that each tool with a scheme is still offered in your runs. See [Add an authorization scheme](/products/uc-ai/docs/guides/tools/#add-an-authorization-scheme).
+- **The upgrade adds columns and tables.** `upgrade_uc_ai.sql` adds the columns `uc_ai_tools.server_condition`, `uc_ai_tools.execution_target`, and `uc_ai_chat_messages.client_tools`. It adds the tables `uc_ai_chat_client_policy` and `uc_ai_chat_client_actions`. It registers the four built-in client tools.
+
 ## v26.5
 
 To upgrade, run the `upgrade_uc_ai.sql` script attached to the [GitHub release](https://github.com/United-Codes/uc_ai/releases). The script changes the tables, the triggers, the packages, and the views in one run. It replaces `upgrade_packages.sql` and the migration scripts. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).

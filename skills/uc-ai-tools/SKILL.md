@@ -1,6 +1,6 @@
 ---
 name: uc-ai-tools
-description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, or reading a caller-bound value from the reserved run-context argument _ctx.
+description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, reading a caller-bound value from the reserved run-context argument _ctx, or letting the model start a fixed browser action in an APEX Chat region with a client tool (p_execution_target => 'client', uc_ai_chat_client.allow_tool).
 ---
 
 # UC AI Tools — Let the AI Call Your PL/SQL
@@ -31,7 +31,10 @@ function create_tool_from_schema(
   p_version               in uc_ai_tools.version%type default '1.0',
   p_authorization_schema  in uc_ai_tools.authorization_schema%type default null,
   p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
-  p_tags                  in apex_t_varchar2 default apex_t_varchar2()
+  p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
+  p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
+  p_server_condition      in uc_ai_tools.server_condition%type default null,
+  p_execution_target      in uc_ai_tools.execution_target%type default 'server'
 ) return uc_ai_tools.id%type;
 ```
 
@@ -247,6 +250,31 @@ Defaults differ per procedure: `create_tool_from_schema` defaults to `'both'`;
 already has and uses `both` for a new one — so re-running a merge script never
 widens a tool you deliberately narrowed.
 
+## Client tools (APEX Chat)
+
+A client tool lets the model start a fixed action in the browser of an APEX Chat user. The model never writes JavaScript. Needs UC AI 26.6 or later. Register it with `p_execution_target => 'client'` (`'server'` is the default; `merge_tool_from_schema` keeps the stored target when you pass null).
+
+- **The body is a validator.** It returns `null` when the call is valid and a reason text when it is not. The model gets `{"status":"queued",...}` or `{"status":"rejected","reason":"..."}`, never an error and never a result of the action (fire-and-forget).
+- **Code mode never gets a client tool.** `p_code_mode_access` `both` becomes `direct`. `code` raises `ORA-20503`.
+- **Offer gate.** UC AI offers a client tool only in a chat turn of the APEX Chat plug-in whose policy enables it. A nested execution (workflow step, delegate, handoff) and two parallel turns of one session never get it.
+- **Policy.** `uc_ai_chat_client.allow_tool(p_app_id, p_tool_code, p_value, p_page_id)` and `revoke_tool` (same arguments) write `uc_ai_chat_client_policy`. A null page means every page. Neither procedure commits. A wrong tool or value raises `ORA-20910`. The plug-in copies the policy rows of the current app and page when the user sends a message.
+- **Four built-in tools** (tag `apex_client`, hidden until a policy row enables them): `apex_refresh_region` (value: region static id, case-sensitive), `apex_navigate` (value: page id or alias, never a URL), `apex_set_item` (value: item name), `apex_show_message` (no value).
+- **Custom tool values** are the codes of the tools that its `data_source` (`tool:<tool_name>`) can read. Without a value, the tool cannot use a `data_source`.
+- **The browser claims each action once.** The server sends only the canonical keys of the action. Nothing filters values nested in an `object` or `array` parameter.
+
+```sql
+begin
+  uc_ai_chat_client.allow_tool(107, 'apex_navigate', 'ORDERS');
+  uc_ai_chat_client.allow_tool(107, 'apex_show_message');
+  uc_ai_chat_client.allow_tool(p_app_id => 107, p_tool_code => 'apex_set_item',
+                               p_value => 'P10_CUSTOMER', p_page_id => 10);
+  commit;
+end;
+/
+```
+
+Name the allowed values in the agent prompt. A generic browser handler that reads an item name from the action lets the model write to every item. Full guide: https://www.united-codes.com/products/uc-ai/docs/guides/chat-client-tools/
+
 ## Provider (server-side) tools
 
 Some providers run their own tools server-side (web search, for example). Append their raw, provider-native definitions — UC AI sends them verbatim and does not execute them:
@@ -338,6 +366,7 @@ For larger result sets, TOON encoding cuts token usage substantially compared to
 
 - Tools guide: https://www.united-codes.com/products/uc-ai/docs/guides/tools/
 - The run context: https://www.united-codes.com/products/uc-ai/docs/guides/tools/#the-run-context
+- Client tools in the APEX Chat plug-in: https://www.united-codes.com/products/uc-ai/docs/guides/chat-client-tools/
 - Programmatic tool calling (code mode): https://www.united-codes.com/products/uc-ai/docs/guides/programmatic-tool-calling/
 - Interactive JSON schema builder: https://www.united-codes.com/products/uc-ai/docs/other/json-schema/
 - Reasoning (better tool planning): https://www.united-codes.com/products/uc-ai/docs/guides/reasoning/

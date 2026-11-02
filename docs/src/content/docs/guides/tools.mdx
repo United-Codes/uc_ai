@@ -103,6 +103,7 @@ Parameters:
 - `p_tags`: the tags of the tool. Tags enable or disable a tool for one call.
 - `p_server_condition`: optional. The body of a PL/SQL function that returns a `BOOLEAN`. UC AI offers the tool only when the function returns `true`. See [Offer a tool only when a condition is true](#offer-a-tool-only-when-a-condition-is-true).
 - `p_authorization_schema`: optional. The name of an APEX authorization scheme. UC AI offers the tool only when the scheme grants access.
+- `p_execution_target`: optional. `server` (the default) or `client`. A client tool starts a fixed action in the browser of an APEX Chat user. See [Client tools](#client-tools).
 
 `create_tool_from_schema` is **create-only**. If a tool with the same `p_tool_code` exists, the function raises an error.
 
@@ -309,6 +310,12 @@ The condition runs with the privileges of the UC AI schema, as the function of t
 <Aside type="caution">
 `uc_ai_tools_api.execute_tool` is the PL/SQL API for your own code. It does not check the gates, the tag set, or the `active` flag. Only a tool call that a model requests goes through these checks.
 </Aside>
+
+## Client tools
+
+A client tool starts a fixed action in the browser of the user, for example a refresh of an APEX region. Register it with `p_execution_target => 'client'`. The function body of a client tool does not run the action. It is a validator that returns `null` when the call is valid, and a reason for the model when it is not.
+
+The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. It never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the four built-in tools, and how to register your own.
 
 ## Using tools
 
