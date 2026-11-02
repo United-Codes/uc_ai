@@ -7,6 +7,16 @@ create or replace package body uc_ai_tools_api as
   e_bind_not_found exception;
   pragma exception_init(e_bind_not_found, -1006);
 
+  -- Client tools: the validator block returns this marker in front of the validator
+  -- result, so the block never returns null (exec_function_call raises on null)
+  gc_client_ok_marker constant varchar2(10 char) := 'UCAIOK';
+  -- What the model reads when a validator fails: no error text, it could name tables or code
+  gc_client_check_failed constant varchar2(200 char) :=
+    'The call could not be checked. Do not repeat it.';
+  -- What the model reads when it calls a client tool that the chat turn does not enable (any more)
+  gc_client_not_enabled constant varchar2(200 char) :=
+    'This tool is not enabled in this chat right now.';
+
   -- Programmatic tool-calling (code mode) run context. Set by execute_agent_tool
   -- around a sandboxed run and read by the uc_ai_ptc_api gateway (same session,
   -- same package instantiation) to enforce the allow-list + inner-call budget.
@@ -899,10 +909,11 @@ create or replace package body uc_ai_tools_api as
   end is_scheme_authorized;
 
   /*
-   * Both gates of one tool. The scheme runs first: it is cheaper, and a condition
-   * does not run for a user who has no access to the tool.
+   * The two gates of the tool row: the authorization scheme and the server
+   * condition. The scheme runs first: it is cheaper, and a condition does not run
+   * for a user who has no access to the tool.
    */
-  function passes_gates(
+  function passes_row_gates(
     p_tool_code   in uc_ai_tools.code%type
   , p_scheme      in uc_ai_tools.authorization_schema%type
   , p_condition   in clob
@@ -922,6 +933,39 @@ create or replace package body uc_ai_tools_api as
     end if;
 
     return true;
+  end passes_row_gates;
+
+  /*
+   * The gates of one tool. A client tool (p_execution_target = 'client') needs
+   * more than the two gates of its row: the chat turn that runs now must have
+   * enabled it (uc_ai_chat_client.is_tool_enabled), so it is hidden outside a
+   * chat turn. That check runs first: it is the one that decides if the tool
+   * exists for this turn at all. Then the gates of the row (passes_row_gates).
+   * An unknown execution target hides the tool.
+   */
+  function passes_gates(
+    p_tool_code        in uc_ai_tools.code%type
+  , p_scheme           in uc_ai_tools.authorization_schema%type
+  , p_condition        in clob
+  , p_run_context      in clob
+  , p_execution_target in uc_ai_tools.execution_target%type
+  ) return boolean
+  as
+  begin
+    if p_execution_target = 'client' then
+      if not uc_ai_chat_client.is_tool_enabled(p_tool_code) then
+        return false;
+      end if;
+    elsif p_execution_target is null or p_execution_target <> 'server' then
+      return false;
+    end if;
+
+    return passes_row_gates(
+             p_tool_code   => p_tool_code
+           , p_scheme      => p_scheme
+           , p_condition   => p_condition
+           , p_run_context => p_run_context
+           );
   end passes_gates;
 
 
@@ -984,7 +1028,7 @@ create or replace package body uc_ai_tools_api as
 
     <<fetch_tools>>
     for rec in (
-      select id, code, code_mode_access, authorization_schema, server_condition
+      select id, code, code_mode_access, execution_target, authorization_schema, server_condition
         from uc_ai_tools
        where (
               l_enable_tool_filter = 0
@@ -1005,6 +1049,7 @@ create or replace package body uc_ai_tools_api as
       , p_scheme      => rec.authorization_schema
       , p_condition   => rec.server_condition
       , p_run_context => p_run_context
+      , p_execution_target => rec.execution_target
       );
 
       l_found_tools := l_found_tools + 1;
@@ -1015,13 +1060,18 @@ create or replace package body uc_ai_tools_api as
       -- (When code mode is off, code_mode_access is ignored and every tool is a
       -- normal tool, exactly as before.)
 
+      -- A client tool never gets a catalog entry: a program must not start an
+      -- action in the user's browser (the table check also forces 'direct').
       -- Catalog entry (callable via callTool) for code/both tools. One line per
       -- tool, so newlines in a description are folded to keep the line intact.
       -- The description is carried in full: it is the only documentation a code-only
       -- tool gets (the catalog lists parameter names, not the JSON schema), so it is
       -- never shortened. A tool is left out entirely - and logged - if it no longer
       -- fits, which is visible, unlike a silently cut description.
-      if p_programmatic_tools and rec.code_mode_access in ('code', 'both') then
+      if p_programmatic_tools
+         and rec.code_mode_access in ('code', 'both')
+         and rec.execution_target = 'server'
+      then
         l_cat_name   := l_tool_base.get_string('name');
         l_cat_params := tool_param_names(l_tool_base, l_schema_key);
         l_cat_desc   := translate(l_tool_base.get_string('description'), chr(10) || chr(13) || chr(9), '   ');
@@ -1205,6 +1255,107 @@ create or replace package body uc_ai_tools_api as
   end unwrap_object_parameter;
 
 
+  /*
+   * The stored body of a client tool is a validator: it returns null when the
+   * call is valid and a reason when it is not. exec_function_call raises when a
+   * body returns null, so the block returns the marker 'UCAIOK' followed by the
+   * validator result: always a text, never null.
+   *
+   * The wrapper text has no colon: exec_function_call counts the bind variables
+   * of the whole text, and only the one of the validator (:ARGUMENTS) may be there.
+   */
+  function client_validator_block(
+    p_validator in clob
+  ) return clob
+  as
+  begin
+    return '
+        DECLARE
+          function client_validator
+          return clob
+          as
+          begin
+            ' || p_validator || '
+          end client_validator;
+        BEGIN
+          return ''' || gc_client_ok_marker || ''' || client_validator;
+        END;';
+  end client_validator_block;
+
+  -- {"status": ..., "reason": ...} built with the JSON API: a reason with quotes,
+  -- line breaks or control characters is escaped, never concatenated
+  function client_result(
+    p_queued in boolean
+  , p_reason in varchar2 default null
+  ) return clob
+  as
+    l_result json_object_t := json_object_t();
+  begin
+    if p_queued then
+      l_result.put('status', 'queued');
+      l_result.put('message', 'Queued. It runs in the user''s browser after your answer. You get no result.');
+    else
+      l_result.put('status', 'rejected');
+      l_result.put('reason', p_reason);
+    end if;
+    return l_result.to_clob;
+  end client_result;
+
+  /*
+   * Runs the validator of a client tool and turns the outcome into the result
+   * the model gets. Never raises: several providers stop the whole run when a
+   * tool raises. The error text of a failure goes to the log, not to the model:
+   * it can name tables, columns or code. The result does not echo the arguments
+   * (the validator sees them, with the run context, but only it).
+   */
+  function execute_client_tool(
+    p_tool_code in uc_ai_tools.code%type
+  , p_validator in clob
+  , p_arguments in json_object_t
+  ) return clob
+  as
+    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'execute_client_tool';
+    l_raw    clob;
+    l_reason varchar2(4000 char);
+    l_error  varchar2(32767 char);
+  begin
+    l_raw := exec_function_call(
+               p_function_call => client_validator_block(p_validator)
+             , p_arguments     => p_arguments
+             );
+
+    if l_raw is null
+       or sys.dbms_lob.substr(l_raw, length(gc_client_ok_marker), 1) <> gc_client_ok_marker
+    then
+      uc_ai_logger.log_error('Validator of client tool ' || p_tool_code || ' gave no result, the call is rejected', l_scope);
+      return client_result(false, gc_client_check_failed);
+    end if;
+
+    -- everything after the marker is the reason; a null validator result is "valid"
+    l_reason := sys.dbms_lob.substr(l_raw, 4000, length(gc_client_ok_marker) + 1);
+    if l_reason is null then
+      return client_result(true);
+    end if;
+    return client_result(false, l_reason);
+  exception
+    when others then -- @dblinter ignore(G-5030): a failing validator rejects the call and is logged; it must never raise into the run
+      l_error := sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace;
+      begin
+        uc_ai_logger.log_error(
+          'Validator of client tool ' || p_tool_code || ' failed, the call is rejected'
+        , l_scope
+        , l_error
+        );
+      exception
+        -- logging needs a cursor: with no cursor left (ORA-01000) it would raise here
+        -- @dblinter ignore(G-5040): the only handler of this block; the rejected result below must still reach the model
+        when others then -- @dblinter ignore(G-5030): same reason
+          null;
+      end;
+      return client_result(false, gc_client_check_failed);
+  end execute_client_tool;
+
+
   function execute_tool(
     p_tool_code   in uc_ai_tools.code%type
   , p_arguments   in json_object_t
@@ -1213,11 +1364,12 @@ create or replace package body uc_ai_tools_api as
   as
     l_scope   uc_ai_logger.scope := gc_scope_prefix || 'execute_tool';
     l_fc_code clob;
+    l_target  uc_ai_tools.execution_target%type;
     l_args    json_object_t;
   begin
     begin
-      select function_call
-        into l_fc_code
+      select function_call, execution_target
+        into l_fc_code, l_target
         from uc_ai_tools
        where code = p_tool_code;
     exception
@@ -1247,6 +1399,17 @@ create or replace package body uc_ai_tools_api as
     l_args := unwrap_object_parameter(p_tool_code, l_args);
 
     l_args.put(uc_ai.c_run_context_key, run_context_object(p_run_context));
+
+    -- A client tool only validates here. The browser runs the action after the
+    -- turn, from the model's own arguments (never from this copy, which holds the
+    -- run context).
+    if l_target = 'client' then
+      return execute_client_tool(
+               p_tool_code => p_tool_code
+             , p_validator => l_fc_code
+             , p_arguments => l_args
+             );
+    end if;
 
     return exec_function_call(
       p_function_call => l_fc_code
@@ -1332,6 +1495,7 @@ create or replace package body uc_ai_tools_api as
     l_allowed   boolean := false;
     l_scheme    uc_ai_tools.authorization_schema%type;
     l_condition uc_ai_tools.server_condition%type;
+    l_target    uc_ai_tools.execution_target%type;
   begin
     if not g_ptc_active then
       uc_ai_error.raise_error(
@@ -1357,12 +1521,14 @@ create or replace package body uc_ai_tools_api as
     -- program from reaching tools that were never offered for the run.
     if g_ptc_enable then
       begin
-        select t.authorization_schema, t.server_condition
-          into l_scheme, l_condition
+        select t.authorization_schema, t.server_condition, t.execution_target
+          into l_scheme, l_condition, l_target
           from uc_ai_tools t
          where t.code = p_tool_code
            and t.active = 1
            and t.code_mode_access in ('code', 'both')
+           -- a client tool is never callable from a program (same answer as for an unknown tool)
+           and t.execution_target = 'server'
            and (
                 g_ptc_tag_filter = 0
                  or t.id in (
@@ -1386,6 +1552,7 @@ create or replace package body uc_ai_tools_api as
                , p_scheme      => l_scheme
                , p_condition   => l_condition
                , p_run_context => g_ptc_settings.ctx_run_context
+               , p_execution_target => l_target
                )
     then
       l_allowed := false;
@@ -1494,10 +1661,16 @@ create or replace package body uc_ai_tools_api as
    * passes none (or a record that is not initialized) does not tell which tools
    * the run offered, so only the gates of the tool itself apply: active, scheme
    * and condition. The condition still sees the run context of the record.
+   *
+   * One case is no error: a client tool whose row gates let the call through, but
+   * whose chat turn does not enable it. The gate can close in the middle of a turn
+   * (the user sends a second message). po_gate_closed is true then and the call
+   * returns normally, so the caller can give the model a rejected result.
    */
   procedure assert_tool_offered(
-    p_tool_code in uc_ai_tools.code%type
-  , p_settings  in uc_ai_settings.t_settings
+    p_tool_code      in  uc_ai_tools.code%type
+  , p_settings       in  uc_ai_settings.t_settings
+  , po_gate_closed   out boolean
   )
   as
     l_scope        uc_ai_logger.scope := gc_scope_prefix || 'assert_tool_offered';
@@ -1507,8 +1680,10 @@ create or replace package body uc_ai_tools_api as
     l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
     l_scheme       uc_ai_tools.authorization_schema%type;
     l_condition    uc_ai_tools.server_condition%type;
+    l_target       uc_ai_tools.execution_target%type;
     l_offered      boolean := false;
   begin
+    po_gate_closed := false;
     l_known_run := nvl(p_settings.initialized, false);
 
     if l_known_run and not nvl(p_settings.enable_tools, false) then
@@ -1525,8 +1700,8 @@ create or replace package body uc_ai_tools_api as
       end if;
 
       begin
-        select t.authorization_schema, t.server_condition
-          into l_scheme, l_condition
+        select t.authorization_schema, t.server_condition, t.execution_target
+          into l_scheme, l_condition, l_target
           from uc_ai_tools t
          where t.code = p_tool_code
            and t.active = 1
@@ -1540,19 +1715,40 @@ create or replace package body uc_ai_tools_api as
                     where tt.tag_name member of l_tool_tags
                  )
                );
-        l_offered := passes_gates(
-                       p_tool_code   => p_tool_code
-                     , p_scheme      => l_scheme
-                     , p_condition   => l_condition
-                     , p_run_context => p_settings.ctx_run_context
-                     );
+        if l_target = 'client' then
+          -- The gates of the row decide like for any tool. Only when they let the
+          -- call through and the chat turn does not enable the tool (any more),
+          -- the gate is "closed": that can happen in the middle of a turn, when
+          -- the user sends a second message (two processing turns). It is no
+          -- error of the model, so the caller answers with a rejected result.
+          l_offered := passes_row_gates(
+                         p_tool_code   => p_tool_code
+                       , p_scheme      => l_scheme
+                       , p_condition   => l_condition
+                       , p_run_context => p_settings.ctx_run_context
+                       );
+          if l_offered and not uc_ai_chat_client.is_tool_enabled(p_tool_code) then
+            l_offered      := false;
+            po_gate_closed := true;
+          end if;
+        else
+          l_offered := passes_gates(
+                         p_tool_code   => p_tool_code
+                       , p_scheme      => l_scheme
+                       , p_condition   => l_condition
+                       , p_run_context => p_settings.ctx_run_context
+                       , p_execution_target => l_target
+                       );
+        end if;
       exception
         when no_data_found then -- @dblinter ignore(G-5040): "not offered" is the answer, raised as tool-not-found below
           l_offered := false;
       end;
     end if;
 
-    if not l_offered then
+    if po_gate_closed then
+      uc_ai_logger.log_warn('Client tool call rejected, the chat turn does not enable the tool (any more)', l_scope, p_tool_code);
+    elsif not l_offered then
       uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
       uc_ai_error.raise_error(
         p_error_code => uc_ai_error.c_err_tool_not_found
@@ -1573,11 +1769,23 @@ create or replace package body uc_ai_tools_api as
     l_code   clob;
     l_outer  t_ptc_ctx;
     l_veto   varchar2(4000 char);
+    l_gate_closed boolean;
   begin
     -- Normal tool: only a tool this run offered to the model may run. A null
     -- code is a normal (unknown) tool, never the meta-tool.
     if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
-      assert_tool_offered(p_tool_code => p_tool_code, p_settings => p_settings);
+      assert_tool_offered(
+        p_tool_code    => p_tool_code
+      , p_settings     => p_settings
+      , po_gate_closed => l_gate_closed
+      );
+
+      -- A client tool whose chat turn closed the gate in the middle of the run:
+      -- the model gets a result it can read. An error would stop the whole run
+      -- with several providers.
+      if l_gate_closed then
+        return client_result(false, gc_client_not_enabled);
+      end if;
 
       return execute_tool(
                p_tool_code   => p_tool_code
@@ -1733,6 +1941,15 @@ create or replace package body uc_ai_tools_api as
     sys.dbms_sql.close_cursor(l_cursor_id);
 
     return l_clob;
+  exception
+    when others then
+      -- a failing tool must not leak the cursor: a client tool validator may fail
+      -- again and again (the failure is turned into a rejected result), and a long
+      -- session would run into ORA-01000
+      if l_cursor_id is not null and sys.dbms_sql.is_open(l_cursor_id) then
+        sys.dbms_sql.close_cursor(l_cursor_id);
+      end if;
+      raise;
   end exec_via_dbms_sql;
 
 
@@ -2185,6 +2402,55 @@ create or replace package body uc_ai_tools_api as
   end insert_tool_tags;
 
   /*
+   * Decides the execution target and the code mode access a tool row gets.
+   * A value that is not passed (null) falls back to the stored one (merge of an
+   * existing tool), then to the default ('server', 'both').
+   *
+   * A client tool is never callable from a program: 'both' becomes 'direct', and
+   * 'code' is an error. The table has the same rule as a check constraint; this
+   * check gives the clear message.
+   */
+  procedure resolve_target_and_access(
+    p_tool_code        in  uc_ai_tools.code%type
+  , p_requested_target in  varchar2
+  , p_requested_access in  varchar2
+  , p_stored_target    in  varchar2
+  , p_stored_access    in  varchar2
+  , po_target          out varchar2
+  , po_access          out varchar2
+  )
+  as
+    l_scope uc_ai_logger.scope := gc_scope_prefix || 'resolve_target_and_access';
+  begin
+    po_target := coalesce(p_requested_target, p_stored_target, 'server');
+    po_access := coalesce(p_requested_access, p_stored_access, 'both');
+
+    if po_target not in ('server', 'client') then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'execution target of tool ' || p_tool_code
+      , p1           => 'The value is "' || substr(po_target, 1, 50) || '". Use "server" or "client".'
+      );
+    end if;
+
+    if po_target = 'client' then
+      -- exact values, like the check constraint of the table: 'CODE' or a typo is
+      -- no reason to guess "direct"
+      if po_access is null or po_access not in ('both', 'direct') then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => 'code mode access of tool ' || p_tool_code
+        , p1           => 'A client tool cannot be called from a code-mode program. The value is "'
+                          || substr(po_access, 1, 50) || '". Use "direct" (or "both", which becomes "direct").'
+        );
+      end if;
+      po_access := 'direct';
+    end if;
+  end resolve_target_and_access;
+
+  /*
    * Creates a new tool definition from a JSON schema
    */
   function create_tool_from_schema(
@@ -2198,10 +2464,16 @@ create or replace package body uc_ai_tools_api as
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
-    p_server_condition      in uc_ai_tools.server_condition%type default null
+    p_server_condition      in uc_ai_tools.server_condition%type default null,
+    p_execution_target      in uc_ai_tools.execution_target%type default 'server'
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'create_tool_from_schema';
+
+    -- wide on purpose: resolve_target_and_access validates the value, and a local that
+    -- is as short as the column would raise ORA-06502 for a too long target
+    l_target varchar2(4000 char);
+    l_access varchar2(4000 char);
 
     l_tool_id uc_ai_tools.id%type;
     l_properties json_object_t;
@@ -2212,6 +2484,15 @@ create or replace package body uc_ai_tools_api as
     uc_ai_logger.log('Creating tool from schema', l_scope, 'Tool: ' || p_tool_code);
 
     validate_server_condition(p_tool_code, p_server_condition);
+    resolve_target_and_access(
+      p_tool_code        => p_tool_code
+    , p_requested_target => p_execution_target
+    , p_requested_access => p_code_mode_access
+    , p_stored_target    => null
+    , p_stored_access    => null
+    , po_target          => l_target
+    , po_access          => l_access
+    );
 
     l_schema_clob := case when p_json_schema is not null then p_json_schema.to_clob else null end;
 
@@ -2226,6 +2507,7 @@ create or replace package body uc_ai_tools_api as
       authorization_schema,
       server_condition,
       code_mode_access,
+      execution_target,
       created_by,
       created_at,
       updated_by,
@@ -2239,7 +2521,8 @@ create or replace package body uc_ai_tools_api as
       p_function_call,
       p_authorization_schema,
       p_server_condition,
-      p_code_mode_access,
+      l_access,
+      l_target,
       p_created_by,
       systimestamp,
       p_created_by,
@@ -2308,13 +2591,20 @@ create or replace package body uc_ai_tools_api as
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
-    p_server_condition      in uc_ai_tools.server_condition%type default null
+    p_server_condition      in uc_ai_tools.server_condition%type default null,
+    p_execution_target      in uc_ai_tools.execution_target%type default null
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'merge_tool_from_schema';
 
     l_tool_id uc_ai_tools.id%type;
     l_existing_tool_id uc_ai_tools.id%type;
+    l_stored_target uc_ai_tools.execution_target%type;
+    l_stored_access uc_ai_tools.code_mode_access%type;
+    -- wide on purpose: resolve_target_and_access validates the value, and a local that
+    -- is as short as the column would raise ORA-06502 for a too long target
+    l_target varchar2(4000 char);
+    l_access varchar2(4000 char);
     l_properties json_object_t;
     l_required_arr json_array_t;
     l_required_keys_arr json_key_list := json_key_list();
@@ -2328,14 +2618,26 @@ create or replace package body uc_ai_tools_api as
 
     -- Check if tool already exists
     begin
-      select id
-        into l_existing_tool_id
+      select id, execution_target, code_mode_access
+        into l_existing_tool_id, l_stored_target, l_stored_access
         from uc_ai_tools
        where code = p_tool_code;
     exception
       when no_data_found then
         l_existing_tool_id := null;
     end;
+
+    -- null keeps the stored value (a new tool gets the defaults). A merge never
+    -- changes the execution target of a tool unless a value is passed.
+    resolve_target_and_access(
+      p_tool_code        => p_tool_code
+    , p_requested_target => p_execution_target
+    , p_requested_access => p_code_mode_access
+    , p_stored_target    => l_stored_target
+    , p_stored_access    => l_stored_access
+    , po_target          => l_target
+    , po_access          => l_access
+    );
 
     if l_existing_tool_id is not null then
       -- Update existing tool
@@ -2349,7 +2651,9 @@ create or replace package body uc_ai_tools_api as
              server_condition     = p_server_condition,
              -- null keeps the stored value: re-running a merge script must not
              -- silently widen a tool that was narrowed to 'direct' or 'code'
-             code_mode_access     = nvl(p_code_mode_access, code_mode_access),
+             -- (resolve_target_and_access applied that rule)
+             code_mode_access     = l_access,
+             execution_target     = l_target,
              updated_by           = p_created_by,
              updated_at           = systimestamp
        where id = l_existing_tool_id;
@@ -2377,6 +2681,7 @@ create or replace package body uc_ai_tools_api as
         authorization_schema,
         server_condition,
         code_mode_access,
+        execution_target,
         created_by,
         created_at,
         updated_by,
@@ -2390,7 +2695,8 @@ create or replace package body uc_ai_tools_api as
         p_function_call,
         p_authorization_schema,
         p_server_condition,
-        nvl(p_code_mode_access, 'both'),
+        l_access,
+        l_target,
         p_created_by,
         systimestamp,
         p_created_by,

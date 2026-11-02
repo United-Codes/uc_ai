@@ -1,11 +1,18 @@
 create or replace package body test_uc_ai_tools_api as
   -- @dblinter ignore(g-5010): allow logger in test packages
   -- @dblinter ignore(g-2160): allow initialzing variables in declare in test packages
+  -- @dblinter ignore(g-7210): the client tool tests belong to the tools API suite; they share its fixtures and helpers
 
   gc_test_user constant varchar2(255 char) := 'TEST_USER';
   gc_test_prefix constant varchar2(50 char) := 'TEST_TOOL_';
   gc_gate_tag constant varchar2(30 char) := 'test_gate';
   gc_empty_schema constant varchar2(200 char) := '{"type": "object", "properties": {}, "required": []}';
+  gc_client_ok constant varchar2(50 char) := gc_test_prefix || 'CLIENT_OK';
+  gc_failure_rounds constant pls_integer := 50;
+  -- call_status of a client tool that the chat turn does not enable: a rejected
+  -- result. Every other refusal stays an error (tool-not-found).
+  gc_rejected_not_enabled constant varchar2(100 char) := 'rejected';
+  gc_raised_not_found     constant varchar2(100 char) := 'raised ' || uc_ai_error.c_err_tool_not_found;
 
   /*
    * Setup procedure to initialize test environment
@@ -17,6 +24,16 @@ create or replace package body test_uc_ai_tools_api as
   end setup_test_data;
 
   /*
+   * Rolls back what the test did (the suite has a manual rollback) and clears the
+   * exec context, which is session state
+   */
+  procedure teardown_each as
+  begin
+    rollback;
+    uc_ai.clear_exec_context;
+  end teardown_each;
+
+  /*
    * Cleanup procedure to remove test data
    */
   procedure cleanup_test_data as
@@ -24,6 +41,10 @@ create or replace package body test_uc_ai_tools_api as
     -- Delete test tools and their parameters and tags (cascade should handle parameters and tags)
     delete from uc_ai_tools 
     where code like gc_test_prefix || '%';
+
+    -- the client tool tests publish an exec context; it is session state, which a
+    -- rollback does not clear
+    uc_ai.clear_exec_context;
   exception
     when others then
       raise;
@@ -1082,6 +1103,929 @@ create or replace package body test_uc_ai_tools_api as
     when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
       ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
   end test_execute_refuses_null_tool_code;
+
+  -- ---- Client tools (execution_target = 'client') ----------------------------
+  --
+  -- Fixtures are inserted without a commit and rolled back by utPLSQL after each
+  -- test. The exec context (a package state, not a table) is cleared before each
+  -- test and after the suite by cleanup_test_data.
+
+  function register_client_tool(
+    p_suffix in varchar2
+  , p_body   in clob     default 'return null;'
+  , p_access in varchar2 default null
+  , p_active in number   default 1
+  ) return uc_ai_tools.id%type
+  as
+  begin
+    return uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code        => gc_test_prefix || p_suffix
+    , p_description      => 'Client tool test'
+    , p_function_call    => p_body
+    , p_json_schema      => json_object_t.parse(gc_empty_schema)
+    , p_active           => p_active
+    , p_created_by       => gc_test_user
+    , p_tags             => apex_t_varchar2(gc_gate_tag)
+    , p_code_mode_access => p_access
+    , p_execution_target => 'client'
+    );
+  end register_client_tool;
+
+  -- Stored column values of one tool: 'target/access'
+  function target_and_access(
+    p_suffix in varchar2
+  ) return varchar2
+  as
+    l_result varchar2(100 char);
+  begin
+    select execution_target || '/' || code_mode_access
+      into l_result
+      from uc_ai_tools
+     where code = gc_test_prefix || p_suffix;
+    return l_result;
+  exception
+    when no_data_found then
+      return null;
+  end target_and_access;
+
+  function make_client_exec(
+    p_session in varchar2
+  , p_parent  in number default null
+  ) return number
+  as
+    l_agent_id number;
+    l_exec_id  number;
+  begin
+    begin
+      select a.id into l_agent_id from uc_ai_agents a where a.code = gc_test_prefix || 'AGENT';
+    exception
+      when no_data_found then
+        insert into uc_ai_agents (code, version, status, description, agent_type, workflow_definition,
+                                  created_by, created_at, updated_by, updated_at)
+        values (gc_test_prefix || 'AGENT', 1, 'draft', 'test agent', 'workflow', '{}',
+                gc_test_user, systimestamp, gc_test_user, systimestamp)
+        returning id into l_agent_id;
+    end;
+    insert into uc_ai_agent_executions (agent_id, parent_execution_id, session_id, status, started_at)
+    values (l_agent_id, p_parent, p_session, 'running', systimestamp)
+    returning id into l_exec_id;
+    return l_exec_id;
+  end make_client_exec;
+
+  procedure set_client_ctx(
+    p_session in varchar2
+  , p_exec_id in number
+  )
+  as
+    l_ctx uc_ai.t_exec_context;
+  begin
+    l_ctx.session_id := p_session;
+    l_ctx.exec_id    := p_exec_id;
+    l_ctx.created_by := gc_test_user;
+    uc_ai.set_exec_context(l_ctx);
+  end set_client_ctx;
+
+  -- The state of an enabled chat turn: a top-level execution of a session, a user
+  -- row with turn_status 'processing' and a policy snapshot, and the exec context.
+  -- Returns the id of the user row.
+  function start_chat_turn(
+    p_policy in clob     default '{"' || gc_client_ok || '":[]}'
+  , p_status in varchar2 default 'processing'
+  ) return number
+  as
+    l_session varchar2(255 char) := gc_test_prefix || 'SESSION';
+    l_msg_id  number;
+  begin
+    set_client_ctx(l_session, make_client_exec(l_session));
+    insert into uc_ai_chat_messages (session_id, role, content, turn_status, client_tools, created_by)
+    values (l_session, 'user', 'test', p_status, p_policy, gc_test_user)
+    returning id into l_msg_id;
+    return l_msg_id;
+  end start_chat_turn;
+
+  -- The names of the tools in the tools array, and the catalog text of the
+  -- code-mode meta-tool (anthropic form: name + input_schema)
+  procedure tools_in_array(
+    p_programmatic in boolean
+  , po_direct      out varchar2
+  , po_catalog     out clob
+  )
+  as
+    l_tools json_array_t;
+    l_obj   json_object_t;
+  begin
+    l_tools := uc_ai_tools_api.get_tools_array(
+      p_provider           => uc_ai.c_provider_anthropic
+    , p_tool_tags          => apex_t_varchar2(gc_gate_tag)
+    , p_enable_tools       => true
+    , p_programmatic_tools => p_programmatic
+    );
+    <<tool_loop>>
+    for i in 0 .. l_tools.get_size - 1 loop
+      l_obj := treat(l_tools.get(i) as json_object_t);
+      if l_obj.get_string('name') = uc_ai_tools_api.c_code_mode_tool_code then
+        po_catalog := l_obj.get_object('input_schema').get_object('properties').get_object('code').get_string('description');
+      else
+        po_direct := po_direct || l_obj.get_string('name') || ',';
+      end if;
+    end loop tool_loop;
+  end tools_in_array;
+
+  -- The outcome of calling a tool through execute_agent_tool: the "status" of its
+  -- JSON result, or 'raised <sqlcode>'
+  function call_status(
+    p_suffix   in varchar2
+  , p_settings in uc_ai_settings.t_settings
+  ) return varchar2
+  as
+    l_result clob;
+  begin
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => gc_test_prefix || p_suffix
+    , p_arguments => json_object_t()
+    , p_settings  => p_settings
+    );
+    return coalesce(json_value(l_result, '$.status'), 'no status');
+  exception
+    when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+      return 'raised ' || sqlcode;
+  end call_status;
+
+  function exec_client(
+    p_suffix in varchar2
+  , p_args   in varchar2 default '{}'
+  ) return clob
+  as
+  begin
+    return uc_ai_tools_api.execute_tool(
+      p_tool_code   => gc_test_prefix || p_suffix
+    , p_arguments   => json_object_t.parse(p_args)
+    , p_run_context => '{"tenant":"RUNCTX_SECRET"}'
+    );
+  end exec_client;
+
+  procedure test_client_tool_forced_direct as
+    l_id uc_ai_tools.id%type;
+  begin
+    -- the default access of create is 'both'
+    l_id := uc_ai_tools_api.create_tool_from_schema(
+      p_tool_code        => gc_test_prefix || 'CLIENT_CREATE'
+    , p_description      => 'Client tool test'
+    , p_function_call    => 'return null;'
+    , p_json_schema      => json_object_t.parse(gc_empty_schema)
+    , p_created_by       => gc_test_user
+    , p_execution_target => 'client'
+    );
+    ut.expect(target_and_access('CLIENT_CREATE'), 'create, default access').to_equal('client/direct');
+
+    l_id := uc_ai_tools_api.create_tool_from_schema(
+      p_tool_code        => gc_test_prefix || 'CLIENT_CREATE_BOTH'
+    , p_description      => 'Client tool test'
+    , p_function_call    => 'return null;'
+    , p_json_schema      => json_object_t.parse(gc_empty_schema)
+    , p_created_by       => gc_test_user
+    , p_code_mode_access => 'both'
+    , p_execution_target => 'client'
+    );
+    ut.expect(target_and_access('CLIENT_CREATE_BOTH'), 'create, access both').to_equal('client/direct');
+
+    l_id := register_client_tool('CLIENT_MERGE');
+    ut.expect(target_and_access('CLIENT_MERGE'), 'merge, no access').to_equal('client/direct');
+
+    l_id := register_client_tool('CLIENT_MERGE_BOTH', p_access => 'both');
+    ut.expect(target_and_access('CLIENT_MERGE_BOTH'), 'merge, access both').to_equal('client/direct');
+
+    l_id := register_client_tool('CLIENT_MERGE_DIRECT', p_access => 'direct');
+    ut.expect(target_and_access('CLIENT_MERGE_DIRECT'), 'merge, access direct').to_equal('client/direct');
+  end test_client_tool_forced_direct;
+
+  procedure test_client_tool_code_access_rejected as
+    l_id uc_ai_tools.id%type;
+
+    -- 0 when the call worked, else the sqlcode it raised
+    function create_code(p_suffix in varchar2, p_target in varchar2, p_access in varchar2) return pls_integer is
+      l_new uc_ai_tools.id%type;
+    begin
+      l_new := uc_ai_tools_api.create_tool_from_schema(
+        p_tool_code        => gc_test_prefix || p_suffix
+      , p_description      => 'Client tool test'
+      , p_function_call    => 'return null;'
+      , p_json_schema      => json_object_t.parse(gc_empty_schema)
+      , p_created_by       => gc_test_user
+      , p_code_mode_access => p_access
+      , p_execution_target => p_target
+      );
+      return 0;
+    exception
+      when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+        return sqlcode;
+    end create_code;
+
+    function merge_code(p_suffix in varchar2, p_target in varchar2, p_access in varchar2) return pls_integer is
+      l_new uc_ai_tools.id%type;
+    begin
+      l_new := uc_ai_tools_api.merge_tool_from_schema(
+        p_tool_code        => gc_test_prefix || p_suffix
+      , p_description      => 'Client tool test'
+      , p_function_call    => 'return null;'
+      , p_json_schema      => json_object_t.parse(gc_empty_schema)
+      , p_created_by       => gc_test_user
+      , p_code_mode_access => p_access
+      , p_execution_target => p_target
+      );
+      return 0;
+    exception
+      when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+        return sqlcode;
+    end merge_code;
+  begin
+    ut.expect(create_code('CLIENT_BAD1', 'client', 'code'), 'create client + code')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(target_and_access('CLIENT_BAD1'), 'no row for create client + code').to_be_null();
+
+    ut.expect(merge_code('CLIENT_BAD2', 'client', 'code'), 'merge new client + code')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(target_and_access('CLIENT_BAD2'), 'no row for merge client + code').to_be_null();
+
+    ut.expect(create_code('CLIENT_BAD3', 'bogus', 'both'), 'create unknown target')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(merge_code('CLIENT_BAD4', 'CLIENT', null), 'merge target in upper case')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(target_and_access('CLIENT_BAD3'), 'no row for unknown target').to_be_null();
+
+    -- an existing client tool keeps its row when a merge asks for 'code'
+    l_id := register_client_tool('CLIENT_STAYS');
+    ut.expect(merge_code('CLIENT_STAYS', null, 'code'), 'merge existing client + code')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(target_and_access('CLIENT_STAYS'), 'row kept').to_equal('client/direct');
+
+    -- an existing 'code' server tool cannot become a client tool by a merge
+    l_id := register_gated_tool('CODE_SERVER', p_access => 'code');
+    ut.expect(merge_code('CODE_SERVER', 'client', null), 'code server tool to client')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(target_and_access('CODE_SERVER'), 'server tool kept').to_equal('server/code');
+  end test_client_tool_code_access_rejected;
+
+  -- The tool is missing from the list of tools (offered_count 0), and a call that
+  -- comes anyway gets a rejected result, never an error (see
+  -- test_client_gate_closed_mid_turn_rejects).
+  procedure test_client_tool_hidden_outside_chat_turn as
+    l_id       uc_ai_tools.id%type;
+    l_turn     number;
+    l_top      number;
+    l_child    number;
+    l_session  varchar2(255 char) := gc_test_prefix || 'SESSION';
+    l_settings uc_ai_settings.t_settings := gate_settings;
+  begin
+    l_id := register_client_tool('CLIENT_OK');
+
+    ut.expect(offered_count, 'no exec context').to_equal(0);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'no exec context, call').to_equal(gc_rejected_not_enabled);
+
+    -- a turn that is not processing
+    l_turn := start_chat_turn(p_status => 'pending');
+    ut.expect(offered_count, 'turn pending').to_equal(0);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'turn pending, call').to_equal(gc_rejected_not_enabled);
+    update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
+    ut.expect(offered_count, 'turn done').to_equal(0);
+
+    -- a processing turn whose policy does not name the tool
+    update uc_ai_chat_messages
+       set turn_status = 'processing', client_tools = '{"other_tool":[]}'
+     where id = l_turn;
+    ut.expect(offered_count, 'tool not in the policy').to_equal(0);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'tool not in the policy, call').to_equal(gc_rejected_not_enabled);
+
+    -- a processing turn without a policy
+    update uc_ai_chat_messages set client_tools = null where id = l_turn;
+    ut.expect(offered_count, 'no policy').to_equal(0);
+
+    -- the policy names the tool, but a nested execution runs
+    update uc_ai_chat_messages set client_tools = '{"' || gc_client_ok || '":[]}' where id = l_turn;
+    ut.expect(offered_count, 'control: top-level execution of an enabled turn').to_equal(1);
+    l_top   := make_client_exec(l_session);
+    l_child := make_client_exec(l_session, l_top);
+    set_client_ctx(l_session, l_child);
+    ut.expect(offered_count, 'nested execution').to_equal(0);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'nested execution, call').to_equal(gc_rejected_not_enabled);
+  end test_client_tool_hidden_outside_chat_turn;
+
+  procedure test_client_tool_offered_in_enabled_turn as
+    l_id       uc_ai_tools.id%type;
+    l_turn     number;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+    l_result   clob;
+    l_direct   varchar2(4000 char);
+    l_catalog  clob;
+  begin
+    l_id   := register_client_tool('CLIENT_OK');
+    l_turn := start_chat_turn;
+    ut.expect(l_turn).to_be_not_null();
+
+    ut.expect(offered_count, 'offered').to_equal(1);
+    tools_in_array(false, l_direct, l_catalog);
+    ut.expect(instr(l_direct, gc_client_ok), 'listed by name').to_be_greater_than(0);
+
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => gc_client_ok
+    , p_arguments => json_object_t()
+    , p_settings  => l_settings
+    );
+    ut.expect(json_value(l_result, '$.status'), 'runs, queued').to_equal('queued');
+
+    -- an inactive tool stays hidden, also in an enabled turn
+    update uc_ai_tools set active = 0 where code = gc_client_ok;
+    ut.expect(offered_count, 'inactive tool').to_equal(0);
+  end test_client_tool_offered_in_enabled_turn;
+
+  -- NOTE: this test also passes without the execution_target = 'server' condition
+  -- of the catalog: a client tool always has code_mode_access 'direct' (forced by
+  -- resolve_target_and_access and by the table's check constraint), and the
+  -- catalog takes only 'code' and 'both'. The condition is defense in depth, and
+  -- the table row that would test it alone cannot exist. The test checks the
+  -- behaviour that counts: a client tool is not in the catalog.
+  procedure test_client_tool_not_in_code_catalog as
+    l_id      uc_ai_tools.id%type;
+    l_turn    number;
+    l_direct  varchar2(4000 char);
+    l_catalog clob;
+  begin
+    l_id   := register_client_tool('CLIENT_OK');
+    -- a server tool that code mode may call, so the catalog exists
+    l_id   := register_gated_tool('CATALOG_SERVER', p_access => 'both');
+    l_turn := start_chat_turn;
+    ut.expect(l_turn).to_be_not_null();
+
+    tools_in_array(true, l_direct, l_catalog);
+    ut.expect(instr(l_direct, gc_client_ok), 'client tool is a direct tool').to_be_greater_than(0);
+    ut.expect(instr(l_catalog, gc_test_prefix || 'CATALOG_SERVER'), 'server tool is in the catalog').to_be_greater_than(0);
+    ut.expect(instr(l_catalog, gc_client_ok), 'client tool is not in the catalog').to_equal(0);
+  end test_client_tool_not_in_code_catalog;
+
+  -- NOTE: like the catalog test, this also passes without the execution_target =
+  -- 'server' condition of check_ptc_tool_allowed, because the 'direct' access of a
+  -- client tool is already refused there. The gate is open in this test (an
+  -- enabled turn), so the refusal does not come from the gate. The test needs the
+  -- MLE sandbox and is skipped when it is not installed.
+  procedure test_ptc_refuses_client_tool as
+    l_id       uc_ai_tools.id%type;
+    l_turn     number;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+    l_server   clob;
+    l_client   clob;
+    l_unknown  clob;
+    l_runner   pls_integer;
+
+    function run_program(
+      p_tool     in varchar2
+    , p_settings in uc_ai_settings.t_settings
+    ) return clob is
+      l_args json_object_t := json_object_t();
+    begin
+      l_args.put('code', 'const result = await callTool("' || p_tool || '", {});');
+      return uc_ai_tools_api.execute_agent_tool(
+               uc_ai_tools_api.c_code_mode_tool_code, l_args, p_settings);
+    end run_program;
+  begin
+    -- skip, with a visible reason, when the code mode sandbox is not installed
+    select count(*)
+      into l_runner
+      from user_synonyms
+     where synonym_name = uc_ai_tools_api.c_ptc_runner_synonym;
+    if l_runner = 0 then
+      sys.dbms_output.put_line('test_ptc_refuses_client_tool skipped: the code mode sandbox is not installed');
+      ut.expect(l_runner, 'skipped: the code mode sandbox is not installed').to_equal(0);
+      return;
+    end if;
+
+    l_id := register_client_tool('CLIENT_OK');
+    l_id := register_gated_tool('PTC_SERVER', p_access => 'code');
+    -- the turn enabled the client tool: only the code mode rule can refuse it
+    l_turn := start_chat_turn;
+    -- both tools are offered: the client tool and the server tool
+    ut.expect(offered_count, 'control: gate open for the client tool').to_equal(2);
+
+    l_settings.enable_programmatic_tools := true;
+
+    l_server := run_program(gc_test_prefix || 'PTC_SERVER', l_settings);
+    ut.expect(json_value(l_server, '$.ran'), 'control: a server tool runs from a program').to_equal('yes');
+
+    l_client  := run_program(gc_client_ok, l_settings);
+    l_unknown := run_program(gc_test_prefix || 'NO_SUCH_TOOL', l_settings);
+    ut.expect(json_object_t.parse(l_client).has('error'), 'client tool call fails').to_be_true();
+    ut.expect(json_value(l_client, '$.ran'), 'validator did not run').to_be_null();
+    ut.expect(replace(l_client, gc_client_ok, 'X'), 'same refusal as an unknown tool')
+      .to_equal(replace(l_unknown, gc_test_prefix || 'NO_SUCH_TOOL', 'X'));
+  end test_ptc_refuses_client_tool;
+
+  procedure test_client_execute_returns_queued as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+    l_json   json_object_t;
+  begin
+    l_id     := register_client_tool('CLIENT_OK', 'return null;');
+    l_result := exec_client('CLIENT_OK', '{"page":"10","secret":"ARG_SECRET"}');
+    l_json   := json_object_t.parse(l_result);
+
+    ut.expect(l_json.get_string('status')).to_equal('queued');
+    ut.expect(l_json.get_string('message'))
+      .to_equal('Queued. It runs in the user''s browser after your answer. You get no result.');
+    ut.expect(l_json.get_size, 'only status and message').to_equal(2);
+    ut.expect(instr(l_result, 'ARG_SECRET'), 'arguments are not echoed').to_equal(0);
+    ut.expect(instr(l_result, 'RUNCTX_SECRET'), 'run context is not echoed').to_equal(0);
+    ut.expect(instr(l_result, uc_ai.c_run_context_key), 'no run context key').to_equal(0);
+
+    -- an empty text is a null result in Oracle: valid, too
+    l_id     := register_client_tool('CLIENT_EMPTY', q'[return '';]');
+    l_result := exec_client('CLIENT_EMPTY');
+    ut.expect(json_value(l_result, '$.status'), 'empty text').to_equal('queued');
+  end test_client_execute_returns_queued;
+
+  procedure test_client_execute_returns_rejected as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+    l_json   json_object_t;
+  begin
+    l_id     := register_client_tool('CLIENT_NO', q'[return 'The page is not allowed. Allowed: 10, ORDERS';]');
+    l_result := exec_client('CLIENT_NO', '{"page":"99"}');
+    l_json   := json_object_t.parse(l_result);
+
+    ut.expect(l_json.get_string('status')).to_equal('rejected');
+    ut.expect(l_json.get_string('reason')).to_equal('The page is not allowed. Allowed: 10, ORDERS');
+    ut.expect(l_json.get_size, 'only status and reason').to_equal(2);
+    ut.expect(instr(l_result, '"queued"'), 'not queued').to_equal(0);
+  end test_client_execute_returns_rejected;
+
+  procedure test_client_reason_is_valid_json as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+    l_reason varchar2(4000 char) :=
+      'He said "no" and ' || chr(10) || 'wrote a \ path' || chr(9) || 'with tab, ' || chr(13)
+      || chr(1) || 'ctrl, ''single'' and {"json":"inside"}';
+  begin
+    -- the reason travels through the stored body as a literal
+    l_id := register_client_tool(
+      'CLIENT_QUOTES'
+    , 'return ''' || replace(l_reason, '''', '''''') || ''';'
+    );
+    l_result := exec_client('CLIENT_QUOTES');
+
+    -- the parse fails when the text is not valid JSON
+    ut.expect(json_object_t.parse(l_result).get_string('status')).to_equal('rejected');
+    ut.expect(json_object_t.parse(l_result).get_string('reason')).to_equal(l_reason);
+  end test_client_reason_is_valid_json;
+
+  procedure test_client_validator_binds_once as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+  begin
+    -- one reference of :ARGUMENTS. A second bind name in the wrapper (a colon in
+    -- its text) would make exec_function_call raise "multiple bind variables".
+    l_id     := register_client_tool(
+      'CLIENT_BIND'
+    , q'[return 'got ' || json_value(:ARGUMENTS, '$.page');]'
+    );
+    l_result := exec_client('CLIENT_BIND', '{"page":"ORDERS"}');
+    ut.expect(json_value(l_result, '$.status')).to_equal('rejected');
+    ut.expect(json_value(l_result, '$.reason'), 'the validator read the bound arguments')
+      .to_equal('got ORDERS');
+
+    -- the run context is bound with the arguments (the validator may read it)
+    l_id     := register_client_tool(
+      'CLIENT_BIND_CTX'
+    , q'[return 'ctx ' || json_value(:ARGUMENTS, '$._ctx.tenant');]'
+    );
+    l_result := exec_client('CLIENT_BIND_CTX');
+    ut.expect(json_value(l_result, '$.reason'), 'run context visible to the validator')
+      .to_equal('ctx RUNCTX_SECRET');
+
+    -- a second reference is still refused by the existing rule
+    l_id     := register_client_tool(
+      'CLIENT_BIND_TWICE'
+    , q'[return json_value(:ARGUMENTS, '$.a') || json_value(:ARGUMENTS, '$.b');]'
+    );
+    l_result := exec_client('CLIENT_BIND_TWICE');
+    ut.expect(json_value(l_result, '$.status'), 'two references').to_equal('rejected');
+  end test_client_validator_binds_once;
+
+  procedure test_client_validator_error_does_not_raise as
+    l_id uc_ai_tools.id%type;
+
+    procedure expect_generic_rejection(p_suffix in varchar2) is
+      l_result clob;
+    begin
+      l_result := exec_client(p_suffix);
+      ut.expect(json_value(l_result, '$.status'), p_suffix || ' status').to_equal('rejected');
+      ut.expect(json_value(l_result, '$.reason'), p_suffix || ' reason').to_be_not_null();
+      ut.expect(instr(l_result, 'SECRET_TABLE'), p_suffix || ' no error text').to_equal(0);
+      ut.expect(instr(l_result, 'ORA-'), p_suffix || ' no ORA').to_equal(0);
+      ut.expect(instr(l_result, 'PLS-'), p_suffix || ' no PLS').to_equal(0);
+    exception
+      when others then -- @dblinter ignore(G-5040): a raise is the failure under test
+        ut.fail(p_suffix || ' raised ' || sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace);
+    end expect_generic_rejection;
+  begin
+    -- compile error of the body
+    l_id := register_client_tool('CLIENT_COMPILE', 'retrun SECRET_TABLE;');
+    expect_generic_rejection('CLIENT_COMPILE');
+
+    -- runtime error
+    l_id := register_client_tool(
+      'CLIENT_RAISE'
+    , q'[raise_application_error(-20001, 'SECRET_TABLE exploded'); return null;]'
+    );
+    expect_generic_rejection('CLIENT_RAISE');
+
+    -- a runtime error from SQL
+    l_id := register_client_tool(
+      'CLIENT_SQL'
+    , q'[declare l_x number; begin select 1 into l_x from SECRET_TABLE; return null; end;]'
+    );
+    expect_generic_rejection('CLIENT_SQL');
+
+    -- a body that does not return
+    l_id := register_client_tool('CLIENT_NO_RETURN', 'null;');
+    expect_generic_rejection('CLIENT_NO_RETURN');
+
+    -- the tool code is unknown: the same error as for every tool
+    begin
+      if exec_client('CLIENT_NOT_REGISTERED') is not null then
+        ut.fail('An unknown tool has no result');
+      end if;
+    exception
+      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
+        ut.expect(sqlcode, 'unknown tool').to_equal(uc_ai_error.c_err_tool_not_found);
+    end;
+  end test_client_validator_error_does_not_raise;
+
+  procedure test_merge_keeps_execution_target as
+    l_id uc_ai_tools.id%type;
+
+    procedure merge_it(p_suffix in varchar2, p_target in varchar2, p_access in varchar2 default null) is
+      l_new uc_ai_tools.id%type;
+    begin
+      l_new := uc_ai_tools_api.merge_tool_from_schema(
+        p_tool_code        => gc_test_prefix || p_suffix
+      , p_description      => 'Merged again'
+      , p_function_call    => 'return null;'
+      , p_json_schema      => json_object_t.parse(gc_empty_schema)
+      , p_created_by       => gc_test_user
+      , p_code_mode_access => p_access
+      , p_execution_target => p_target
+      );
+    end merge_it;
+  begin
+    l_id := register_client_tool('CLIENT_KEEP');
+    ut.expect(target_and_access('CLIENT_KEEP'), 'created').to_equal('client/direct');
+
+    merge_it('CLIENT_KEEP', null);
+    ut.expect(target_and_access('CLIENT_KEEP'), 'merge without a target').to_equal('client/direct');
+
+    merge_it('CLIENT_KEEP', null, 'both');
+    ut.expect(target_and_access('CLIENT_KEEP'), 'merge without a target, access both').to_equal('client/direct');
+
+    -- an explicit 'server' is allowed; the access keeps its stored value
+    merge_it('CLIENT_KEEP', 'server');
+    ut.expect(target_and_access('CLIENT_KEEP'), 'explicit server').to_equal('server/direct');
+
+    merge_it('CLIENT_KEEP', null);
+    ut.expect(target_and_access('CLIENT_KEEP'), 'merge after the change').to_equal('server/direct');
+
+    -- and back: a server tool becomes a client tool only when the value is passed
+    merge_it('CLIENT_KEEP', 'client');
+    ut.expect(target_and_access('CLIENT_KEEP'), 'explicit client').to_equal('client/direct');
+
+    -- a server tool stays a server tool, with its access
+    l_id := register_gated_tool('SERVER_KEEP', p_access => 'both');
+    ut.expect(target_and_access('SERVER_KEEP'), 'server tool created').to_equal('server/both');
+    merge_it('SERVER_KEEP', null);
+    ut.expect(target_and_access('SERVER_KEEP'), 'server tool, merge without a target').to_equal('server/both');
+
+    -- a server tool with access both becomes a client tool: both turns to direct
+    merge_it('SERVER_KEEP', 'client');
+    ut.expect(target_and_access('SERVER_KEEP'), 'server both to client').to_equal('client/direct');
+  end test_merge_keeps_execution_target;
+
+  procedure test_server_tool_unaffected as
+    l_id       uc_ai_tools.id%type;
+    l_direct   varchar2(4000 char);
+    l_catalog  clob;
+    l_result   clob;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+  begin
+    l_id := register_gated_tool('SERVER_PLAIN');
+    ut.expect(target_and_access('SERVER_PLAIN'), 'defaults').to_equal('server/both');
+
+    -- offered with no chat turn at all, also in code mode
+    ut.expect(offered_count, 'offered without a chat turn').to_equal(1);
+    tools_in_array(true, l_direct, l_catalog);
+    ut.expect(instr(l_direct, gc_test_prefix || 'SERVER_PLAIN'), 'direct').to_be_greater_than(0);
+    ut.expect(instr(l_catalog, gc_test_prefix || 'SERVER_PLAIN'), 'catalog').to_be_greater_than(0);
+
+    -- the result is what the body returns, not a queued or rejected result
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => gc_test_prefix || 'SERVER_PLAIN'
+    , p_arguments => json_object_t()
+    , p_settings  => l_settings
+    );
+    ut.expect(sys.dbms_lob.substr(l_result, 100, 1)).to_equal('{"ran":"yes"}');
+  end test_server_tool_unaffected;
+
+  -- A gate that closes in the middle of a turn must not stop the run: several
+  -- providers do not catch the error of a tool call.
+  procedure test_client_gate_closed_mid_turn_rejects as
+    l_id       uc_ai_tools.id%type;
+    l_first    number;
+    l_second   number;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+    l_args     json_object_t := json_object_t();
+    l_result   clob;
+  begin
+    l_id    := register_client_tool('CLIENT_OK');
+    l_first := start_chat_turn;
+    ut.expect(l_first, 'first turn').to_be_not_null();
+    ut.expect(offered_count, 'control: offered in the first turn').to_equal(1);
+    ut.expect(call_status('CLIENT_OK', l_settings), 'control: runs').to_equal('queued');
+
+    -- the user sends a second message: two processing turns of the session
+    insert into uc_ai_chat_messages (session_id, role, content, turn_status, client_tools, created_by)
+    values (gc_test_prefix || 'SESSION', 'user', 'second', 'processing', '{"' || gc_client_ok || '":[]}', gc_test_user)
+    returning id into l_second;
+    ut.expect(l_second).to_be_not_null();
+    ut.expect(offered_count, 'two processing turns').to_equal(0);
+
+    -- the call of the model comes anyway
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => gc_client_ok
+    , p_arguments => l_args
+    , p_settings  => l_settings
+    );
+    ut.expect(json_value(l_result, '$.status'), 'status').to_equal('rejected');
+    ut.expect(json_value(l_result, '$.reason'), 'reason')
+      .to_equal('This tool is not enabled in this chat right now.');
+    ut.expect(json_object_t.parse(l_result).get_size, 'only status and reason').to_equal(2);
+
+    -- no processing turn at all
+    update uc_ai_chat_messages set turn_status = 'done' where session_id = gc_test_prefix || 'SESSION';
+    ut.expect(call_status('CLIENT_OK', l_settings), 'no processing turn').to_equal('rejected');
+  end test_client_gate_closed_mid_turn_rejects;
+
+  -- Everything else that is not offered keeps raising tool-not-found
+  procedure test_client_gate_closed_other_refusals_raise as
+    l_id       uc_ai_tools.id%type;
+    l_turn     number;
+    l_settings uc_ai_settings.t_settings := gate_settings;
+  begin
+    l_turn := start_chat_turn(
+                p_policy => '{"' || gc_client_ok || '":[],"' || gc_test_prefix || 'CLIENT_INACTIVE":[],'
+                            || '"' || gc_test_prefix || 'CLIENT_TAG":[],"' || gc_test_prefix || 'CLIENT_SCHEME":[],'
+                            || '"' || gc_test_prefix || 'CLIENT_COND":[]}'
+              );
+    ut.expect(l_turn).to_be_not_null();
+
+    l_id := register_client_tool('CLIENT_OK');
+    ut.expect(call_status('CLIENT_OK', l_settings), 'control: enabled turn').to_equal('queued');
+
+    l_id := register_client_tool('CLIENT_INACTIVE', p_active => 0);
+    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive client tool').to_equal(gc_raised_not_found);
+
+    -- another tag than the run offers
+    l_id := uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code        => gc_test_prefix || 'CLIENT_TAG'
+    , p_description      => 'Client tool test'
+    , p_function_call    => 'return null;'
+    , p_json_schema      => json_object_t.parse(gc_empty_schema)
+    , p_created_by       => gc_test_user
+    , p_tags             => apex_t_varchar2('test_gate_other')
+    , p_execution_target => 'client'
+    );
+    ut.expect(call_status('CLIENT_TAG', l_settings), 'client tool of another tag').to_equal(gc_raised_not_found);
+
+    -- the scheme and the condition of the row decide before the turn is asked
+    l_id := uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code            => gc_test_prefix || 'CLIENT_SCHEME'
+    , p_description          => 'Client tool test'
+    , p_function_call        => 'return null;'
+    , p_json_schema          => json_object_t.parse(gc_empty_schema)
+    , p_authorization_schema => 'SOME_SCHEME'
+    , p_created_by           => gc_test_user
+    , p_tags                 => apex_t_varchar2(gc_gate_tag)
+    , p_execution_target     => 'client'
+    );
+    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'client tool with a denying scheme').to_equal(gc_raised_not_found);
+
+    l_id := uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code        => gc_test_prefix || 'CLIENT_COND'
+    , p_description      => 'Client tool test'
+    , p_function_call    => 'return null;'
+    , p_json_schema      => json_object_t.parse(gc_empty_schema)
+    , p_server_condition => 'return false;'
+    , p_created_by       => gc_test_user
+    , p_tags             => apex_t_varchar2(gc_gate_tag)
+    , p_execution_target => 'client'
+    );
+    ut.expect(call_status('CLIENT_COND', l_settings), 'client tool with a false condition').to_equal(gc_raised_not_found);
+
+    -- unknown tool, and a server tool that is not offered
+    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool').to_equal(gc_raised_not_found);
+    l_id := register_gated_tool('SERVER_COND', p_condition => 'return false;');
+    ut.expect(call_status('SERVER_COND', l_settings), 'server tool with a false condition').to_equal(gc_raised_not_found);
+    l_id := register_gated_tool('SERVER_INACTIVE', p_active => 0);
+    ut.expect(call_status('SERVER_INACTIVE', l_settings), 'inactive server tool').to_equal(gc_raised_not_found);
+
+    -- the same refusals when the turn does not enable the tools either: the row
+    -- gates and the offered set come first, "gate closed" is only the last reason
+    update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
+    ut.expect(call_status('CLIENT_OK', l_settings), 'control: gate closed').to_equal(gc_rejected_not_enabled);
+    ut.expect(call_status('CLIENT_INACTIVE', l_settings), 'inactive, gate closed').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_TAG', l_settings), 'other tag, gate closed').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_SCHEME', l_settings), 'scheme, gate closed').to_equal(gc_raised_not_found);
+    ut.expect(call_status('CLIENT_COND', l_settings), 'condition, gate closed').to_equal(gc_raised_not_found);
+    ut.expect(call_status('NO_SUCH_TOOL', l_settings), 'unknown tool, gate closed').to_equal(gc_raised_not_found);
+
+    -- tools are switched off for the run
+    l_settings.enable_tools := false;
+    ut.expect(call_status('CLIENT_OK', l_settings), 'tools off, gate closed').to_equal(gc_raised_not_found);
+  end test_client_gate_closed_other_refusals_raise;
+
+  procedure test_client_validator_failures_do_not_leak as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_client_tool('CLIENT_FAIL', q'[raise_application_error(-20001, 'boom'); return null;]');
+    l_id := register_client_tool('CLIENT_FAIL_COMPILE', 'retrun nothing;');
+    l_id := register_client_tool('CLIENT_FINE');
+
+    <<fail_loop>>
+    for i in 1 .. gc_failure_rounds loop
+      -- the call never raises (ORA-01000 would be an error inside the validator
+      -- run and shows as a rejected result, so the call after the loop is the check)
+      if json_value(exec_client('CLIENT_FAIL'), '$.status') <> 'rejected'
+         or json_value(exec_client('CLIENT_FAIL_COMPILE'), '$.status') <> 'rejected'
+      then
+        ut.fail('Failing validator no. ' || i || ' was not rejected');
+        exit fail_loop;
+      end if;
+    end loop fail_loop;
+
+    ut.expect(json_value(exec_client('CLIENT_FINE'), '$.status'), 'a good call after the failures').to_equal('queued');
+  end test_client_validator_failures_do_not_leak;
+
+  procedure test_client_target_and_access_values_strict as
+
+    function try_create(p_suffix in varchar2, p_target in varchar2, p_access in varchar2) return pls_integer is
+      l_new uc_ai_tools.id%type;
+    begin
+      l_new := uc_ai_tools_api.create_tool_from_schema(
+        p_tool_code        => gc_test_prefix || p_suffix
+      , p_description      => 'Client tool test'
+      , p_function_call    => 'return null;'
+      , p_json_schema      => json_object_t.parse(gc_empty_schema)
+      , p_created_by       => gc_test_user
+      , p_code_mode_access => p_access
+      , p_execution_target => p_target
+      );
+      return 0;
+    exception
+      when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+        return sqlcode;
+    end try_create;
+
+    function try_merge(p_suffix in varchar2, p_target in varchar2, p_access in varchar2) return pls_integer is
+      l_new uc_ai_tools.id%type;
+    begin
+      l_new := uc_ai_tools_api.merge_tool_from_schema(
+        p_tool_code        => gc_test_prefix || p_suffix
+      , p_description      => 'Client tool test'
+      , p_function_call    => 'return null;'
+      , p_json_schema      => json_object_t.parse(gc_empty_schema)
+      , p_created_by       => gc_test_user
+      , p_code_mode_access => p_access
+      , p_execution_target => p_target
+      );
+      return 0;
+    exception
+      when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+        return sqlcode;
+    end try_merge;
+  begin
+    -- a target that is longer than the column is a clear error, not ORA-06502
+    ut.expect(try_create('CLIENT_LONG1', 'client_side', null), 'create client_side')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_merge('CLIENT_LONG2', 'client_side', null), 'merge client_side')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_create('CLIENT_LONG3', rpad('x', 300, 'x'), null), 'create very long target')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_create('CLIENT_UPPER', 'CLIENT', null), 'create CLIENT')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_merge('CLIENT_UPPER2', 'CLIENT', null), 'merge CLIENT')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+
+    -- for a client tool the access is exactly null, 'both' or 'direct'
+    ut.expect(try_create('CLIENT_ACC1', 'client', 'CODE'), 'create access CODE')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_create('CLIENT_ACC2', 'client', 'bogus'), 'create access bogus')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_merge('CLIENT_ACC3', 'client', 'DIRECT'), 'merge access DIRECT')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(try_merge('CLIENT_ACC4', 'client', 'bogus'), 'merge access bogus')
+      .to_equal(uc_ai_error.c_err_invalid_config);
+
+    ut.expect(try_create('CLIENT_ACC5', 'client', 'direct'), 'create access direct').to_equal(0);
+    ut.expect(try_merge('CLIENT_ACC6', 'client', null), 'merge access null').to_equal(0);
+    ut.expect(target_and_access('CLIENT_ACC5'), 'direct stays').to_equal('client/direct');
+
+    -- nothing of the refused calls was stored
+    ut.expect(target_and_access('CLIENT_LONG1'), 'no row 1').to_be_null();
+    ut.expect(target_and_access('CLIENT_LONG2'), 'no row 2').to_be_null();
+    ut.expect(target_and_access('CLIENT_UPPER'), 'no row 3').to_be_null();
+    ut.expect(target_and_access('CLIENT_ACC1'), 'no row 4').to_be_null();
+    ut.expect(target_and_access('CLIENT_ACC3'), 'no row 5').to_be_null();
+  end test_client_target_and_access_values_strict;
+
+  procedure test_client_reason_is_truncated as
+    l_id     uc_ai_tools.id%type;
+    l_result clob;
+    l_reason varchar2(32767 char);
+  begin
+    l_id     := register_client_tool('CLIENT_LONGREASON', q'[return rpad('é"', 5000, 'ab"');]');
+    l_result := exec_client('CLIENT_LONGREASON');
+
+    ut.expect(json_object_t.parse(l_result).get_string('status')).to_equal('rejected');
+    l_reason := json_object_t.parse(l_result).get_string('reason');
+    ut.expect(length(l_reason), 'cut at 4000 characters').to_equal(4000);
+    ut.expect(substr(l_reason, 1, 4), 'the start is kept').to_equal('é"ab');
+  end test_client_reason_is_truncated;
+
+  -- The chat job runs in a technical APEX session, so production reaches the tool
+  -- through apex_plugin_util.get_plsql_func_result_clob and not through DBMS_SQL
+  -- (every other test here has no APEX session). The test creates a session like the
+  -- agent runs do and ends it again. It is skipped when no application exists or
+  -- another session is already active (that one is not ours to end).
+  procedure test_client_tool_in_apex_session as
+    l_id       uc_ai_tools.id%type;
+    l_created  boolean := false;
+    l_result   clob;
+    l_queued   varchar2(100 char);
+    l_rejected varchar2(4000 char);
+    l_failed   varchar2(100 char);
+    l_reason   varchar2(4000 char);
+    l_in_apex  boolean := false;
+
+  begin
+    if apex_application.g_instance is not null then
+      ut.expect(true, 'skipped: an APEX session is already active').to_be_true();
+      return;
+    end if;
+
+    begin
+      uc_ai_agent_exec_api.create_apex_session_if_needed;
+      l_created := apex_application.g_instance is not null;
+    exception
+      when others then -- @dblinter ignore(G-5040): no application or no rights: the test is skipped, not failed
+        l_created := false;
+    end;
+    if not l_created then
+      ut.expect(true, 'skipped: no APEX session could be created').to_be_true();
+      return;
+    end if;
+
+    begin
+      -- create_session may have committed: the rows are deleted at the end of the
+      -- test (and by cleanup_test_data)
+      l_id := register_client_tool('CLIENT_APEX_OK', 'return null;');
+      l_id := register_client_tool('CLIENT_APEX_NO', q'[return 'got ' || json_value(:ARGUMENTS, '$.page') || ' "q"' || chr(10) || 'x';]');
+      l_id := register_client_tool('CLIENT_APEX_ERR', q'[raise_application_error(-20001, 'SECRET_TABLE exploded'); return null;]');
+      l_id := register_client_tool('CLIENT_APEX_COMPILE', 'retrun SECRET_TABLE;');
+
+      l_in_apex := apex_application.g_instance is not null;
+      l_result := exec_client('CLIENT_APEX_OK', '{"page":"ORDERS"}');
+      l_queued := json_value(l_result, '$.status');
+      l_result := exec_client('CLIENT_APEX_NO', '{"page":"ORDERS"}');
+      l_rejected := json_value(l_result, '$.status');
+      l_reason   := json_value(l_result, '$.reason');
+      l_result := exec_client('CLIENT_APEX_ERR');
+      l_failed := json_value(l_result, '$.status') || case when instr(l_result, 'SECRET_TABLE') > 0 then ' leak' end;
+      l_result := exec_client('CLIENT_APEX_COMPILE');
+      l_failed := l_failed || '/' || json_value(l_result, '$.status') || case when instr(l_result, 'SECRET_TABLE') > 0 then ' leak' end;
+    exception
+      when others then -- @dblinter ignore(G-5040): the session is ended first, then the error is reported
+        l_failed := 'raised ' || sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace;
+    end;
+
+    delete from uc_ai_tools where code like gc_test_prefix || 'CLIENT_APEX%';
+    begin
+      apex_session.delete_session;
+    exception
+      when others then -- @dblinter ignore(G-5040): a session that cannot be ended must not hide the test result
+        sys.dbms_output.put_line('test_client_tool_in_apex_session: the APEX session could not be deleted: ' || sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace);
+    end;
+
+    ut.expect(l_in_apex, 'the calls ran in an APEX session').to_be_true();
+    ut.expect(l_queued, 'queued in an APEX session').to_equal('queued');
+    ut.expect(l_rejected, 'rejected in an APEX session').to_equal('rejected');
+    ut.expect(l_reason, 'the single bind reaches the validator').to_equal('got ORDERS "q"' || chr(10) || 'x');
+    ut.expect(l_failed, 'failing validators are rejected, without error text').to_equal('rejected/rejected');
+  end test_client_tool_in_apex_session;
 
 end test_uc_ai_tools_api;
 /

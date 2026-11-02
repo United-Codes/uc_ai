@@ -42,6 +42,10 @@ as
    * A tool with an authorization scheme or a server condition is included only
    * when its gates let it through (see create_tool_from_schema). p_run_context is
    * the run context handed to the server condition as :CTX.
+   *
+   * A client tool (execution_target = 'client') is included only in a chat turn
+   * that enabled it (uc_ai_chat_client.is_tool_enabled). It is never part of the
+   * code-mode catalog.
    */
   function get_tools_array (
     p_provider        in uc_ai.provider_type
@@ -63,6 +67,13 @@ as
    * JSON object). It is added to the arguments under uc_ai.c_run_context_key before
    * the handler runs, so a handler can read a value the model cannot choose. The key
    * is always present, holding an empty object when the run carries no context.
+   *
+   * A client tool (execution_target = 'client') does not return what its body
+   * returns. The body is a validator (null = valid, text = reason), and the result
+   * is {"status":"queued","message":"..."} for a valid call or
+   * {"status":"rejected","reason":"..."} for a rejected one. It never raises: an
+   * error of the validator rejects the call, and its text is only logged. The
+   * result never holds the arguments or the run context.
    */
   function execute_tool(
     p_tool_code   in uc_ai_tools.code%type
@@ -76,7 +87,8 @@ as
    *
    * For a normal tool this is execute_tool, after a check that the run offered
    * the tool: tools enabled, tool active, tag filter, code mode access, and the
-   * authorization scheme and server condition. A tool that was not offered raises
+   * authorization scheme and server condition. A client tool also needs a chat
+   * turn that enabled it (uc_ai_chat_client.is_tool_enabled). A tool that was not offered raises
    * tool-not-found (ORA-20504). For the code-mode meta-tool
    * (c_code_mode_tool_code) it runs the model-authored JavaScript in the
    * dedicated low-privilege sandbox schema (via the c_ptc_runner_synonym synonym),
@@ -111,7 +123,8 @@ as
   /*
    * Guard called by the uc_ai_ptc_api gateway for every callTool() from inside a
    * code-mode program. Raises c_err_invalid_config if the requested tool is not
-   * part of the current run's exposed (enabled + tag-filtered) set, or if the
+   * part of the current run's exposed (enabled + tag-filtered) set (a client tool
+   * never is: the answer is the same as for an unknown tool), or if the
    * inner-call budget for this run is exceeded. Only meaningful inside a run
    * bracketed by execute_agent_tool (raises otherwise).
    *
@@ -203,6 +216,20 @@ as
    *                             Null, false and an error hide the tool. The syntax is
    *                             checked at registration, and a bind variable other
    *                             than :CTX is rejected.
+   * @param p_execution_target   Where the tool runs: 'server' (default) or 'client'.
+   *                             A client tool starts a fixed action in the browser of
+   *                             the chat user (see uc_ai_chat_client). Its function
+   *                             body does not do the action: it is a validator that
+   *                             returns null when the call is valid, and a reason (text
+   *                             for the model) when it is not. The model gets
+   *                             {"status":"queued", ...} or {"status":"rejected",
+   *                             "reason":"..."} and never an error: an error in the
+   *                             validator is logged and rejects the call. A client
+   *                             tool is offered only in a chat turn that enabled it,
+   *                             and never to code mode: p_code_mode_access 'both' (or
+   *                             null) becomes 'direct', and 'code' raises
+   *                             c_err_invalid_config. Any other value raises
+   *                             c_err_invalid_config.
    *
    * @return tool_id             The ID of the created tool
    */
@@ -217,7 +244,8 @@ as
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
-    p_server_condition      in uc_ai_tools.server_condition%type default null
+    p_server_condition      in uc_ai_tools.server_condition%type default null,
+    p_execution_target      in uc_ai_tools.execution_target%type default 'server'
   ) return uc_ai_tools.id%type;
 
   /*
@@ -252,6 +280,16 @@ as
    *                             Null, false and an error hide the tool. A merge
    *                             replaces the stored condition, as it does the
    *                             authorization scheme.
+   * @param p_execution_target   'server' or 'client' (see create_tool_from_schema).
+   *                             Null (the default) keeps the value already stored for an
+   *                             existing tool and uses 'server' for a new one, so a
+   *                             merge never changes the target of a tool unless you pass
+   *                             a value. For a client tool 'both' (and a null value that
+   *                             falls back to a stored 'both') becomes 'direct', and
+   *                             'code' raises c_err_invalid_config. Merging a client tool
+   *                             with 'server' makes it a server tool, and its
+   *                             code_mode_access keeps the stored value unless you pass
+   *                             one.
    *
    * @return tool_id             The ID of the created or updated tool
    */
@@ -266,7 +304,8 @@ as
     p_created_by            in uc_ai_tools.created_by%type default coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
-    p_server_condition      in uc_ai_tools.server_condition%type default null
+    p_server_condition      in uc_ai_tools.server_condition%type default null,
+    p_execution_target      in uc_ai_tools.execution_target%type default null
   ) return uc_ai_tools.id%type;
 
 end uc_ai_tools_api;
