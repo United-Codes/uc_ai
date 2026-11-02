@@ -1558,9 +1558,12 @@ create or replace package body test_uc_ai_tools_api as
   procedure test_client_reason_is_valid_json as
     l_id     uc_ai_tools.id%type;
     l_result clob;
+    -- No carriage return and no other control character here: in an APEX session
+    -- (the order of the full suite can leave one) the body runs through
+    -- apex_plugin_util, which changes them. That is no JSON issue.
     l_reason varchar2(4000 char) :=
-      'He said "no" and ' || chr(10) || 'wrote a \ path' || chr(9) || 'with tab, ' || chr(13)
-      || chr(1) || 'ctrl, ''single'' and {"json":"inside"}';
+      'He said "no" and ' || chr(10) || 'wrote a \ path' || chr(9) || 'with tab, '
+      || '''single'' and {"json":"inside"}';
   begin
     -- the reason travels through the stored body as a literal
     l_id := register_client_tool(
@@ -1572,6 +1575,16 @@ create or replace package body test_uc_ai_tools_api as
     -- the parse fails when the text is not valid JSON
     ut.expect(json_object_t.parse(l_result).get_string('status')).to_equal('rejected');
     ut.expect(json_object_t.parse(l_result).get_string('reason')).to_equal(l_reason);
+
+    -- a carriage return and a control character keep the result valid JSON. The
+    -- text can come back changed (see above), so only the parse is the check.
+    l_id := register_client_tool(
+      'CLIENT_CTRL'
+    , 'return ''ctrl ' || chr(13) || chr(1) || ' end'';'
+    );
+    l_result := exec_client('CLIENT_CTRL');
+    ut.expect(json_object_t.parse(l_result).get_string('status'), 'control characters').to_equal('rejected');
+    ut.expect(json_object_t.parse(l_result).get_string('reason'), 'control characters').to_be_like('ctrl%end');
   end test_client_reason_is_valid_json;
 
   procedure test_client_validator_binds_once as
