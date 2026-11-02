@@ -732,12 +732,38 @@ create or replace package body uc_ai_tools_api as
   ) return json_object_t;
 
   -- The user's function body, wrapped so that the block returns 1 for true and 0
-  -- for everything else (false and null).
+  -- for everything else (false and null). With p_tri_state the block tells null
+  -- apart: 1 for true, 0 for false and -1 for null. The function runs once.
   function condition_block(
     p_condition in clob
+  , p_tri_state in boolean default false
   ) return clob
   as
   begin
+    if p_tri_state then
+      return '
+        DECLARE
+          function user_condition
+          return boolean
+          as
+          begin
+            ' || p_condition || '
+          end user_condition;
+        BEGIN
+          declare
+            l_value boolean := user_condition;
+          begin
+            if l_value then
+              :uc_ai_result := 1;
+            elsif not l_value then
+              :uc_ai_result := 0;
+            else
+              :uc_ai_result := -1;
+            end if;
+          end;
+        END;';
+    end if;
+
     return '
         DECLARE
           function user_condition
@@ -755,27 +781,23 @@ create or replace package body uc_ai_tools_api as
         END;';
   end condition_block;
 
-  procedure validate_server_condition(
-    p_tool_code in uc_ai_tools.code%type
-  , p_condition in clob
-  )
+  /*
+   * The bind variable names a condition text uses, as written. Literals and
+   * comments are removed first, so 'HH24:MI' names no bind variable. Returns an
+   * empty collection when there is none.
+   */
+  function condition_binds(
+    p_text in clob
+  ) return apex_t_varchar2
   as
-    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'validate_server_condition';
-    l_cursor pls_integer;
-    l_other_binds apex_t_varchar2;
+    l_binds apex_t_varchar2;
+    l_names apex_t_varchar2 := apex_t_varchar2();
   begin
-    if p_condition is null or sys.dbms_lob.getlength(p_condition) = 0 then
-      return;
-    end if;
-
-    -- :CTX is the only bind variable the evaluator supplies. A text that names
-    -- another one (:APP_USER, :P1_ITEM) parses, then fails at every evaluation and
-    -- hides the tool. Literals and comments are removed first, so 'HH24:MI' is fine.
-    l_other_binds := apex_string.grep(
+    l_binds := apex_string.grep(
       p_str           => regexp_replace(
                            regexp_replace(
                              regexp_replace(
-                               regexp_replace(p_condition, q'~q'\[.*?\]'~', null, 1, 0, 'in')
+                               regexp_replace(p_text, q'~q'\[.*?\]'~', null, 1, 0, 'in')
                              , q'~q'\(.*?\)'~', null, 1, 0, 'in')
                            , '''([^'']|'''')*''', null, 1, 0, 'n')
                          , '(--[^' || chr(10) || ']*|/\*.*?\*/)', null, 1, 0, 'n')
@@ -784,25 +806,60 @@ create or replace package body uc_ai_tools_api as
     , p_subexpression => '1'
     );
     -- grep returns an uninitialized collection when nothing matches
-    if l_other_binds is not null then
-      <<bind_check>>
-      for i in 1 .. l_other_binds.count loop
-        if upper(l_other_binds(i)) != 'CTX' then
-          uc_ai_error.raise_error(
-            p_error_code => uc_ai_error.c_err_invalid_config
-          , p_scope      => l_scope
-          , p0           => 'server condition of tool ' || p_tool_code
-          , p1           => 'The only bind variable is :CTX, found :' || l_other_binds(i)
-                            || '. Use v() or sys_context() to read an APEX value.'
-          );
-        end if;
-      end loop bind_check;
+    if l_binds is not null then
+      <<name_loop>>
+      for i in 1 .. l_binds.count loop
+        l_names.extend;
+        l_names(l_names.count) := l_binds(i);
+      end loop name_loop;
     end if;
+    return l_names;
+  end condition_binds;
+
+  /*
+   * Checks the text of a condition at registration: every bind variable must be
+   * one of p_allowed (upper case), and the block must parse. p_what names the
+   * condition in the message ("server condition", "approval condition"),
+   * p_binds_text says which bind variables exist.
+   */
+  procedure validate_condition(
+    p_tool_code  in uc_ai_tools.code%type
+  , p_condition  in clob
+  , p_what       in varchar2
+  , p_binds_text in varchar2
+  , p_allowed    in apex_t_varchar2
+  , p_tri_state  in boolean
+  )
+  as
+    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'validate_condition';
+    l_cursor pls_integer;
+    l_binds  apex_t_varchar2;
+  begin
+    if p_condition is null or sys.dbms_lob.getlength(p_condition) = 0 then
+      return;
+    end if;
+
+    -- Only the bind variables the evaluator supplies are allowed. A text that
+    -- names another one (:APP_USER, :P1_ITEM) parses, then fails at every
+    -- evaluation. Literals and comments are removed first, so 'HH24:MI' is fine.
+    l_binds := condition_binds(p_condition);
+    <<bind_check>>
+    for i in 1 .. l_binds.count loop
+      if upper(l_binds(i)) not member of p_allowed then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => p_what || ' of tool ' || p_tool_code
+        , p1           => p_binds_text || ', found :' || l_binds(i)
+                          || '. Use v() or sys_context() to read an APEX value.'
+        );
+      end if;
+    end loop bind_check;
 
     l_cursor := sys.dbms_sql.open_cursor;
     begin
       -- parsing an anonymous block checks its syntax, so a syntax error surfaces here
-      sys.dbms_sql.parse(l_cursor, condition_block(p_condition), sys.dbms_sql.native);
+      sys.dbms_sql.parse(l_cursor, condition_block(p_condition, p_tri_state), sys.dbms_sql.native);
     exception
       -- @dblinter ignore(G-5080): the compile error text is the message; a backtrace of this wrapper would add nothing
       when others then
@@ -810,12 +867,124 @@ create or replace package body uc_ai_tools_api as
         uc_ai_error.raise_error(
           p_error_code => uc_ai_error.c_err_invalid_config
         , p_scope      => l_scope
-        , p0           => 'server condition of tool ' || p_tool_code
+        , p0           => p_what || ' of tool ' || p_tool_code
         , p1           => sqlerrm
         );
     end;
     sys.dbms_sql.close_cursor(l_cursor);
+  end validate_condition;
+
+  procedure validate_server_condition(
+    p_tool_code in uc_ai_tools.code%type
+  , p_condition in clob
+  )
+  as
+  begin
+    validate_condition(
+      p_tool_code  => p_tool_code
+    , p_condition  => p_condition
+    , p_what       => 'server condition'
+    , p_binds_text => 'The only bind variable is :CTX'
+    , p_allowed    => apex_t_varchar2('CTX')
+    , p_tri_state  => false
+    );
   end validate_server_condition;
+
+  procedure validate_approval_condition(
+    p_tool_code in uc_ai_tools.code%type
+  , p_condition in clob
+  )
+  as
+  begin
+    validate_condition(
+      p_tool_code  => p_tool_code
+    , p_condition  => p_condition
+    , p_what       => 'approval condition'
+    , p_binds_text => 'The bind variables are :ARGS, :USER and :CTX'
+    , p_allowed    => apex_t_varchar2('ARGS', 'USER', 'CTX')
+    , p_tri_state  => true
+    );
+  end validate_approval_condition;
+
+  -- True when the text names the bind variable (not followed by more name characters)
+  function uses_bind(
+    p_text in clob
+  , p_name in varchar2
+  ) return boolean
+  as
+  begin
+    return regexp_instr(p_text, ':' || p_name || '($|[^a-z0-9_$#])', 1, 1, 0, 'i') > 0;
+  end uses_bind;
+
+  /*
+   * Runs a condition and returns its result: 1 for true, 0 for false, and (with
+   * p_tri_state) -1 for null. Without p_tri_state null counts as 0. Raises when the
+   * condition fails; the callers decide what a failure means.
+   *
+   * The bind variables are bound only when the text uses them: :CTX (the run
+   * context, a JSON object, "{}" when the run has no context), :ARGS (p_args, JSON
+   * text) and :USER (p_user). A text that names one only inside a string literal
+   * makes the bind fail with ORA-01006, which is harmless.
+   */
+  function run_condition(
+    p_condition   in clob
+  , p_run_context in clob
+  , p_args        in clob default null
+  , p_user        in varchar2 default null
+  , p_tri_state   in boolean default false
+  ) return number
+  as
+    l_cursor pls_integer;
+    l_ctx    clob;
+    l_args   clob;
+    l_result number;
+    l_rows   pls_integer; -- @dblinter ignore(G-2135): dbms_sql.execute is a function; the value carries no information for an anonymous block
+  begin
+    l_cursor := sys.dbms_sql.open_cursor;
+    sys.dbms_sql.parse(l_cursor, condition_block(p_condition, p_tri_state), sys.dbms_sql.native);
+
+    if uses_bind(p_condition, 'ctx') then
+      l_ctx := run_context_object(p_run_context).to_clob;
+      begin
+        sys.dbms_sql.bind_variable(l_cursor, ':ctx', l_ctx);
+      exception
+        when e_bind_not_found then
+          null; -- the text names :ctx only inside a literal
+      end;
+    end if;
+
+    if uses_bind(p_condition, 'args') then
+      l_args := coalesce(p_args, to_clob('{}'));
+      begin
+        sys.dbms_sql.bind_variable(l_cursor, ':args', l_args);
+      exception
+        when e_bind_not_found then
+          null; -- the text names :args only inside a literal
+      end;
+    end if;
+
+    if uses_bind(p_condition, 'user') then
+      begin
+        sys.dbms_sql.bind_variable(l_cursor, ':user', p_user);
+      exception
+        when e_bind_not_found then
+          null; -- the text names :user only inside a literal
+      end;
+    end if;
+
+    sys.dbms_sql.bind_variable(l_cursor, ':uc_ai_result', l_result);
+    l_rows := sys.dbms_sql.execute(l_cursor);
+    sys.dbms_sql.variable_value(l_cursor, ':uc_ai_result', l_result);
+    sys.dbms_sql.close_cursor(l_cursor);
+
+    return l_result;
+  exception
+    when others then
+      if l_cursor is not null and sys.dbms_sql.is_open(l_cursor) then
+        sys.dbms_sql.close_cursor(l_cursor);
+      end if;
+      raise;
+  end run_condition;
 
   /*
    * Runs the server condition of one tool. The run context of the run is the only
@@ -829,37 +998,13 @@ create or replace package body uc_ai_tools_api as
   ) return boolean
   as
     l_scope  uc_ai_logger.scope := gc_scope_prefix || 'evaluate_condition';
-    l_cursor pls_integer;
-    l_ctx    clob;
-    l_result number;
-    l_rows   pls_integer; -- @dblinter ignore(G-2135): dbms_sql.execute is a function; the value carries no information for an anonymous block
   begin
-    l_cursor := sys.dbms_sql.open_cursor;
-    sys.dbms_sql.parse(l_cursor, condition_block(p_condition), sys.dbms_sql.native);
-
-    -- bind :CTX only when the text uses it. A text that names it only inside a
-    -- string literal makes the bind fail with ORA-01006, which is harmless.
-    if regexp_instr(p_condition, ':ctx($|[^a-z0-9_$#])', 1, 1, 0, 'i') > 0 then
-      l_ctx := run_context_object(p_run_context).to_clob;
-      begin
-        sys.dbms_sql.bind_variable(l_cursor, ':ctx', l_ctx);
-      exception
-        when e_bind_not_found then
-          null; -- the text names :ctx only inside a literal
-      end;
-    end if;
-
-    sys.dbms_sql.bind_variable(l_cursor, ':uc_ai_result', l_result);
-    l_rows := sys.dbms_sql.execute(l_cursor);
-    sys.dbms_sql.variable_value(l_cursor, ':uc_ai_result', l_result);
-    sys.dbms_sql.close_cursor(l_cursor);
-
-    return l_result = 1;
+    return run_condition(
+             p_condition   => p_condition
+           , p_run_context => p_run_context
+           ) = 1;
   exception
     when others then -- @dblinter ignore(G-5030): a failing condition hides the tool and is logged; it must not break the run
-      if l_cursor is not null and sys.dbms_sql.is_open(l_cursor) then
-        sys.dbms_sql.close_cursor(l_cursor);
-      end if;
       uc_ai_logger.log_error(
         'Server condition of tool ' || p_tool_code || ' failed, the tool is hidden'
       , l_scope
@@ -867,6 +1012,49 @@ create or replace package body uc_ai_tools_api as
       );
       return false;
   end evaluate_condition;
+
+  /*
+   * Runs the approval condition of one tool. True (the call needs approval) when the
+   * condition returns true, returns null, or fails: only false lets the call run.
+   * A failure is logged and never raised.
+   */
+  function approval_required(
+    p_tool_code   in uc_ai_tools.code%type
+  , p_condition   in clob
+  , p_run_context in clob
+  , p_args        in clob
+  , p_user        in varchar2
+  ) return boolean
+  as
+    l_scope  uc_ai_logger.scope := gc_scope_prefix || 'approval_required';
+    l_result number;
+  begin
+    l_result := run_condition(
+                  p_condition   => p_condition
+                , p_run_context => p_run_context
+                , p_args        => p_args
+                , p_user        => p_user
+                , p_tri_state   => true
+                );
+    if l_result = 0 then
+      return false;
+    end if;
+    if l_result = -1 then
+      uc_ai_logger.log_warn(
+        'Approval condition of tool ' || p_tool_code || ' returned null, the call needs approval'
+      , l_scope
+      );
+    end if;
+    return true;
+  exception
+    when others then -- @dblinter ignore(G-5030): a failing condition means the call needs approval and is logged; it must not break the run
+      uc_ai_logger.log_error(
+        'Approval condition of tool ' || p_tool_code || ' failed, the call needs approval'
+      , l_scope
+      , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
+      );
+      return true;
+  end approval_required;
 
   /*
    * True when the APEX authorization scheme grants access in the running
@@ -1742,10 +1930,116 @@ create or replace package body uc_ai_tools_api as
     return l_result;
   end run_in_sandbox;
 
-  function execute_agent_tool(
+  /*
+   * The approval gate of one call. Returns null when the call may run, otherwise
+   * the result for the model: the placeholder of a stored request
+   * (uc_ai_tool_approval.request), or the refusal when the run has nobody who can
+   * approve. Never raises: it fails closed, so an unexpected failure refuses the
+   * call and the tool does not run.
+   *
+   * The tool needs approval when its mode is not 'never' and its condition is null,
+   * returns true, returns null or fails. A condition that returns false lets the call
+   * run. With the mode 'first_use_per_session', a call also runs when a call of the
+   * same user in the same session already ran.
+   *
+   * The condition sees the arguments in the shape the tool handler reads
+   * (unwrap_object_parameter) without the run context. The stored request holds
+   * them as the model sent them.
+   */
+  function approval_gate(
     p_tool_code in uc_ai_tools.code%type
   , p_arguments in json_object_t
-  , p_settings  in uc_ai_settings.t_settings default null
+  , p_settings  in uc_ai_settings.t_settings
+  ) return clob
+  as
+    l_scope      uc_ai_logger.scope := gc_scope_prefix || 'approval_gate';
+    l_mode       uc_ai_tools.approval_mode%type;
+    l_condition  uc_ai_tools.approval_condition%type;
+    l_updated_at uc_ai_tools.updated_at%type;
+    l_frozen     json_object_t;
+    l_visible    json_object_t;
+  begin
+    begin
+      select t.approval_mode, t.approval_condition, t.updated_at
+        into l_mode, l_condition, l_updated_at
+        from uc_ai_tools t
+       where t.code = p_tool_code;
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): the offered check ran before; execute_tool reports a missing tool
+        return null;
+    end;
+
+    if l_mode = 'never' then
+      return null;
+    end if;
+
+    -- the arguments as the model sent them, never with the run context
+    if p_arguments is null then
+      l_frozen := json_object_t();
+    else
+      l_frozen := json_object_t.parse(p_arguments.to_clob);
+    end if;
+    if l_frozen.has(uc_ai.c_run_context_key) then
+      l_frozen.remove(uc_ai.c_run_context_key);
+    end if;
+
+    if l_condition is not null and sys.dbms_lob.getlength(l_condition) > 0 then
+      l_visible := unwrap_object_parameter(p_tool_code, json_object_t.parse(l_frozen.to_clob));
+      if not approval_required(
+               p_tool_code   => p_tool_code
+             , p_condition   => l_condition
+             , p_run_context => p_settings.ctx_run_context
+             , p_args        => l_visible.to_clob
+             , p_user        => p_settings.ctx_acting_user
+             )
+      then
+        return null;
+      end if;
+    end if;
+
+    if l_mode = 'first_use_per_session'
+       and uc_ai_tool_approval.has_prior_use(
+             p_session_id  => p_settings.ctx_session_id
+           , p_tool_code   => p_tool_code
+           , p_acting_user => p_settings.ctx_acting_user
+           )
+    then
+      return null;
+    end if;
+
+    -- nobody can approve here (a nested agent, a job, A2A, PL/SQL), or the run lacks
+    -- what a stored request needs
+    if p_settings.ctx_approver is null
+       or p_settings.ctx_session_id is null
+       or p_settings.ctx_exec_id is null
+       or p_settings.ctx_acting_user is null
+    then
+      uc_ai_logger.log_warn('Tool call refused, it needs approval and the run has no approver', l_scope, p_tool_code);
+      return uc_ai_tool_approval.refusal;
+    end if;
+
+    return uc_ai_tool_approval.request(
+             p_tool_code       => p_tool_code
+           , p_arguments       => l_frozen.to_clob
+           , p_settings        => p_settings
+           , p_tool_updated_at => l_updated_at
+           );
+  exception
+    when others then -- @dblinter ignore(G-5030): the gate fails closed: the call does not run, and the failure is logged
+      uc_ai_logger.log_error(
+        'Approval gate of tool ' || p_tool_code || ' failed, the call is refused'
+      , l_scope
+      , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
+      );
+      return uc_ai_tool_approval.refusal;
+  end approval_gate;
+
+
+  function execute_agent_tool(
+    p_tool_code   in uc_ai_tools.code%type
+  , p_arguments   in json_object_t
+  , p_settings    in uc_ai_settings.t_settings default null
+  , p_approval_id in number default null
   ) return clob
   as
     l_scope  uc_ai_logger.scope := gc_scope_prefix || 'execute_agent_tool';
@@ -1762,7 +2056,27 @@ create or replace package body uc_ai_tools_api as
       return tool_unavailable_result(p_tool_code);
     end if;
 
+    -- TODO S2-4: a call with an approval id skips the gate only when
+    -- uc_ai_tool_approval.is_resuming(p_approval_id, p_tool_code, ctx_exec_id).
+    -- Until then no call may carry an approval id: it gets the result of an
+    -- unavailable tool, so the id cannot be used to bypass the gate.
+    if p_approval_id is not null then
+      uc_ai_logger.log_warn('Tool call refused, approval ids are not supported yet', l_scope, p_tool_code);
+      return tool_unavailable_result(p_tool_code);
+    end if;
+
     if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
+      -- a tool that needs the approval of the user does not run: the model gets a
+      -- placeholder (or a refusal), and the call is stored frozen
+      l_result := approval_gate(
+                    p_tool_code => p_tool_code
+                  , p_arguments => p_arguments
+                  , p_settings  => p_settings
+                  );
+      if l_result is not null then
+        return l_result;
+      end if;
+
       return execute_tool(
                p_tool_code   => p_tool_code
              , p_arguments   => p_arguments
@@ -2414,6 +2728,81 @@ create or replace package body uc_ai_tools_api as
   end resolve_target_and_access;
 
   /*
+   * Decides the approval mode, the approval condition and the code mode access a
+   * tool row gets. Same strictness as resolve_target_and_access: the mode is one of
+   * the three exact values, never another one.
+   *
+   * A null mode (and a null condition) falls back to the stored values (merge of an
+   * existing tool), then to 'never' without a condition. A mode that is passed
+   * replaces the condition with p_requested_condition (null removes it).
+   *
+   * A mode other than 'never' keeps a tool out of code mode: 'both'
+   * becomes 'direct', 'code' is an error. 'never' with a condition is an error.
+   * The table has the same rules as check constraints; this check gives the clear
+   * message. pio_access is the access that resolve_target_and_access decided.
+   */
+  procedure resolve_approval(
+    p_tool_code           in     uc_ai_tools.code%type
+  , p_requested_mode      in     varchar2
+  , p_requested_condition in     clob
+  , p_stored_mode         in     varchar2
+  , p_stored_condition    in     clob
+  , po_mode               out    varchar2
+  , po_condition          out    clob
+  , pio_access            in out varchar2
+  )
+  as
+    l_scope uc_ai_logger.scope := gc_scope_prefix || 'resolve_approval';
+  begin
+    po_mode := coalesce(p_requested_mode, p_stored_mode, 'never');
+
+    if po_mode is null or po_mode not in ('never', 'always', 'first_use_per_session') then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'approval mode of tool ' || p_tool_code
+      , p1           => 'The value is "' || substr(po_mode, 1, 50)
+                        || '". Use "never", "always" or "first_use_per_session".'
+      );
+    end if;
+
+    if p_requested_mode is null and p_requested_condition is null then
+      po_condition := p_stored_condition;
+    else
+      po_condition := p_requested_condition;
+    end if;
+    if po_condition is not null and sys.dbms_lob.getlength(po_condition) = 0 then
+      po_condition := null;
+    end if;
+
+    if po_mode = 'never' then
+      if po_condition is not null then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => 'approval condition of tool ' || p_tool_code
+        , p1           => 'The approval mode is "never", so a condition has no use. Use "always" or "first_use_per_session", or remove the condition.'
+        );
+      end if;
+      return;
+    end if;
+
+    validate_approval_condition(p_tool_code, po_condition);
+
+    -- exact values, like the check constraint of the table
+    if pio_access is null or pio_access not in ('both', 'direct') then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'code mode access of tool ' || p_tool_code
+      , p1           => 'A tool with an approval mode cannot be called from a code-mode program. The value is "'
+                        || substr(pio_access, 1, 50) || '". Use "direct" (or "both", which becomes "direct").'
+      );
+    end if;
+    pio_access := 'direct';
+  end resolve_approval;
+
+  /*
    * Creates a new tool definition from a JSON schema
    */
   function create_tool_from_schema(
@@ -2428,7 +2817,9 @@ create or replace package body uc_ai_tools_api as
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
     p_server_condition      in uc_ai_tools.server_condition%type default null,
-    p_execution_target      in uc_ai_tools.execution_target%type default 'server'
+    p_execution_target      in uc_ai_tools.execution_target%type default 'server',
+    p_approval_mode         in varchar2 default 'never',
+    p_approval_condition    in clob default null
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'create_tool_from_schema';
@@ -2437,6 +2828,8 @@ create or replace package body uc_ai_tools_api as
     -- is as short as the column would raise ORA-06502 for a too long target
     l_target varchar2(4000 char);
     l_access varchar2(4000 char);
+    l_approval_mode      varchar2(4000 char);
+    l_approval_condition clob;
 
     l_tool_id uc_ai_tools.id%type;
     l_properties json_object_t;
@@ -2456,6 +2849,16 @@ create or replace package body uc_ai_tools_api as
     , po_target          => l_target
     , po_access          => l_access
     );
+    resolve_approval(
+      p_tool_code           => p_tool_code
+    , p_requested_mode      => p_approval_mode
+    , p_requested_condition => p_approval_condition
+    , p_stored_mode         => null
+    , p_stored_condition    => null
+    , po_mode               => l_approval_mode
+    , po_condition          => l_approval_condition
+    , pio_access            => l_access
+    );
 
     l_schema_clob := case when p_json_schema is not null then p_json_schema.to_clob else null end;
 
@@ -2471,6 +2874,8 @@ create or replace package body uc_ai_tools_api as
       server_condition,
       code_mode_access,
       execution_target,
+      approval_mode,
+      approval_condition,
       created_by,
       created_at,
       updated_by,
@@ -2486,6 +2891,8 @@ create or replace package body uc_ai_tools_api as
       p_server_condition,
       l_access,
       l_target,
+      l_approval_mode,
+      l_approval_condition,
       p_created_by,
       systimestamp,
       p_created_by,
@@ -2555,7 +2962,9 @@ create or replace package body uc_ai_tools_api as
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
     p_server_condition      in uc_ai_tools.server_condition%type default null,
-    p_execution_target      in uc_ai_tools.execution_target%type default null
+    p_execution_target      in uc_ai_tools.execution_target%type default null,
+    p_approval_mode         in varchar2 default null,
+    p_approval_condition    in clob default null
   ) return uc_ai_tools.id%type
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'merge_tool_from_schema';
@@ -2564,6 +2973,10 @@ create or replace package body uc_ai_tools_api as
     l_existing_tool_id uc_ai_tools.id%type;
     l_stored_target uc_ai_tools.execution_target%type;
     l_stored_access uc_ai_tools.code_mode_access%type;
+    l_stored_approval_mode      uc_ai_tools.approval_mode%type;
+    l_stored_approval_condition uc_ai_tools.approval_condition%type;
+    l_approval_mode             varchar2(4000 char);
+    l_approval_condition        clob;
     -- wide on purpose: resolve_target_and_access validates the value, and a local that
     -- is as short as the column would raise ORA-06502 for a too long target
     l_target varchar2(4000 char);
@@ -2581,8 +2994,8 @@ create or replace package body uc_ai_tools_api as
 
     -- Check if tool already exists
     begin
-      select id, execution_target, code_mode_access
-        into l_existing_tool_id, l_stored_target, l_stored_access
+      select id, execution_target, code_mode_access, approval_mode, approval_condition
+        into l_existing_tool_id, l_stored_target, l_stored_access, l_stored_approval_mode, l_stored_approval_condition
         from uc_ai_tools
        where code = p_tool_code;
     exception
@@ -2601,6 +3014,17 @@ create or replace package body uc_ai_tools_api as
     , po_target          => l_target
     , po_access          => l_access
     );
+    -- null mode and null condition keep the stored policy
+    resolve_approval(
+      p_tool_code           => p_tool_code
+    , p_requested_mode      => p_approval_mode
+    , p_requested_condition => p_approval_condition
+    , p_stored_mode         => l_stored_approval_mode
+    , p_stored_condition    => l_stored_approval_condition
+    , po_mode               => l_approval_mode
+    , po_condition          => l_approval_condition
+    , pio_access            => l_access
+    );
 
     if l_existing_tool_id is not null then
       -- Update existing tool
@@ -2617,6 +3041,8 @@ create or replace package body uc_ai_tools_api as
              -- (resolve_target_and_access applied that rule)
              code_mode_access     = l_access,
              execution_target     = l_target,
+             approval_mode        = l_approval_mode,
+             approval_condition   = l_approval_condition,
              updated_by           = p_created_by,
              updated_at           = systimestamp
        where id = l_existing_tool_id;
@@ -2645,6 +3071,8 @@ create or replace package body uc_ai_tools_api as
         server_condition,
         code_mode_access,
         execution_target,
+        approval_mode,
+        approval_condition,
         created_by,
         created_at,
         updated_by,
@@ -2660,6 +3088,8 @@ create or replace package body uc_ai_tools_api as
         p_server_condition,
         l_access,
         l_target,
+        l_approval_mode,
+        l_approval_condition,
         p_created_by,
         systimestamp,
         p_created_by,
@@ -2711,6 +3141,65 @@ create or replace package body uc_ai_tools_api as
       uc_ai_logger.log_error('Error in merge_tool_from_schema', l_scope, sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace);
       raise;
   end merge_tool_from_schema;
+
+
+  procedure set_tool_approval(
+    p_tool_code          in uc_ai_tools.code%type,
+    p_approval_mode      in varchar2,
+    p_approval_condition in clob default null
+  )
+  as
+    l_scope          uc_ai_logger.scope := gc_scope_prefix || 'set_tool_approval';
+    l_stored_access  uc_ai_tools.code_mode_access%type;
+    l_access         varchar2(4000 char);
+    l_mode           varchar2(4000 char);
+    l_condition      clob;
+  begin
+    -- a null mode would keep the stored one in resolve_approval; here it is a mistake
+    if p_approval_mode is null then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'approval mode of tool ' || p_tool_code
+      , p1           => 'The value is null. Use "never", "always" or "first_use_per_session".'
+      );
+    end if;
+
+    begin
+      select code_mode_access
+        into l_stored_access
+        from uc_ai_tools
+       where code = p_tool_code
+         for update;
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): the error is raised by raise_error
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_tool_not_found
+        , p_scope      => l_scope
+        , p0           => p_tool_code
+        );
+    end;
+
+    l_access := l_stored_access;
+    resolve_approval(
+      p_tool_code           => p_tool_code
+    , p_requested_mode      => p_approval_mode
+    , p_requested_condition => p_approval_condition
+    , p_stored_mode         => null
+    , p_stored_condition    => null
+    , po_mode               => l_mode
+    , po_condition          => l_condition
+    , pio_access            => l_access
+    );
+
+    update uc_ai_tools
+       set approval_mode      = l_mode,
+           approval_condition = l_condition,
+           code_mode_access   = l_access,
+           updated_by         = coalesce(sys_context('APEX$SESSION','app_user'), sys_context('userenv', 'session_user')),
+           updated_at         = systimestamp
+     where code = p_tool_code;
+  end set_tool_approval;
 
 end uc_ai_tools_api;
 /

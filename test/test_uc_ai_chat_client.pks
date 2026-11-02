@@ -123,6 +123,9 @@ create or replace package test_uc_ai_chat_client as
   --%test(calls whose output is not queued, is missing or is no JSON are skipped)
   procedure test_build_skips_rejected_calls;
 
+  --%test(a client tool call that waits for approval (placeholder result) or was refused gives no action)
+  procedure test_build_skips_approval_pending_call;
+
   --%test(server tools, unknown tools and a custom tool the policy does not enable give no action)
   procedure test_build_skips_server_tools;
 

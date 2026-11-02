@@ -23,9 +23,18 @@ create or replace package test_uc_ai_tool_approval as
   --%beforeeach
   procedure reset_probe;
 
+  --%aftereach
+  procedure rollback_each;
+
   -- Fixture: called from workflow steps. Records what the step can see under
   -- the given label and returns the label.
   function probe(p_label in varchar2) return varchar2;
+
+  -- Fixtures: the body of an approval test tool. ran counts the runs of a tool
+  -- and returns a JSON result; ran_validator does the same for the validator of a
+  -- client tool and returns null (a valid call).
+  function ran(p_label in varchar2) return varchar2;
+  function ran_validator(p_label in varchar2) return varchar2;
 
   --%test(A top-level run without p_acting_user acts as the creator of the run)
   procedure test_acting_user_defaults_to_created_by;
@@ -44,6 +53,80 @@ create or replace package test_uc_ai_tool_approval as
 
   --%test(The execution context holds no acting user or approver after a run)
   procedure test_context_cleared_after_run;
+
+  -- ---- S2-3: policy, registration, gate --------------------------------------------
+
+  --%test(A tool with the mode never runs and stores no request)
+  procedure test_never_runs_directly;
+
+  --%test(A tool with the mode always does not run: the call is frozen and the model gets the placeholder)
+  procedure test_always_freezes_returns_placeholder;
+
+  --%test(A run without an approver gets the refusal, no request and no error)
+  procedure test_no_approver_refuses_no_raise;
+
+  --%test(A condition that returns false lets the call run)
+  procedure test_condition_false_runs;
+
+  --%test(A condition that fails or returns null requires approval and is logged, never raised)
+  procedure test_condition_error_requires_approval;
+
+  --%test(A condition with another bind variable or a syntax error is rejected at registration)
+  procedure test_condition_rejects_unknown_bind;
+
+  --%test(A condition reads :ARGS, :USER and :CTX)
+  procedure test_condition_binds_args_user;
+
+  --%test(first_use_per_session needs approval until a call of the same user ran in the same session)
+  procedure test_first_use_skips_after_executed;
+
+  --%test(The same call while it waits reuses the approval id)
+  procedure test_duplicate_call_reuses_id;
+
+  --%test(A request that is expired is not reused)
+  procedure test_expired_row_not_reused;
+
+  --%test(A tool with an approval mode is registered with the code mode access direct)
+  procedure test_approval_tool_forced_direct;
+
+  --%test(A tool with an approval mode and the code mode access code is rejected)
+  procedure test_approval_code_access_rejected;
+
+  --%test(A code mode program cannot call a tool with an approval mode, and the catalog does not list it)
+  procedure test_ptc_refuses_approval_tool;
+
+  --%test(A merge without an approval mode keeps the stored mode and condition)
+  procedure test_merge_keeps_approval_mode;
+
+  --%test(The frozen arguments never hold the run context)
+  procedure test_args_frozen_without_ctx;
+
+  --%test(Only the three exact values are an approval mode; never with a condition raises)
+  procedure test_approval_values_strict;
+
+  --%test(set_tool_approval changes the policy of a tool and raises for an unknown tool)
+  procedure test_set_tool_approval;
+
+  --%test(A call without run settings gets the refusal and stores nothing)
+  procedure test_call_outside_run_refuses;
+
+  --%test(A call that cannot be stored is refused, never raised)
+  procedure test_gate_fails_closed;
+
+  --%test(A tool that was not offered gets the unavailable result, not the approval placeholder)
+  procedure test_unoffered_tool_wins_over_gate;
+
+  --%test(A client tool that needs approval returns the placeholder and the validator does not run)
+  procedure test_client_tool_returns_placeholder;
+
+  --%test(A call with an approval id is refused until the resume exists)
+  procedure test_approval_id_refused_until_resume;
+
+  --%test(request stores the call with the data of the run)
+  procedure test_request_direct;
+
+  --%test(has_prior_use sees only executed rows of the same session, tool and user)
+  procedure test_has_prior_use;
 
 end test_uc_ai_tool_approval;
 /

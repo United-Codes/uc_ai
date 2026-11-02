@@ -114,12 +114,24 @@ as
    * @param p_tool_code  tool code (or c_code_mode_tool_code)
    * @param p_arguments  the tool arguments (for code mode: { "code": "<js>" })
    * @param p_settings   per-call settings (supplies tool_tags / enable_tools)
+   * @param p_approval_id  approval (uc_ai_tool_approvals.id) that this call runs.
+   *                     Used by the resume of a frozen call (tool approval).
+   *                     Not yet supported: a call with an approval id returns the
+   *                     result of an unavailable tool.
    * @return the tool's (or the program's) CLOB result
+   *
+   * Tool approval: when the tool needs the approval of the user (approval_mode
+   * and approval_condition of the tool) and the call has no approval id, the tool
+   * does not run. The result is then a placeholder {"status":"approval_pending",
+   * "approval_id":...}, or {"status":"refused",...} when the run has no approver.
+   * The gate follows the check that the tool was offered, so an unoffered tool
+   * still gets the unavailable result. See uc_ai_tool_approval.
    */
   function execute_agent_tool(
-    p_tool_code in uc_ai_tools.code%type
-  , p_arguments in json_object_t
-  , p_settings  in uc_ai_settings.t_settings default null
+    p_tool_code   in uc_ai_tools.code%type
+  , p_arguments   in json_object_t
+  , p_settings    in uc_ai_settings.t_settings default null
+  , p_approval_id in number default null
   ) return clob;
 
   /*
@@ -240,6 +252,28 @@ as
    *                             null) becomes 'direct', and 'code' raises
    *                             c_err_invalid_config. Any other value raises
    *                             c_err_invalid_config.
+   * @param p_approval_mode      When a call of the tool needs the approval of the user:
+   *                             'never' (default), 'always' or 'first_use_per_session'
+   *                             (once a call of the user ran in the session, later calls
+   *                             of that user in that session need no approval). The values
+   *                             are exact: any other value raises c_err_invalid_config.
+   *                             A call that needs approval does not run. It is stored
+   *                             frozen, and the user decides in a later turn. A tool with
+   *                             an approval mode is never part of code mode:
+   *                             p_code_mode_access 'both' becomes 'direct', and 'code'
+   *                             raises c_err_invalid_config. A client tool may have an
+   *                             approval mode.
+   * @param p_approval_condition Body of a PL/SQL function that returns boolean. TRUE means
+   *                             the call needs approval. Bind variables: :ARGS (the
+   *                             arguments of the call as JSON, without the run context),
+   *                             :USER (the user on whose behalf the call runs) and :CTX
+   *                             (the run context as JSON). A call needs approval when the
+   *                             condition is null, TRUE, raises an error or returns null:
+   *                             only FALSE lets the call run. The syntax is checked at
+   *                             registration, and any other bind variable is rejected. The
+   *                             condition runs with the privileges of the UC AI schema:
+   *                             a package it calls needs an EXECUTE grant to that schema.
+   *                             Not allowed with p_approval_mode 'never'.
    *
    * @return tool_id             The ID of the created tool
    */
@@ -255,7 +289,9 @@ as
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
     p_server_condition      in uc_ai_tools.server_condition%type default null,
-    p_execution_target      in uc_ai_tools.execution_target%type default 'server'
+    p_execution_target      in uc_ai_tools.execution_target%type default 'server',
+    p_approval_mode         in varchar2 default 'never',
+    p_approval_condition    in clob default null
   ) return uc_ai_tools.id%type;
 
   /*
@@ -300,6 +336,32 @@ as
    *                             with 'server' makes it a server tool, and its
    *                             code_mode_access keeps the stored value unless you pass
    *                             one.
+   * @param p_approval_mode      When a call of the tool needs the approval of the user:
+   *                             'never', 'always' or 'first_use_per_session'
+   *                             (once a call of the user ran in the session, later calls
+   *                             of that user in that session need no approval). The values
+   *                             are exact: any other value raises c_err_invalid_config.
+   *                             A call that needs approval does not run. It is stored
+   *                             frozen, and the user decides in a later turn. A tool with
+   *                             an approval mode is never part of code mode:
+   *                             p_code_mode_access 'both' becomes 'direct', and 'code'
+   *                             raises c_err_invalid_config. A client tool may have an
+   *                             approval mode.
+   * @param p_approval_condition Body of a PL/SQL function that returns boolean. TRUE means
+   *                             the call needs approval. Bind variables: :ARGS (the
+   *                             arguments of the call as JSON, without the run context),
+   *                             :USER (the user on whose behalf the call runs) and :CTX
+   *                             (the run context as JSON). A call needs approval when the
+   *                             condition is null, TRUE, raises an error or returns null:
+   *                             only FALSE lets the call run. The syntax is checked at
+   *                             registration, and any other bind variable is rejected. The
+   *                             condition runs with the privileges of the UC AI schema:
+   *                             a package it calls needs an EXECUTE grant to that schema.
+   *                             Not allowed with p_approval_mode 'never'.
+   *                             For a merge, p_approval_mode null (the default) with
+   *                             p_approval_condition null keeps the stored mode and the stored
+   *                             condition of an existing tool ('never' for a new one). With a
+   *                             mode, the condition is replaced by p_approval_condition.
    *
    * @return tool_id             The ID of the created or updated tool
    */
@@ -315,8 +377,30 @@ as
     p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
     p_code_mode_access      in uc_ai_tools.code_mode_access%type default null,
     p_server_condition      in uc_ai_tools.server_condition%type default null,
-    p_execution_target      in uc_ai_tools.execution_target%type default null
+    p_execution_target      in uc_ai_tools.execution_target%type default null,
+    p_approval_mode         in varchar2 default null,
+    p_approval_condition    in clob default null
   ) return uc_ai_tools.id%type;
+
+  /*
+   * Sets the approval policy of an existing tool. Same rules as the parameters
+   * p_approval_mode and p_approval_condition of create_tool_from_schema: the mode
+   * must be exactly 'never', 'always' or 'first_use_per_session'; 'never' with a
+   * condition raises c_err_invalid_config; a mode other than 'never' turns the
+   * code mode access 'both' into 'direct' and raises for 'code'.
+   * The condition is replaced (null removes it). No commit.
+   * Raises c_err_tool_not_found when the tool does not exist.
+   *
+   * @param p_tool_code          Code of the tool
+   * @param p_approval_mode      'never', 'always' or 'first_use_per_session'
+   * @param p_approval_condition Body of a PL/SQL function that returns boolean
+   *                             (see create_tool_from_schema)
+   */
+  procedure set_tool_approval(
+    p_tool_code          in uc_ai_tools.code%type,
+    p_approval_mode      in varchar2,
+    p_approval_condition in clob default null
+  );
 
 end uc_ai_tools_api;
 /

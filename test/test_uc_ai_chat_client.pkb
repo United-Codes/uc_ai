@@ -1257,6 +1257,26 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(names(l_list), 'control').to_equal('apex_navigate');
   end test_build_skips_rejected_calls;
 
+  procedure test_build_skips_approval_pending_call
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    -- the placeholder of the tool approval gate, and the refusal for a run with no approver
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'),
+      '{"status":"approval_pending","approval_id":17,"message":"This call needs the user''s approval. It did not run."}'));
+    add_call(l_calls, mk_call('apex_show_message', args_s('text', 'Hi'),
+      '{"status":"refused","message":"This tool needs user approval, which this run cannot ask for. It did not run."}'));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'only a queued result gives an action').to_equal(0);
+
+    -- control: the same call with a queued result is an action
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), gc_queued));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'control').to_equal('apex_navigate');
+  end test_build_skips_approval_pending_call;
+
   procedure test_build_skips_server_tools
   as
     l_calls json_array_t := json_array_t();

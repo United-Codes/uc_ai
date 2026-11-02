@@ -13,6 +13,9 @@
 declare -a API_PACKAGES=(
     "uc_ai_settings"
     "uc_ai_tools_api"
+    # tool approval follows tools_api: the tools_api body calls it (bodies come
+    # after every spec), and its spec only needs uc_ai_settings
+    "uc_ai_tool_approval"
     # message_api must precede prompt_profiles_api: the prompt_profiles_api spec
     # references uc_ai_message_api.t_files, so its spec fails to compile (PLS-00302)
     # if message_api's spec is not created first.
@@ -111,6 +114,9 @@ get_package_description() {
     case "$package_name" in
         "uc_ai_tools_api")
             echo "Tools API Package"
+            ;;
+        "uc_ai_tool_approval")
+            echo "Tool Approval Package"
             ;;
         "uc_ai_prompt_profiles_api")
             echo "Prompt Profiles API Package"
