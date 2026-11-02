@@ -210,5 +210,25 @@ create or replace package test_uc_ai_chat_client as
   --%test(in an APEX session apex_navigate gets a url built from the page value)
   procedure test_write_actions_navigate_url;
 
+  -- ---- review follow-up ----------------------------------------------------------------
+
+  --%test(a claim of an action of an older turn is not found and write_actions omits it)
+  procedure test_claim_older_turn_not_found;
+
+  --%test(a call id that repeats in the tool rounds of a turn pairs each call with its own result)
+  procedure test_turn_tool_calls_repeated_ids;
+
+  --%test(two tools with the same call id are paired by tool name)
+  procedure test_turn_tool_calls_same_id_two_tools;
+
+  --%test(a custom tool reads a data source only from the tools of its policy list)
+  procedure test_build_data_source_policy;
+
+  --%test(a call of an inactive client tool gives no action)
+  procedure test_build_skips_inactive_client_tool;
+
+  --%test(a value of a custom client tool must be the code of an active tool)
+  procedure test_allow_tool_custom_value;
+
 end test_uc_ai_chat_client;
 /

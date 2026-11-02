@@ -36,7 +36,7 @@ create or replace package body test_uc_ai_chat_client as
   -- A custom client tool is allowed by its code as key of the snapshot
   gc_policy_custom constant varchar2(500 char) :=
     '{"apex_navigate":["10","ORDERS"],"apex_set_item":["P1_NAME"],"apex_refresh_region":["orders","Detail-1"],'
-    || '"apex_show_message":[],"TEST_CT_CUSTOM":[]}';
+    || '"apex_show_message":[],"TEST_CT_CUSTOM":["get_sales"]}';
 
   -- ==========================================================================
   -- Fixtures. Every row is inserted without a commit and rolled back after each
@@ -1935,40 +1935,63 @@ create or replace package body test_uc_ai_chat_client as
 
   procedure test_claim_turn_not_done
   as
-    l_pending number;
-    l_proc    number;
-    l_error   number;
-    l_cancel  number;
-    l_done    number;
-    l_a_pend  number;
-    l_a_proc  number;
-    l_a_err   number;
-    l_a_canc  number;
-    l_a_done  number;
-  begin
-    l_pending := committed_turn('pending');
-    l_proc    := committed_turn('processing');
-    l_error   := committed_turn('error');
-    l_cancel  := committed_turn('cancelled');
-    l_done    := committed_turn('done');
-    l_a_pend  := committed_action(l_pending, 1, gc_pl_message);
-    l_a_proc  := committed_action(l_proc, 1, gc_pl_message);
-    l_a_err   := committed_action(l_error, 1, gc_pl_message);
-    l_a_canc  := committed_action(l_cancel, 1, gc_pl_message);
-    l_a_done  := committed_action(l_done, 1, gc_pl_message);
+    l_proc   number;
+    l_action number;
 
-    ut.expect(claim(l_a_pend), 'pending turn').to_equal(uc_ai_chat_client.c_claim_not_found);
-    ut.expect(claim(l_a_proc), 'processing turn').to_equal(uc_ai_chat_client.c_claim_not_found);
-    ut.expect(claim(l_a_err), 'turn with an error').to_equal(uc_ai_chat_client.c_claim_not_found);
-    ut.expect(claim(l_a_canc), 'cancelled turn').to_equal(uc_ai_chat_client.c_claim_not_found);
-    ut.expect(is_claimed(l_a_proc), 'no claim on a turn that is not done').to_be_false();
-    ut.expect(claim(l_a_done), 'control: done turn').to_equal('ok');
+    -- A new turn is the newest turn of the session, with an action. Its claim
+    -- result is returned.
+    function claim_in_status(
+      p_status in varchar2
+    ) return varchar2
+    as
+      l_turn number;
+    begin
+      l_turn := committed_turn(p_status);
+      return claim(committed_action(l_turn, 1, gc_pl_message));
+    end claim_in_status;
+  begin
+    ut.expect(claim_in_status('pending'), 'pending turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim_in_status('processing'), 'processing turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim_in_status('error'), 'turn with an error').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim_in_status('cancelled'), 'cancelled turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim_in_status('done'), 'control: done turn').to_equal('ok');
 
     -- the same action works as soon as its turn is done
+    l_proc   := committed_turn('processing');
+    l_action := committed_action(l_proc, 1, gc_pl_message);
+    ut.expect(claim(l_action), 'processing').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_action), 'no claim on a turn that is not done').to_be_false();
     update uc_ai_chat_messages set turn_status = 'done' where id = l_proc;
     commit;
-    ut.expect(claim(l_a_proc), 'turn is done now').to_equal('ok');
+    ut.expect(claim(l_action), 'turn is done now').to_equal('ok');
   end test_claim_turn_not_done;
+
+  procedure test_claim_older_turn_not_found
+  as
+    l_old    number;
+    l_new    number;
+    l_a_old  number;
+    l_a_new  number;
+  begin
+    l_old   := committed_turn;
+    l_a_old := committed_action(l_old, 1, gc_pl_message);
+    ut.expect(listed(written(l_old)), 'control: the newest turn is served').to_equal(l_a_old || ':1:apex_show_message');
+
+    -- a new message of the user: the actions of the older turn are gone
+    l_new   := committed_turn;
+    l_a_new := committed_action(l_new, 1, gc_pl_message);
+
+    ut.expect(claim(l_a_old), 'claim of an action of an older turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_a_old), 'it stays unclaimed').to_be_false();
+    ut.expect(listed(written(l_old)), 'write_actions omits the older turn').to_equal('absent');
+    ut.expect(listed(written(l_new)), 'the newest turn is served').to_equal(l_a_new || ':1:apex_show_message');
+    ut.expect(claim(l_a_new), 'the newest turn can be claimed').to_equal('ok');
+
+    -- a newer turn of ANOTHER session does not hide this one
+    l_old := committed_turn(p_session => gc_other_session);
+    ut.expect(claim(l_a_new), 'a turn of another session does not count').to_equal(uc_ai_chat_client.c_claim_already_claimed);
+    ut.expect(l_old is not null, 'fixture').to_be_true();
+  end test_claim_older_turn_not_found;
 
   procedure test_claim_leaves_other_actions
   as
@@ -1980,8 +2003,9 @@ create or replace package body test_uc_ai_chat_client as
     l_b1    number;
     l_other number;
   begin
-    l_turn  := committed_turn;
+    -- l_turn is the newest turn: only its actions can be claimed
     l_turn2 := committed_turn;
+    l_turn  := committed_turn;
     l_a1    := committed_action(l_turn, 1, gc_pl_message);
     l_a2    := committed_action(l_turn, 2, gc_pl_message);
     l_a3    := committed_action(l_turn, 3, gc_pl_message);
@@ -2129,30 +2153,51 @@ create or replace package body test_uc_ai_chat_client as
       .to_equal(norm('[{"month":"Jan","total":1200,"note":null}]'));
   end test_write_actions_shape;
 
+  -- A page value that is no page id or alias, and a page that is no page of the
+  -- application: left out in every context (with or without an APEX session). The
+  -- message of the same turn stays. This is what the url tests can always check.
+  procedure expect_unusable_pages_omitted(
+    p_label in varchar2
+  )
+  as
+    l_turn number;
+    l_msg  number;
+    l_bad  number;
+    l_none number;
+  begin
+    l_turn := committed_turn;
+    l_msg  := committed_action(l_turn, 1, gc_pl_message);
+    l_bad  := committed_action(l_turn, 2, gc_pl_nav_url, 'apex_navigate');
+    l_none := committed_action(l_turn, 3, '{"name":"apex_navigate","args":{"page":"NO_SUCH_PAGE_XYZ"}}', 'apex_navigate');
+
+    ut.expect(listed(written(l_turn)), p_label || ': a url value and a missing page are left out, the message stays')
+      .to_equal(l_msg || ':1:apex_show_message');
+    ut.expect(is_claimed(l_bad) or is_claimed(l_none), p_label || ': a left out action is not claimed by the fetch').to_be_false();
+  end expect_unusable_pages_omitted;
+
   procedure test_write_actions_navigate_without_url
   as
     l_turn number;
     l_msg  number;
     l_nav  number;
-    l_url  number;
   begin
     -- Without an APEX session apex_page.get_url does not raise, it gives a url
     -- without application and session ("f?p=:ORDERS::::::"). write_actions leaves
-    -- the navigation out then. A page value that is no page id or alias is left
-    -- out in every context (see test_write_actions_navigate_url).
+    -- the navigation out then.
     if apex_application.g_instance is not null then
-      ut.expect(true, 'skipped: an APEX session is active').to_be_true();
+      sys.dbms_output.put_line('test_write_actions_navigate_without_url: an APEX session is active, only the pages that are never usable are checked');
+      expect_unusable_pages_omitted('with a session');
       return;
     end if;
 
     l_turn := committed_turn;
     l_msg  := committed_action(l_turn, 1, gc_pl_message);
     l_nav  := committed_action(l_turn, 2, gc_pl_nav, 'apex_navigate');
-    l_url  := committed_action(l_turn, 3, gc_pl_nav_url, 'apex_navigate');
 
-    ut.expect(listed(written(l_turn)), 'the navigations are left out, the message stays')
+    ut.expect(listed(written(l_turn)), 'no session: the navigation is left out, the message stays')
       .to_equal(l_msg || ':1:apex_show_message');
-    ut.expect(is_claimed(l_nav) or is_claimed(l_url), 'a left out action is not claimed by the fetch').to_be_false();
+    ut.expect(is_claimed(l_nav), 'a left out action is not claimed by the fetch').to_be_false();
+    expect_unusable_pages_omitted('no session');
   end test_write_actions_navigate_without_url;
 
   procedure test_write_actions_navigate_url
@@ -2172,7 +2217,8 @@ create or replace package body test_uc_ai_chat_client as
     l_missing number;
   begin
     if apex_application.g_instance is not null then
-      ut.expect(true, 'skipped: an APEX session is already active').to_be_true();
+      sys.dbms_output.put_line('test_write_actions_navigate_url: SKIPPED the url part, an APEX session is already active');
+      expect_unusable_pages_omitted('session already active');
       return;
     end if;
 
@@ -2184,7 +2230,8 @@ create or replace package body test_uc_ai_chat_client as
         l_created := false;
     end;
     if not l_created then
-      ut.expect(true, 'skipped: no APEX session could be created').to_be_true();
+      sys.dbms_output.put_line('test_write_actions_navigate_url: SKIPPED the url part, no APEX session could be created');
+      expect_unusable_pages_omitted('no session could be created');
       return;
     end if;
 
@@ -2231,6 +2278,206 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(instr(l_url, 'f?p=:') = 0, 'a url with application and session: ' || l_url).to_be_true();
     ut.expect(l_url_row is not null and l_missing is not null, 'fixture').to_be_true();
   end test_write_actions_navigate_url;
+
+  -- ==========================================================================
+  -- Review follow-up: repeated call ids, data source policy, active tools
+  -- ==========================================================================
+
+  -- A call and its result as two rows of the message log, with a free seq
+  procedure add_call_row(
+    p_exec    in number,
+    p_seq     in number,
+    p_name    in varchar2,
+    p_input   in clob,
+    p_call_id in varchar2
+  )
+  as
+  begin
+    insert into uc_ai_agent_messages (session_id, execution_id, seq, role, tool_name, tool_input, tool_call_id, created_at)
+    values (gc_session, p_exec, p_seq, 'tool_call', p_name, p_input, p_call_id, systimestamp);
+  end add_call_row;
+
+  procedure add_result_row(
+    p_exec    in number,
+    p_seq     in number,
+    p_name    in varchar2,
+    p_output  in clob,
+    p_call_id in varchar2
+  )
+  as
+  begin
+    insert into uc_ai_agent_messages (session_id, execution_id, seq, role, tool_name, tool_output, tool_call_id, tool_status, created_at)
+    values (gc_session, p_exec, p_seq, 'tool_result', p_name, p_output, p_call_id, 'success', systimestamp);
+  end add_result_row;
+
+  function status_of(
+    p_call in json_element_t
+  ) return varchar2
+  as
+    l_call json_object_t := treat(p_call as json_object_t);
+  begin
+    return case when l_call.has('output') then treat(l_call.get('output') as json_object_t).get_string('status') end;
+  end status_of;
+
+  procedure test_turn_tool_calls_repeated_ids
+  as
+    l_exec  number;
+    l_calls json_array_t;
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+
+    -- the same id, the same tool, two tool rounds: the first call is rejected,
+    -- the second one is queued. Each call keeps its own result.
+    add_tool_pair(l_exec, 1, 'apex_show_message', '{"text":"Rejected one"}', gc_rejected, 'tool_call_0');
+    add_tool_pair(l_exec, 3, 'apex_show_message', '{"text":"Queued one"}', gc_queued, 'tool_call_0');
+    l_calls := uc_ai_chat_widgets.turn_tool_calls(l_exec);
+    ut.expect(l_calls.get_size, 'two calls, not four').to_equal(2);
+    ut.expect(status_of(l_calls.get(0)), 'first call has its own result').to_equal('rejected');
+    ut.expect(status_of(l_calls.get(1)), 'second call has its own result').to_equal('queued');
+
+    l_list := build(l_calls, gc_policy_all);
+    ut.expect(l_list.get_size, 'one action').to_equal(1);
+    ut.expect(norm(args_of(l_list, 0)), 'the queued call, not the rejected one')
+      .to_equal(norm('{"text":"Queued one","type":"success"}'));
+
+    -- a third round with the same id and no result yet: no output
+    add_call_row(l_exec, 5, 'apex_show_message', '{"text":"No result"}', 'tool_call_0');
+    l_calls := uc_ai_chat_widgets.turn_tool_calls(l_exec);
+    ut.expect(l_calls.get_size, 'three calls').to_equal(3);
+    ut.expect(status_of(l_calls.get(2)), 'a call without a result of its own has none').to_be_null();
+  end test_turn_tool_calls_repeated_ids;
+
+  procedure test_turn_tool_calls_same_id_two_tools
+  as
+    l_exec  number;
+    l_calls json_array_t;
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+
+    -- parallel calls of one response with the same id: message first, then region.
+    -- The results come in the other order.
+    add_call_row(l_exec, 1, 'apex_show_message', '{"text":"Bad"}', 'tool_call_0');
+    add_call_row(l_exec, 2, 'apex_refresh_region', '{"region":"orders"}', 'tool_call_0');
+    add_result_row(l_exec, 3, 'apex_refresh_region', gc_queued, 'tool_call_0');
+    add_result_row(l_exec, 4, 'apex_show_message', gc_rejected, 'tool_call_0');
+
+    l_calls := uc_ai_chat_widgets.turn_tool_calls(l_exec);
+    ut.expect(l_calls.get_size, 'two calls').to_equal(2);
+    ut.expect(status_of(l_calls.get(0)), 'the message call has the result of the message').to_equal('rejected');
+    ut.expect(status_of(l_calls.get(1)), 'the region call has the result of the region').to_equal('queued');
+
+    l_list := build(l_calls, gc_policy_all);
+    ut.expect(names(l_list), 'only the region call is dispatched').to_equal('apex_refresh_region');
+  end test_turn_tool_calls_same_id_two_tools;
+
+  procedure test_build_data_source_policy
+  as
+    l_calls json_array_t;
+    l_list  json_array_t;
+
+    function policy_of(
+      p_values in varchar2
+    ) return clob
+    as
+    begin
+      return '{"apex_show_message":[],"' || gc_custom_tool || '":' || p_values || '}';
+    end policy_of;
+
+    function calls_with(
+      p_source in varchar2
+    ) return json_array_t
+    as
+      l_new json_array_t := json_array_t();
+    begin
+      add_call(l_new, mk_call('get_sales', '{}', '[{"month":"Jan"}]'));
+      add_call(l_new, mk_call('get_secret', '{}', '[{"password":"x"}]'));
+      add_call(l_new, mk_call(gc_custom_tool, '{"title":"T","data_source":"' || p_source || '"}'));
+      return l_new;
+    end calls_with;
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('title', 'data_source'));
+
+    -- in the list, the case differs, a provider prefix on the call name
+    l_calls := calls_with('tool:GET_SALES');
+    l_list  := build(l_calls, policy_of('["get_sales"]'));
+    ut.expect(names(l_list), 'source in the list').to_equal(gc_custom_tool);
+    ut.expect(norm(act(l_list, 0).get('data').to_string), 'data resolved').to_equal(norm('[{"month":"Jan"}]'));
+
+    l_list := build(calls_with('tool:functions.get_sales'), policy_of('["GET_Sales"]'));
+    ut.expect(names(l_list), 'prefix of the source and case of the list are ignored').to_equal(gc_custom_tool);
+
+    -- the tool ran in the turn, but the policy does not name it
+    l_list := build(calls_with('tool:get_secret'), policy_of('["get_sales"]'));
+    ut.expect(l_list.get_size, 'source not in the list').to_equal(0);
+
+    -- no list: a data_source is refused, the tool works without one
+    l_list := build(calls_with('tool:get_sales'), policy_of('[]'));
+    ut.expect(l_list.get_size, 'no list and a data_source').to_equal(0);
+
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"T"}'));
+    l_list := build(l_calls, policy_of('[]'));
+    ut.expect(names(l_list), 'no list and no data_source works').to_equal(gc_custom_tool);
+    ut.expect(act(l_list, 0).has('data'), 'no data').to_be_false();
+
+    -- a list that holds another tool only
+    l_list := build(calls_with('tool:get_sales'), policy_of('["get_secret"]'));
+    ut.expect(l_list.get_size, 'the list names another tool').to_equal(0);
+  end test_build_data_source_policy;
+
+  procedure test_build_skips_inactive_client_tool
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    ensure_tool(gc_custom_tool);
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"x"}'));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'control: active client tool').to_equal(gc_custom_tool);
+
+    update uc_ai_tools set active = 0 where code = gc_custom_tool;
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'inactive client tool').to_equal(0);
+  end test_build_skips_inactive_client_tool;
+
+  procedure test_allow_tool_custom_value
+  as
+    l_stored varchar2(255 char);
+  begin
+    ensure_tool(gc_custom_tool);
+    ensure_tool('TEST_CT_SOURCE', 'server');
+    ensure_tool('TEST_CT_SOURCE_OFF', 'server', 0);
+
+    ut.expect(allow_code(gc_custom_tool), 'no value').to_equal(0);
+    ut.expect(allow_code(gc_custom_tool, 'test_ct_source'), 'active tool, other case').to_equal(0);
+    ut.expect(allow_code(gc_custom_tool, 'functions.TEST_CT_SOURCE'), 'provider prefix').to_equal(0);
+    ut.expect(allow_code(gc_custom_tool, 'TEST_CT_SOURC'), 'typo').to_equal(-20910);
+    ut.expect(allow_code(gc_custom_tool, 'TEST_CT_NO_SUCH_TOOL'), 'unknown tool').to_equal(-20910);
+    ut.expect(allow_code(gc_custom_tool, 'TEST_CT_SOURCE_OFF'), 'inactive tool').to_equal(-20910);
+    ut.expect(allow_code(gc_custom_tool, 'a b; drop'), 'no code at all').to_equal(-20910);
+
+    select p.allowed_value into l_stored
+      from uc_ai_chat_client_policy p
+     where p.app_id = gc_app and p.tool_code = gc_custom_tool and p.allowed_value is not null;
+    ut.expect(l_stored, 'stored as the tool table spells it, once').to_equal('TEST_CT_SOURCE');
+    ut.expect(policy_count(gc_custom_tool), 'the empty value and the source').to_equal(2);
+
+    -- the snapshot lists the allowed source
+    ut.expect(norm(uc_ai_chat_client.policy_snapshot(gc_app, 1)), 'snapshot')
+      .to_equal(norm('{"' || gc_custom_tool || '":["TEST_CT_SOURCE"]}'));
+
+    -- revoke finds the value in any case
+    uc_ai_chat_client.revoke_tool(gc_app, gc_custom_tool, 'test_ct_source');
+    ut.expect(policy_count(gc_custom_tool), 'revoked').to_equal(1);
+  end test_allow_tool_custom_value;
 
 end test_uc_ai_chat_client;
 /

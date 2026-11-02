@@ -512,16 +512,23 @@ create or replace package body uc_ai_chat_widgets as
   begin
     <<call_loop>>
     for rec in (
+      -- A result is paired with exactly ONE call. Some providers build the call
+      -- id per response ('tool_call_0', ...), so an id can repeat across the tool
+      -- rounds of one turn, for the same tool and for different tools. Calls and
+      -- results are therefore numbered by their order (seq) inside each group of
+      -- (call id, tool name), and a call takes the result with the same group and
+      -- the same number. A call without an id pairs with a result without an id
+      -- in the same way. Null ids group together.
       with calls as (
         select m.seq, m.tool_name, m.tool_input, m.tool_call_id,
-               row_number() over (partition by m.tool_name order by m.seq) as rn
+               row_number() over (partition by m.tool_call_id, m.tool_name order by m.seq) as rn
           from uc_ai_agent_messages m
          where m.execution_id = p_execution_id
            and m.role = 'tool_call'
       ),
       results as (
         select m.tool_name, m.tool_output, m.tool_call_id,
-               row_number() over (partition by m.tool_name order by m.seq) as rn
+               row_number() over (partition by m.tool_call_id, m.tool_name order by m.seq) as rn
           from uc_ai_agent_messages m
          where m.execution_id = p_execution_id
            and m.role = 'tool_result'
@@ -529,9 +536,10 @@ create or replace package body uc_ai_chat_widgets as
       select c.tool_name, c.tool_input, c.tool_call_id, r.tool_output
         from calls c
         left join results r
-          on (c.tool_call_id is not null and r.tool_call_id = c.tool_call_id)
-          or (c.tool_call_id is null and r.tool_call_id is null
-              and r.tool_name = c.tool_name and r.rn = c.rn)
+          on r.tool_name = c.tool_name
+         and r.rn = c.rn
+         and (r.tool_call_id = c.tool_call_id
+              or (r.tool_call_id is null and c.tool_call_id is null))
        order by c.seq
     ) loop
       l_call := json_object_t();

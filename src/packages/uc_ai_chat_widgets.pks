@@ -152,8 +152,11 @@ as
   /**
    * The tool calls of one execution in call order, shaped for render and
    * resolve_source: [{"name","toolCallId","args","output"}, ...]. A call is paired
-   * with its result on tool_call_id; a row from before the core column has none,
-   * so those pair by order within the same tool name. "toolCallId" is missing for
+   * with exactly one result: the one with the same tool_call_id and tool name and
+   * the same number in call order. Some providers build the id per response, so an
+   * id can repeat in the tool rounds of one turn: the first call with an id takes
+   * the first result with it, the second call the second result. A row from before
+   * the core column has no id, so those pair by order within the same tool name. "toolCallId" is missing for
    * such a row. "args" is the parsed JSON object, or the text when the arguments
    * are not JSON. "output" is missing when the result is not valid JSON or does
    * not exist yet. Reads uc_ai_agent_messages, writes nothing.

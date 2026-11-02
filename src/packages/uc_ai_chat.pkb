@@ -2004,10 +2004,21 @@ end;]';
       -- rows of this app and page (uc_ai_chat_client), copied now while the APEX
       -- session is live and stored on the user row. The client sends nothing of
       -- it. Null when no client tool is enabled.
-      l_client_tools := uc_ai_chat_client.policy_snapshot(
-        p_app_id  => to_number(v('APP_ID')),
-        p_page_id => to_number(v('APP_PAGE_ID'))
-      );
+      -- A failure here must never break sending a message: it is logged and the
+      -- turn runs without client tools.
+      begin
+        l_client_tools := uc_ai_chat_client.policy_snapshot(
+          p_app_id  => to_number(v('APP_ID')),
+          p_page_id => to_number(v('APP_PAGE_ID'))
+        );
+      exception
+        when others then -- @dblinter ignore(G-5040): client tools are off for this turn, sending the message goes on
+          l_client_tools := null;
+          apex_debug.error(
+            '%s | policy_snapshot failed, client tools are off for this turn: %s - %s',
+            c_scope, sqlerrm, sys.dbms_utility.format_error_backtrace
+          );
+      end;
 
       -- Insert user message and submit background job (autonomous transaction
       -- so the scheduler job can see the row immediately)

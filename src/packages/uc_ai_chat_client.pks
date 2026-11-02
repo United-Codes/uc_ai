@@ -25,6 +25,13 @@ as
   -- succeed. The snapshot only holds ACTIVE client tools. A turn that reads the
   -- snapshot is not changed by a later change of the policy rows.
   --
+  -- For a CUSTOM client tool the values have another meaning: they are the codes of
+  -- the tools whose output its data_source may read (allow_tool(app, 'acme_chart',
+  -- 'get_sales')). allow_tool accepts only the code of an active tool, so a typo
+  -- raises -20910. The code is stored as the tool table spells it. A custom tool
+  -- without a value works, but then it can not use a data_source. See THE ACTIONS
+  -- OF A TURN.
+  --
   -- THE GATE
   -- is_tool_enabled tells if a client tool may be offered to the model and run in
   -- the current turn. It fails closed: true only when exactly one user row of the
@@ -64,6 +71,7 @@ as
   --   - its tool is a client tool (the name is matched case-insensitive, a
   --     provider prefix like "functions." is ignored);
   --   - its output is JSON with status "queued";
+  --   - the tool is active (active = 1);
   --   - the snapshot of the turn still allows it: a built-in call is validated
   --     again with validate_call, a custom tool needs its code as key in the
   --     snapshot;
@@ -79,15 +87,24 @@ as
   --                        default success
   --   custom client tool   only the parameters that the tool declares at the top
   --                        level (uc_ai_tool_parameters without parent). "_ctx" is
-  --                        never sent.
+  --                        never sent. A declared parameter of type object or array
+  --                        is copied WHOLE: keys in it that the tool does not
+  --                        declare reach the browser too. The JavaScript of the
+  --                        tool must read only the keys it knows. Nothing filters
+  --                        nested values.
   --
   -- A custom tool may declare a parameter data_source. When the call gives it the
   -- value "tool:<tool_name>", the builder resolves it with
   -- uc_ai_chat_widgets.resolve_source and puts the rows in the top level member
   -- "data" of the action. data_source itself is not sent. The rows must be at
   -- most c_max_data_rows objects with scalar cells only (string, number, boolean
-  -- or null). When the value is not "tool:<name>" or the rows do not fit, the whole
-  -- action is dropped. A data_source that is missing or null gives no data.
+  -- or null). The policy values of the custom tool are the allow-list of source
+  -- tools: the name after "tool:" must be one of them (compared case-insensitive,
+  -- a provider prefix like "functions." is ignored). A tool without values can use
+  -- no data_source. Without this rule the model could send the output of any tool
+  -- of the turn to the browser, also when show_tools is off. When the value is not
+  -- "tool:<name>", the tool is not allowed or the rows do not fit, the whole action
+  -- is dropped. A data_source that is missing or null gives no data.
   --
   -- Limits (a dropped action is logged, the turn never fails). The model has been
   -- told "queued" already, so a drop is only visible in the log:
@@ -110,7 +127,9 @@ as
   -- "turn" object, and only when ALL of these hold: the call has a cursor (it is
   -- not the initial load), the direction is "newer", and the status of the turn
   -- is "done". The initial load and every page of older history never get
-  -- actions. The member lists only actions that are not claimed and not older
+  -- actions. Only the actions of the NEWEST user message of the session are served
+  -- and can be claimed (write_actions and claim_action check it): when the user
+  -- sends a new message, the actions of the older turns are gone. The member lists only actions that are not claimed and not older
   -- than c_action_ttl_seconds. When there is no such action the member is ABSENT,
   -- not an empty array: the browser treats an absent member as "nothing to do".
   --
@@ -146,8 +165,16 @@ as
   -- apart from an id that does not exist. A caller that is not the owner of
   -- the session gets the error -20002 (assert_session_owner of uc_ai_chat).
   --
+  -- KNOWN LIMITATION (v1)
+  -- An action is not tied to the page that sent the message. A second tab or
+  -- window of the same user and session, on another page, gets the same
+  -- clientActions with the polling and can claim the action first. The page
+  -- (an item name, a region) may not exist there or may be the wrong one. The rule
+  -- below is the only protection: a page acts only for the message it sent.
+  --
   -- RULES FOR THE BROWSER (apex-chat)
-  --   - Act only for a userMessageId that this page sent in its own lifetime.
+  --   - Act only for a userMessageId that this page sent in its own lifetime. A
+  --     second tab on another page must NOT act and must NOT claim.
   --   - Run the actions in seq order, after the answer is shown.
   --   - Check that a handler for the action name exists BEFORE the claim. No
   --     handler: do not claim and let the action expire.
@@ -217,9 +244,12 @@ as
    * @param p_value      Value the tool may use: a page id or alias (apex_navigate),
    *                     an item name (apex_set_item) or a region static id
    *                     (apex_refresh_region). Required for these three tools,
-   *                     not allowed for apex_show_message. Optional for a custom
-   *                     client tool. The value is stored upper case for the page
-   *                     and item tools, as given for the others.
+   *                     not allowed for apex_show_message. For a custom client
+   *                     tool it is optional and, when given, the code of an
+   *                     ACTIVE tool that its data_source may read (a wrong code
+   *                     raises -20910). The value is stored upper case for the page
+   *                     and item tools, as the tool table spells it for a custom
+   *                     tool, as given for the others.
    * @param p_page_id    Page of the app. Null = every page of the app.
    */
   procedure allow_tool(

@@ -192,6 +192,25 @@ create or replace package body uc_ai_chat_client as
   -- Policy API
   -- ============================================================================
 
+  -- The code of the active tool that a value names (case-insensitive, a provider
+  -- prefix like "functions." is ignored), else null. When only the case tells two
+  -- tools apart, the exact spelling wins.
+  function source_tool_code(
+    p_value in varchar2
+  ) return varchar2
+  as
+    l_base  varchar2(255 char) := substr(p_value, instr(p_value, '.', -1) + 1);
+    l_codes apex_t_varchar2;
+  begin
+    select t.code
+      bulk collect into l_codes
+      from uc_ai_tools t
+     where t.active = 1
+       and lower(t.code) = lower(l_base)
+     order by case when t.code = l_base then 0 else 1 end, t.code;
+    return case when l_codes.count > 0 then l_codes(1) end;
+  end source_tool_code;
+
   -- Raises -20910 unless the tool is a client tool, and for a value that does not
   -- fit the tool. Returns the value in the form that is stored.
   function checked_value(
@@ -201,6 +220,7 @@ create or replace package body uc_ai_chat_client as
   ) return varchar2
   as
     l_problem varchar2(4000 char);
+    l_source  uc_ai_tools.code%type;
   begin
     if p_value is not null and length(p_value) > c_max_name_length then
       raise_application_error(c_err_policy, 'The value is longer than 255 characters');
@@ -212,8 +232,26 @@ create or replace package body uc_ai_chat_client as
       end if;
       return null;
     elsif not is_builtin(p_tool_code) then
-      -- custom client tool: its own validator body decides what a value means
-      return p_value;
+      -- Custom client tool: the values are the codes of the tools whose output
+      -- its data_source may use (see THE POLICY in the spec). A value must name an
+      -- active tool, so a typo fails here and not silently at run time. The code
+      -- is stored as the tool table spells it. A revoke of a name that matches no
+      -- tool is not an error: it only matches no row.
+      if p_value is null then
+        return null;
+      end if;
+      l_source := source_tool_code(p_value);
+      if l_source is null then
+        if p_for_allow then
+          raise_application_error(
+            c_err_policy,
+            'There is no active tool with the code ' || substr(p_value, 1, 100)
+            || '. The values of a custom client tool are the tools its data_source may read.'
+          );
+        end if;
+        return p_value;
+      end if;
+      return l_source;
     end if;
 
     -- A built-in tool that needs a value is on but can never succeed without one.
@@ -609,6 +647,7 @@ create or replace package body uc_ai_chat_client as
       bulk collect into l_codes, l_ids
       from uc_ai_tools t
      where t.execution_target = 'client'
+       and t.active = 1
        and lower(t.code) = lower(l_base)
      order by case when t.code = l_base then 0 else 1 end;
 
@@ -746,6 +785,31 @@ create or replace package body uc_ai_chat_client as
     return l_out;
   end clean_rows;
 
+  -- Is the tool name one of the values of the policy of the custom tool? Both
+  -- sides are compared in lower case without a provider prefix.
+  function source_allowed(
+    p_name    in varchar2,
+    p_allowed in json_array_t
+  ) return boolean
+  as
+    l_name varchar2(255 char) := lower(base_name(trim(p_name)));
+    l_el   json_element_t;
+  begin
+    if p_allowed is null or l_name is null then
+      return false;
+    end if;
+    <<value_loop>>
+    for i in 0 .. p_allowed.get_size - 1 loop
+      l_el := p_allowed.get(i);
+      if l_el is not null and l_el.is_string
+         and lower(base_name(p_allowed.get_string(i))) = l_name
+      then
+        return true;
+      end if;
+    end loop value_loop;
+    return false;
+  end source_allowed;
+
   -- The payload of a custom client tool: only the parameters that the tool
   -- declares at the top level, copied from the call. "_ctx" never. A declared
   -- data_source "tool:<name>" is resolved into po_data and not copied. Raises
@@ -754,6 +818,7 @@ create or replace package body uc_ai_chat_client as
     p_tool_id  in  number,
     p_args     in  json_object_t,
     p_calls    in  json_array_t,
+    p_allowed  in  json_array_t,
     po_args    out nocopy json_object_t,
     po_data    out nocopy json_array_t
   )
@@ -787,6 +852,11 @@ create or replace package body uc_ai_chat_client as
           l_src := trim(p_args.get_string(l_name));
           if lower(substr(l_src, 1, 5)) <> 'tool:' then
             raise_application_error(-20000, 'data_source must look like tool:<tool_name>');
+          end if;
+          -- Only a tool that the policy names for this tool may be read: the
+          -- model must not be able to send the output of any tool to the browser.
+          if not source_allowed(substr(l_src, 6), p_allowed) then
+            raise_application_error(-20000, 'the policy does not allow the data source ' || substr(l_src, 1, 100));
           end if;
           po_data := clean_rows(uc_ai_chat_widgets.resolve_source(l_src, p_calls));
         end if;
@@ -870,7 +940,12 @@ create or replace package body uc_ai_chat_client as
         uc_ai_logger.log_warn('Client action dropped: the policy of the turn does not enable the tool', c_scope, 'tool ' || l_code);
         return null;
       end if;
-      custom_args(l_tool_id, l_args, p_calls, l_payload, l_data);
+      l_el := p_policy.get(l_code);
+      custom_args(
+        l_tool_id, l_args, p_calls,
+        case when l_el is not null and l_el.is_array then treat(l_el as json_array_t) end,
+        l_payload, l_data
+      );
     end if;
 
     l_action := json_object_t();
@@ -1068,30 +1143,34 @@ create or replace package body uc_ai_chat_client as
   -- Writes a JSON element into the open apex_json output, member by member, so
   -- the output is valid JSON by construction. Text goes through get_clob: a
   -- custom tool may send a text longer than a varchar2. A name of null writes an
-  -- array element.
+  -- array element. pio_open holds one letter for each object ('o') or array ('a')
+  -- that is open at the moment, so the caller can close them again after an error.
   procedure write_array(
-    p_name in varchar2,
-    p_arr  in json_array_t
+    p_name  in     varchar2,
+    p_arr   in     json_array_t,
+    pio_open in out nocopy varchar2
   );
 
   procedure write_object(
-    p_name in varchar2,
-    p_obj  in json_object_t
+    p_name   in     varchar2,
+    p_obj    in     json_object_t,
+    pio_open in out nocopy varchar2
   )
   as
     l_keys json_key_list := p_obj.get_keys;
     l_el   json_element_t;
   begin
     apex_json.open_object(p_name);
+    pio_open := pio_open || 'o';
     <<key_loop>>
     for i in 1 .. l_keys.count loop
       l_el := p_obj.get(l_keys(i));
       if l_el is null or l_el.is_null then
         apex_json.write(l_keys(i), cast(null as varchar2), p_write_null => true);
       elsif l_el.is_object then
-        write_object(l_keys(i), treat(l_el as json_object_t));
+        write_object(l_keys(i), treat(l_el as json_object_t), pio_open);
       elsif l_el.is_array then
-        write_array(l_keys(i), treat(l_el as json_array_t));
+        write_array(l_keys(i), treat(l_el as json_array_t), pio_open);
       elsif l_el.is_string then
         apex_json.write(l_keys(i), p_obj.get_clob(l_keys(i)));
       elsif l_el.is_number then
@@ -1103,25 +1182,28 @@ create or replace package body uc_ai_chat_client as
       end if;
     end loop key_loop;
     apex_json.close_object;
+    pio_open := substr(pio_open, 1, length(pio_open) - 1);
   end write_object;
 
   procedure write_array(
-    p_name in varchar2,
-    p_arr  in json_array_t
+    p_name   in     varchar2,
+    p_arr    in     json_array_t,
+    pio_open in out nocopy varchar2
   )
   as
     l_el json_element_t;
   begin
     apex_json.open_array(p_name);
+    pio_open := pio_open || 'a';
     <<item_loop>>
     for i in 0 .. p_arr.get_size - 1 loop
       l_el := p_arr.get(i);
       if l_el is null or l_el.is_null then
         apex_json.write(cast(null as varchar2));
       elsif l_el.is_object then
-        write_object(null, treat(l_el as json_object_t));
+        write_object(null, treat(l_el as json_object_t), pio_open);
       elsif l_el.is_array then
-        write_array(null, treat(l_el as json_array_t));
+        write_array(null, treat(l_el as json_array_t), pio_open);
       elsif l_el.is_string then
         apex_json.write(p_arr.get_clob(i));
       elsif l_el.is_number then
@@ -1133,6 +1215,7 @@ create or replace package body uc_ai_chat_client as
       end if;
     end loop item_loop;
     apex_json.close_array;
+    pio_open := substr(pio_open, 1, length(pio_open) - 1);
   end write_array;
 
   procedure write_actions(
@@ -1149,6 +1232,7 @@ create or replace package body uc_ai_chat_client as
     l_url     varchar2(4000 char);
     l_found   pls_integer;
     l_cutoff  timestamp := expiry_cutoff;
+    l_open    varchar2(4000 char);
   begin
     <<action_loop>>
     for rec in (
@@ -1164,6 +1248,12 @@ create or replace package body uc_ai_chat_client as
             where m.id = a.user_msg_id
               and m.role = 'user'
               and m.turn_status = 'done'
+              and m.id = (
+                select max(n.id)
+                  from uc_ai_chat_messages n
+                 where n.session_id = a.session_id
+                   and n.role = 'user'
+              )
          )
        order by a.seq
     ) loop
@@ -1235,16 +1325,40 @@ create or replace package body uc_ai_chat_client as
       return;
     end if;
 
+    -- Everything that can be wrong with the DATA is found before the first
+    -- apex_json call: the rows are read and parsed and every element is built. The
+    -- writer below only copies the finished elements. When it still fails (for
+    -- example out of memory) the objects and arrays that are open are closed in
+    -- reverse order, so the "turn" object of the caller stays valid. The member
+    -- then holds the elements that were written complete.
     apex_json.open_array('clientActions');
-    <<write_loop>>
-    for i in 0 .. l_actions.get_size - 1 loop
-      write_object(null, treat(l_actions.get(i) as json_object_t));
-    end loop write_loop;
+    begin
+      <<write_loop>>
+      for i in 0 .. l_actions.get_size - 1 loop
+        l_open := null;
+        write_object(null, treat(l_actions.get(i) as json_object_t), l_open);
+      end loop write_loop;
+    exception
+      when others then -- @dblinter ignore(G-5040): everything that is open is closed below, the turn object stays valid
+        uc_ai_logger.log_error(
+          'Could not write the client actions',
+          c_scope,
+          'user message ' || p_user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+        );
+        <<close_loop>>
+        for k in reverse 1 .. nvl(length(l_open), 0) loop
+          if substr(l_open, k, 1) = 'o' then
+            apex_json.close_object;
+          else
+            apex_json.close_array;
+          end if;
+        end loop close_loop;
+    end;
     apex_json.close_array;
   exception
-    when others then -- @dblinter ignore(G-5040): a failure while the actions are read must not fail the fetch of the messages
+    when others then -- @dblinter ignore(G-5040): a failure while the actions are read must not fail the fetch of the messages. Nothing was written to apex_json yet
       uc_ai_logger.log_error(
-        'Could not write the client actions',
+        'Could not read the client actions',
         c_scope,
         'user message ' || p_user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
       );
@@ -1276,6 +1390,12 @@ create or replace package body uc_ai_chat_client as
            from uc_ai_chat_messages m
           where m.id = a.user_msg_id
             and m.turn_status = 'done'
+            and m.id = (
+              select max(n.id)
+                from uc_ai_chat_messages n
+               where n.session_id = a.session_id
+                 and n.role = 'user'
+            )
        );
     l_rows := sql%rowcount;
     commit;
@@ -1286,7 +1406,8 @@ create or replace package body uc_ai_chat_client as
 
     -- Nothing changed: tell why. Only rows of this user and session are looked
     -- at, so the answer never tells that an action of someone else exists. A turn
-    -- that is not done is answered as not_found: the status of a turn is not told.
+    -- that is not done, and a turn that is not the newest one of the session, is
+    -- answered as not_found: the status of a turn is not told.
     begin
       select a.claimed_at, a.created_at
         into l_claimed_at, l_created_at
