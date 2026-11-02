@@ -199,9 +199,11 @@ create or replace package body uc_ai_chat_client as
     p_value in varchar2
   ) return varchar2
   as
-    l_base  varchar2(255 char) := substr(p_value, instr(p_value, '.', -1) + 1);
+    l_base  varchar2(255 char);
     l_codes apex_t_varchar2;
   begin
+    l_base := substr(p_value, instr(p_value, '.', -1) + 1);
+
     select t.code
       bulk collect into l_codes
       from uc_ai_tools t
@@ -792,9 +794,11 @@ create or replace package body uc_ai_chat_client as
     p_allowed in json_array_t
   ) return boolean
   as
-    l_name varchar2(255 char) := lower(base_name(trim(p_name)));
+    l_name varchar2(255 char);
     l_el   json_element_t;
   begin
+    l_name := lower(base_name(trim(p_name)));
+
     if p_allowed is null or l_name is null then
       return false;
     end if;

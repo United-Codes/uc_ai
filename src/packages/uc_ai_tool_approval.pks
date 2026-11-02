@@ -27,13 +27,15 @@ as
    * (true, null, an error) needs approval, whatever ran before.
    *
    * TRUST BOUNDARY
-   * The grants are the security of this feature. EXECUTE on uc_ai_tool_approval, on
-   * uc_ai_agents_api.execute_agent (the parameters p_acting_user and p_approver) and
+   * The grants are the security of this feature. EXECUTE on uc_ai_tool_approval and
    * on uc_ai.set_exec_context lets the caller approve and run the call of anybody:
    * decide does not check the approver column, and an execution context can name any
    * user and any approver. No application code, and no code that a tool or a model can
    * reach, may hold these grants. Only the code that asks the user (for the chat: the
-   * plug-in backend) may call them.
+   * plug-in backend) may call them. Application code normally holds EXECUTE on
+   * uc_ai_agents_api.execute_agent. It must never take the parameters p_acting_user
+   * and p_approver from input that a user or a model controls: they name the user
+   * and the approver of the run.
    *
    * The subprograms that take a user as a parameter and act for that user or read
    * the data of that user are limited with ACCESSIBLE BY, so that an EXECUTE grant
