@@ -44,6 +44,7 @@ begin
   , 'test_uc_ai_agent_purge'
   , 'test_uc_ai_memory'
   , 'test_uc_ai_run_context'
+  , 'test_uc_ai_tool_approval'
   , 'test_uc_ai_agent_prompt_addendum'
   , 'test_uc_ai_hook'
   , 'test_uc_ai_wire'

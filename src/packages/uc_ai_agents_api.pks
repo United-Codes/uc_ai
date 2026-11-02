@@ -619,6 +619,12 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_acting_user       User on whose behalf the run acts (top-level runs only; default: the
+   *                            caller, that is the APEX user or else the database user). A nested run
+   *                            inherits the acting user of the run it starts from and ignores this parameter.
+   * @param p_approver          Name of the component that can answer an approval request of a tool in
+   *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
+   *                            nobody can). Never inherited: a nested run cannot ask for approval.
    *
    * @return                    JSON result object
    */
@@ -633,7 +639,9 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null
   ) return json_object_t;
 
 
@@ -663,6 +671,12 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_acting_user       User on whose behalf the run acts (top-level runs only; default: the
+   *                            caller, that is the APEX user or else the database user). A nested run
+   *                            inherits the acting user of the run it starts from and ignores this parameter.
+   * @param p_approver          Name of the component that can answer an approval request of a tool in
+   *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
+   *                            nobody can). Never inherited: a nested run cannot ask for approval.
    *
    * @return                    JSON result object
    */
@@ -676,7 +690,9 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null
   ) return json_object_t;
 
 

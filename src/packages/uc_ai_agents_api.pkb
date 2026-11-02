@@ -2681,7 +2681,9 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null
   ) return json_object_t
   as
     l_scope          uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -2878,6 +2880,17 @@ create or replace package body uc_ai_agents_api as
     l_this_ctx.apex_app_id := g_exec_env.apex_app_id;
     l_this_ctx.exec_id     := l_exec_id;
     l_this_ctx.run_context := l_run_context;
+    -- Acting principal and approver. A top-level run takes them from the caller.
+    -- A nested run inherits the principal and never the approver: only the
+    -- caller of the top-level run can answer an approval request, and the
+    -- p_acting_user/p_approver of a nested call are ignored on purpose.
+    if l_is_top_level then
+      l_this_ctx.acting_user := coalesce(p_acting_user, g_exec_env.created_by);
+      l_this_ctx.approver    := p_approver;
+    else
+      l_this_ctx.acting_user := coalesce(l_prev_ctx.acting_user, g_exec_env.created_by);
+      l_this_ctx.approver    := null;
+    end if;
     uc_ai.set_exec_context(l_this_ctx);
     l_ctx_published := true;
 
@@ -3033,7 +3046,9 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null
   ) return json_object_t
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -3052,7 +3067,9 @@ create or replace package body uc_ai_agents_api as
       p_files             => p_files,
       p_extra_tool_tag    => p_extra_tool_tag,
       p_run_context       => p_run_context,
-      p_prompt_addendum   => p_prompt_addendum
+      p_prompt_addendum   => p_prompt_addendum,
+      p_acting_user       => p_acting_user,
+      p_approver          => p_approver
     );
   exception
     when others then

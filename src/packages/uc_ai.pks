@@ -143,6 +143,15 @@ as
     -- would copy a pointer and the save/restore around a nested run could not
     -- protect the caller's bag.
   , run_context clob
+    -- Principal on whose behalf the run acts: the user a tool call is
+    -- attributed to and the user who may approve it. A top-level run takes the
+    -- caller's p_acting_user, else created_by. A nested run inherits it from
+    -- the run it started from.
+  , acting_user varchar2(255 char)
+    -- Who can answer an approval request for this run (for example
+    -- 'uc_ai_chat'). Null when nobody can. Set by a top-level run only and
+    -- never inherited: a nested run cannot ask anybody.
+  , approver    varchar2(30 char)
   );
 
   e_max_calls_exceeded exception;

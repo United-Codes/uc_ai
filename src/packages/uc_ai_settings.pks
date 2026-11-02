@@ -45,6 +45,11 @@ as
   , ctx_created_by                 varchar2(255 char)
   , ctx_session_id                 varchar2(255 char)
   , ctx_apex_app_id                number
+    -- execution row of the active run, acting principal and approver (see
+    -- uc_ai.t_exec_context); used by the tool approval gate
+  , ctx_exec_id                    number
+  , ctx_acting_user                varchar2(255 char)
+  , ctx_approver                   varchar2(30 char)
     -- Run context bound to this run: name/value pairs (document_id, ...) as a
     -- JSON object. Threaded down so execute_tool can hand it to every tool
     -- under uc_ai.c_run_context_key. Comes from the execution context inside an
