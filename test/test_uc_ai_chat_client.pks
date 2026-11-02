@@ -104,5 +104,62 @@ create or replace package test_uc_ai_chat_client as
   --%test(every built-in tool rejects a bad call with a rejected result)
   procedure test_builtins_reject_bad_input;
 
+  -- ---- widgets package: turn_tool_calls and resolve_source ----------------------
+
+  --%test(turn_tool_calls pairs calls with results, adds toolCallId and leaves out output that is no JSON)
+  procedure test_turn_tool_calls_shape;
+
+  --%test(resolve_source takes the latest call, ignores a provider prefix and raises -20900 for a bad source)
+  procedure test_resolve_source;
+
+  -- ---- build_action_list ------------------------------------------------------------
+
+  --%test(calls whose output is not queued, is missing or is no JSON are skipped)
+  procedure test_build_skips_rejected_calls;
+
+  --%test(server tools, unknown tools and a custom tool the policy does not enable give no action)
+  procedure test_build_skips_server_tools;
+
+  --%test(a provider prefix and any case in the tool name are matched)
+  procedure test_build_matches_prefixed_name;
+
+  --%test(a policy that no longer allows the call drops the action)
+  procedure test_build_drops_when_policy_disallows;
+
+  --%test(only canonical keys of a built-in tool and only declared parameters of a custom tool are sent)
+  procedure test_build_strips_ctx_and_undeclared_args;
+
+  --%test(page and item names are sent upper case, the region as it is)
+  procedure test_build_normalizes_values;
+
+  --%test(show message text has no control characters and the type defaults to success)
+  procedure test_build_show_message_clean;
+
+  --%test(only the last apex_navigate stays and it is the last action)
+  procedure test_build_single_navigate_last;
+
+  --%test(a turn has at most 10 actions and a navigation keeps its place at the end)
+  procedure test_build_caps_action_count;
+
+  --%test(a payload over 256 KB is dropped and the other actions stay)
+  procedure test_build_drops_oversize_payload;
+
+  --%test(data_source tool:name is resolved into data and not sent as an argument)
+  procedure test_build_resolves_data_source;
+
+  --%test(a data_source that cannot be resolved drops the action)
+  procedure test_build_drops_bad_data_source;
+
+  -- ---- store_actions -----------------------------------------------------------------
+
+  --%test(store_actions writes the actions with seq 1 to n for a real user message)
+  procedure test_store_actions_writes_rows;
+
+  --%test(a second store_actions call for the same user message keeps the first set)
+  procedure test_store_actions_second_call_keeps_first;
+
+  --%test(store_actions never raises and leaves no row behind)
+  procedure test_store_actions_never_raises;
+
 end test_uc_ai_chat_client;
 /

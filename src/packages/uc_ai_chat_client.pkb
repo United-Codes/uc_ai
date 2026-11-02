@@ -9,6 +9,9 @@ create or replace package body uc_ai_chat_client as
 
   c_max_name_length constant pls_integer := 255;
 
+  c_param_ctx         constant varchar2(10 char) := '_ctx';
+  c_param_data_source constant varchar2(20 char) := 'data_source';
+
   c_type_success constant varchar2(10 char) := 'success';
   c_type_error   constant varchar2(10 char) := 'error';
 
@@ -567,6 +570,483 @@ create or replace package body uc_ai_chat_client as
     end if;
     return validate_call(p_tool_code, p_arguments, current_policy);
   end validate_call;
+
+  -- ============================================================================
+  -- The actions of a turn
+  -- ============================================================================
+
+  -- The tool name without a provider prefix: a model of one provider writes
+  -- "functions.apex_navigate" for the tool apex_navigate.
+  function base_name(
+    p_name in varchar2
+  ) return varchar2
+  as
+  begin
+    return substr(p_name, instr(p_name, '.', -1) + 1);
+  end base_name;
+
+  -- The client tool a call names: its stored code and id. The name is matched
+  -- case-insensitive. When only the upper/lower case tells two tools apart and
+  -- none equals the name exactly, the call is ambiguous and names no tool.
+  procedure find_client_tool(
+    p_name    in  varchar2,
+    po_code   out nocopy varchar2,
+    po_tool_id out nocopy number
+  )
+  as
+    l_base  varchar2(255 char);
+    l_codes apex_t_varchar2;
+    l_ids   apex_t_number;
+  begin
+    po_code    := null;
+    po_tool_id := null;
+    l_base := base_name(p_name);
+    if l_base is null then
+      return;
+    end if;
+
+    select t.code, t.id
+      bulk collect into l_codes, l_ids
+      from uc_ai_tools t
+     where t.execution_target = 'client'
+       and lower(t.code) = lower(l_base)
+     order by case when t.code = l_base then 0 else 1 end;
+
+    if l_codes.count > 0 and (l_codes.count = 1 or l_codes(1) = l_base) then
+      po_code    := l_codes(1);
+      po_tool_id := l_ids(1);
+    end if;
+  end find_client_tool;
+
+  -- The arguments of a recorded call as an object, else null.
+  function call_args(
+    p_call in json_object_t
+  ) return json_object_t
+  as
+    l_el json_element_t;
+  begin
+    l_el := p_call.get('args');
+    if l_el is null or l_el.is_null then
+      return null;
+    end if;
+    if l_el.is_object then
+      return treat(l_el as json_object_t);
+    end if;
+    if l_el.is_string then
+      begin
+        l_el := json_element_t.parse(p_call.get_clob('args'));
+        if l_el.is_object then
+          return treat(l_el as json_object_t);
+        end if;
+      exception
+        when others then -- @dblinter ignore(G-5040): arguments that are no JSON object give no action
+          return null;
+      end;
+    end if;
+    return null;
+  end call_args;
+
+  -- Did the validator of the tool answer "queued"?
+  function is_queued(
+    p_call in json_object_t
+  ) return boolean
+  as
+    l_el json_element_t;
+  begin
+    l_el := p_call.get('output');
+    if l_el is null or not l_el.is_object then
+      return false;
+    end if;
+    l_el := treat(l_el as json_object_t).get('status');
+    return l_el is not null and l_el.is_string and l_el.to_string = '"queued"';
+  exception
+    when others then -- @dblinter ignore(G-5040): an output that cannot be read is not "queued"
+      return false;
+  end is_queued;
+
+  -- The payload of a built-in tool: the canonical keys, built from the values
+  -- that validate_call has accepted. Nothing else of the model's arguments is
+  -- passed on.
+  function builtin_args(
+    p_tool_code in varchar2,
+    p_args      in json_object_t
+  ) return json_object_t
+  as
+    l_out    json_object_t := json_object_t();
+    l_text   varchar2(32767 char);
+    l_reason varchar2(4000 char);
+  begin
+    case p_tool_code
+      when c_tool_refresh_region then
+        get_text(p_args, 'region', true, l_text, l_reason);
+        l_out.put('region', l_text);
+
+      when c_tool_navigate then
+        get_text(p_args, 'page', true, l_text, l_reason);
+        l_out.put('page', upper(l_text));
+
+      when c_tool_set_item then
+        get_text(p_args, 'item', true, l_text, l_reason);
+        l_out.put('item', upper(l_text));
+        get_text(p_args, 'value', true, l_text, l_reason);
+        l_out.put('value', l_text);
+
+      when c_tool_show_message then
+        get_text(p_args, 'text', true, l_text, l_reason);
+        l_out.put('text', clean_message_text(l_text));
+        get_text(p_args, 'type', false, l_text, l_reason);
+        l_out.put('type', coalesce(l_text, c_type_success));
+    end case;
+    return l_out;
+  end builtin_args;
+
+  -- The rows of a data source as a clean array: at most c_max_data_rows objects
+  -- with scalar cells (string, number, boolean, null). Raises when a row or cell
+  -- does not fit.
+  function clean_rows(
+    p_rows in json_array_t
+  ) return json_array_t
+  as
+    l_out  json_array_t := json_array_t();
+    l_row  json_object_t;
+    l_new  json_object_t;
+    l_keys json_key_list;
+    l_el   json_element_t;
+  begin
+    if p_rows.get_size > c_max_data_rows then
+      raise_application_error(-20000, 'the data source has more than ' || c_max_data_rows || ' rows');
+    end if;
+
+    <<row_loop>>
+    for i in 0 .. p_rows.get_size - 1 loop
+      l_el := p_rows.get(i);
+      if l_el is null or not l_el.is_object then
+        raise_application_error(-20000, 'row ' || (i + 1) || ' of the data source is not an object');
+      end if;
+      l_row  := treat(l_el as json_object_t);
+      l_new  := json_object_t();
+      l_keys := l_row.get_keys;
+      <<cell_loop>>
+      for k in 1 .. l_keys.count loop
+        l_el := l_row.get(l_keys(k));
+        if l_el is null or l_el.is_null then
+          l_new.put_null(l_keys(k));
+        elsif l_el.is_string then
+          l_new.put(l_keys(k), l_row.get_string(l_keys(k)));
+        elsif l_el.is_number then
+          l_new.put(l_keys(k), l_row.get_number(l_keys(k)));
+        elsif l_el.is_boolean then
+          l_new.put(l_keys(k), l_row.get_boolean(l_keys(k)));
+        else
+          raise_application_error(-20000, 'a cell in column ' || substr(l_keys(k), 1, 60) || ' is not a scalar');
+        end if;
+      end loop cell_loop;
+      l_out.append(l_new);
+    end loop row_loop;
+    return l_out;
+  end clean_rows;
+
+  -- The payload of a custom client tool: only the parameters that the tool
+  -- declares at the top level, copied from the call. "_ctx" never. A declared
+  -- data_source "tool:<name>" is resolved into po_data and not copied. Raises
+  -- when the data source cannot be used.
+  procedure custom_args(
+    p_tool_id  in  number,
+    p_args     in  json_object_t,
+    p_calls    in  json_array_t,
+    po_args    out nocopy json_object_t,
+    po_data    out nocopy json_array_t
+  )
+  as
+    l_names apex_t_varchar2;
+    l_el    json_element_t;
+    l_name  varchar2(255 char);
+    l_src   varchar2(4000 char);
+  begin
+    po_args := json_object_t();
+    po_data := null;
+
+    select p.name
+      bulk collect into l_names
+      from uc_ai_tool_parameters p
+     where p.tool_id = p_tool_id
+       and p.parent_param_id is null
+     order by p.id;
+
+    <<param_loop>>
+    for i in 1 .. l_names.count loop
+      l_name := l_names(i);
+      continue param_loop when lower(l_name) = c_param_ctx or not p_args.has(l_name);
+
+      l_el := p_args.get(l_name);
+      if l_name = c_param_data_source then
+        if l_el is not null and not l_el.is_null then
+          if not l_el.is_string then
+            raise_application_error(-20000, 'data_source must be a text like tool:<tool_name>');
+          end if;
+          l_src := trim(p_args.get_string(l_name));
+          if lower(substr(l_src, 1, 5)) <> 'tool:' then
+            raise_application_error(-20000, 'data_source must look like tool:<tool_name>');
+          end if;
+          po_data := clean_rows(uc_ai_chat_widgets.resolve_source(l_src, p_calls));
+        end if;
+      else
+        -- a copy, so the action never shares a node with the recorded call
+        -- (the parser of this DOM does not take a bare scalar, so those are
+        -- copied by type)
+        if l_el is null or l_el.is_null then
+          po_args.put_null(l_name);
+        elsif l_el.is_string then
+          po_args.put(l_name, p_args.get_clob(l_name));
+        elsif l_el.is_number then
+          po_args.put(l_name, p_args.get_number(l_name));
+        elsif l_el.is_boolean then
+          po_args.put(l_name, p_args.get_boolean(l_name));
+        else
+          po_args.put(l_name, json_element_t.parse(l_el.to_clob));
+        end if;
+      end if;
+    end loop param_loop;
+  end custom_args;
+
+  -- The size of the JSON text in bytes
+  function json_bytes(
+    p_obj in json_object_t
+  ) return number
+  as
+    l_blob blob;
+    l_size number;
+  begin
+    l_blob := p_obj.to_blob;
+    l_size := sys.dbms_lob.getlength(l_blob);
+    sys.dbms_lob.freetemporary(l_blob);
+    return l_size;
+  end json_bytes;
+
+  -- One action for one call, or null when the call gives none. Logs a call that
+  -- was dropped although the model got "queued". Never raises.
+  function build_action(
+    p_call        in json_object_t,
+    p_calls       in json_array_t,
+    p_policy_text in clob,
+    p_policy      in json_object_t
+  ) return json_object_t
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'build_action';
+    l_code    uc_ai_tools.code%type;
+    l_tool_id uc_ai_tools.id%type;
+    l_args    json_object_t;
+    l_payload json_object_t;
+    l_data    json_array_t;
+    l_action  json_object_t;
+    l_reason  varchar2(4000 char);
+    l_el      json_element_t;
+  begin
+    l_el := p_call.get('name');
+    if l_el is null or not l_el.is_string then
+      return null;
+    end if;
+    find_client_tool(p_call.get_string('name'), l_code, l_tool_id);
+    if l_code is null or not is_queued(p_call) then
+      return null;
+    end if;
+
+    l_args := call_args(p_call);
+    if l_args is null then
+      uc_ai_logger.log_warn('Client action dropped: the arguments are no JSON object', c_scope, 'tool ' || l_code);
+      return null;
+    end if;
+
+    -- The snapshot decides again, with the same rules as the tool body.
+    if is_builtin(l_code) then
+      l_reason := validate_call(l_code, l_args.to_clob, p_policy_text);
+      if l_reason is not null then
+        uc_ai_logger.log_warn('Client action dropped: the policy does not allow the call', c_scope, 'tool ' || l_code || ': ' || l_reason);
+        return null;
+      end if;
+      l_payload := builtin_args(l_code, l_args);
+    else
+      if not p_policy.has(l_code) then
+        uc_ai_logger.log_warn('Client action dropped: the policy of the turn does not enable the tool', c_scope, 'tool ' || l_code);
+        return null;
+      end if;
+      custom_args(l_tool_id, l_args, p_calls, l_payload, l_data);
+    end if;
+
+    l_action := json_object_t();
+    l_action.put('name', l_code);
+    l_el := p_call.get('toolCallId');
+    if l_el is not null and l_el.is_string then
+      l_action.put('toolCallId', p_call.get_string('toolCallId'));
+    end if;
+    l_action.put('args', l_payload);
+    if l_data is not null then
+      l_action.put('data', l_data);
+    end if;
+
+    if json_bytes(l_action) > c_max_payload_bytes then
+      uc_ai_logger.log_warn('Client action dropped: the payload is larger than ' || c_max_payload_bytes || ' bytes', c_scope, 'tool ' || l_code);
+      return null;
+    end if;
+    return l_action;
+  exception
+    when others then -- @dblinter ignore(G-5040): a call that cannot be turned into an action is dropped, it never fails the turn
+      uc_ai_logger.log_warn(
+        'Client action dropped: the payload could not be built',
+        c_scope,
+        'tool ' || l_code || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+      return null;
+  end build_action;
+
+  function build_action_list(
+    p_tool_calls in json_array_t,
+    p_policy     in clob
+  ) return json_array_t
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'build_action_list';
+    l_result json_array_t := json_array_t();
+    l_policy json_object_t;
+    l_el     json_element_t;
+    l_action json_object_t;
+    l_nav    json_object_t;
+    l_capped boolean := false;
+  begin
+    if p_tool_calls is null or p_policy is null then
+      return l_result;
+    end if;
+
+    begin
+      l_el := json_element_t.parse(p_policy);
+      if l_el is null or not l_el.is_object then
+        return l_result;
+      end if;
+      l_policy := treat(l_el as json_object_t);
+    exception
+      when others then -- @dblinter ignore(G-5040): a policy that does not parse allows nothing
+        return l_result;
+    end;
+
+    <<call_loop>>
+    for i in 0 .. p_tool_calls.get_size - 1 loop
+      l_el := p_tool_calls.get(i);
+      continue call_loop when l_el is null or not l_el.is_object;
+
+      -- A full list takes no more calls, but a navigation still can replace the
+      -- one that is held back. The test is made before any work is done.
+      if l_result.get_size >= c_max_actions
+         and lower(base_name(treat(l_el as json_object_t).get_string('name'))) <> c_tool_navigate
+      then
+        l_capped := true;
+        continue call_loop;
+      end if;
+
+      l_action := build_action(treat(l_el as json_object_t), p_tool_calls, p_policy, l_policy);
+      continue call_loop when l_action is null;
+
+      if l_action.get_string('name') = c_tool_navigate then
+        if l_nav is not null then
+          uc_ai_logger.log_warn('Client action dropped: a later apex_navigate call replaces it', c_scope);
+        end if;
+        l_nav := l_action;
+      else
+        l_result.append(l_action);
+      end if;
+    end loop call_loop;
+
+    if l_capped then
+      uc_ai_logger.log_warn('Client actions dropped: a turn has at most ' || c_max_actions || ' actions', c_scope);
+    end if;
+
+    -- The navigation leaves the page, so it comes last. It takes the place of the
+    -- last other action when the list is full.
+    if l_nav is not null then
+      if l_result.get_size >= c_max_actions then
+        l_result.remove(l_result.get_size - 1);
+        uc_ai_logger.log_warn('Client action dropped: the last action made room for apex_navigate', c_scope);
+      end if;
+      l_result.append(l_nav);
+    end if;
+
+    return l_result;
+  exception
+    when others then -- @dblinter ignore(G-5040): building the list must never fail the turn, no action is the safe result
+      uc_ai_logger.log_error(
+        'Could not build the client actions of the turn',
+        c_scope,
+        sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+      return json_array_t();
+  end build_action_list;
+
+  procedure store_actions(
+    p_user_msg_id  in number,
+    p_session_id   in varchar2,
+    p_execution_id in number,
+    p_policy       in clob,
+    p_created_by   in varchar2
+  )
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'store_actions';
+    l_found   pls_integer;
+    l_actions json_array_t;
+    l_action  json_object_t;
+    l_call_id uc_ai_chat_client_actions.tool_call_id%type;
+    l_code    uc_ai_chat_client_actions.tool_code%type;
+    l_payload clob;
+  begin
+    if p_policy is null or p_execution_id is null or p_user_msg_id is null then
+      return;
+    end if;
+
+    savepoint before_client_actions;
+
+    -- A turn runs once. A second call must not add or replace anything.
+    -- @dblinter ignore(G-8110): count(*) over dual with exists is the existence probe itself
+    select count(*)
+      into l_found
+      from dual
+     where exists (
+       select 1
+         from uc_ai_chat_client_actions a
+        where a.user_msg_id = p_user_msg_id
+     );
+    if l_found > 0 then
+      uc_ai_logger.log_info('The user message has client actions already, nothing was added', c_scope, 'user message ' || p_user_msg_id);
+      return;
+    end if;
+
+    l_actions := build_action_list(uc_ai_chat_widgets.turn_tool_calls(p_execution_id), p_policy);
+
+    <<action_loop>>
+    for i in 0 .. l_actions.get_size - 1 loop
+      l_action  := treat(l_actions.get(i) as json_object_t);
+      l_call_id := case when l_action.has('toolCallId') then l_action.get_string('toolCallId') end;
+      l_code    := l_action.get_string('name');
+      l_payload := l_action.to_clob;
+
+      -- @dblinter ignore(G-3210): at most c_max_actions rows, each one built from the DOM element above
+      insert into uc_ai_chat_client_actions (
+        user_msg_id, session_id, execution_id, seq, tool_code, tool_call_id, payload, created_by
+      ) values (
+        p_user_msg_id, p_session_id, p_execution_id, i + 1, l_code,
+        l_call_id, l_payload, p_created_by
+      );
+    end loop action_loop;
+  exception
+    when others then -- @dblinter ignore(G-5040): storing actions must never fail the turn, the rows of this call are removed again
+      uc_ai_logger.log_error(
+        'Could not store the client actions of the turn, the turn goes on without them',
+        c_scope,
+        'user message ' || p_user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+      begin
+        rollback to savepoint before_client_actions;
+      exception
+        when others then -- @dblinter ignore(G-5040): no savepoint means nothing was written
+          null;
+      end;
+  end store_actions;
 
   -- ============================================================================
   -- Registration of the built-in tools

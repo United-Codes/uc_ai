@@ -2,6 +2,8 @@ create or replace package body test_uc_ai_chat_client as
   -- @dblinter ignore(g-5010): allow logger in test packages
   -- @dblinter ignore(g-5040): asserting on the raised error is the point of these tests
   -- @dblinter ignore(g-2160): allow initializing variables in declare in test packages
+  -- @dblinter ignore(g-4395): the builder tests need exact row and action counts (500, 501, 10, 12) to hit the limits
+  -- @dblinter ignore(g-3210): fixtures insert a few rows, one statement for each row is the clearest form
 
   gc_app           constant number := 99901;
   gc_session       constant varchar2(255 char) := 'TEST_CT_SESSION';
@@ -16,6 +18,14 @@ create or replace package body test_uc_ai_chat_client as
   gc_policy_region constant varchar2(200 char) := '{"apex_refresh_region":["orders","Detail-1"]}';
   gc_policy_all    constant varchar2(500 char) :=
     '{"apex_navigate":["10","ORDERS"],"apex_set_item":["P1_NAME"],"apex_refresh_region":["orders"],"apex_show_message":[]}';
+
+  gc_queued   constant varchar2(100 char) := '{"status":"queued","message":"Queued."}';
+  gc_rejected constant varchar2(100 char) := '{"status":"rejected","reason":"no"}';
+
+  -- A custom client tool is allowed by its code as key of the snapshot
+  gc_policy_custom constant varchar2(500 char) :=
+    '{"apex_navigate":["10","ORDERS"],"apex_set_item":["P1_NAME"],"apex_refresh_region":["orders","Detail-1"],'
+    || '"apex_show_message":[],"TEST_CT_CUSTOM":[]}';
 
   -- ==========================================================================
   -- Fixtures. Every row is inserted without a commit and rolled back after each
@@ -963,6 +973,721 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(call_status('apex_set_item', '{"item":"P9_OTHER","value":"x"}'), 'item not allowed').to_equal('rejected');
     ut.expect(call_status('apex_show_message', '{"text":"ok","type":"warning"}'), 'bad type').to_equal('rejected');
   end test_builtins_reject_bad_input;
+
+  -- ==========================================================================
+  -- Builder fixtures
+  -- ==========================================================================
+
+  -- A recorded call as uc_ai_chat_widgets.turn_tool_calls shapes it. A null
+  -- p_output leaves the member out, as for a result that is no JSON.
+  function mk_call(
+    p_name    in varchar2,
+    p_args    in clob,
+    p_output  in varchar2 default gc_queued,
+    p_call_id in varchar2 default null
+  ) return json_object_t
+  as
+    l_call json_object_t := json_object_t();
+  begin
+    l_call.put('name', p_name);
+    if p_call_id is not null then
+      l_call.put('toolCallId', p_call_id);
+    end if;
+    l_call.put('args', json_object_t.parse(p_args));
+    if p_output is null then
+      null;
+    elsif substr(p_output, 1, 1) = '"' then
+      -- a bare JSON string: the parser of this DOM does not take a scalar
+      l_call.put('output', substr(p_output, 2, length(p_output) - 2));
+    else
+      l_call.put('output', json_element_t.parse(p_output));
+    end if;
+    return l_call;
+  end mk_call;
+
+  procedure add_call(
+    pio_calls in out nocopy json_array_t,
+    p_call    in json_object_t
+  )
+  as
+  begin
+    pio_calls.append(p_call);
+  end add_call;
+
+  -- The custom client tool with the given top level parameters. A name that
+  -- starts with "~" is declared as a child of the parameter before it.
+  procedure custom_tool(
+    p_names in apex_t_varchar2
+  )
+  as
+    l_tool_id   number;
+    l_parent_id number;
+    l_param_id  number;
+  begin
+    ensure_tool(gc_custom_tool);
+    select t.id into l_tool_id from uc_ai_tools t where t.code = gc_custom_tool;
+    <<name_loop>>
+    for i in 1 .. p_names.count loop
+      if substr(p_names(i), 1, 1) = '~' then
+        insert into uc_ai_tool_parameters (tool_id, name, description, required, data_type, parent_param_id)
+        values (l_tool_id, substr(p_names(i), 2), 'test', 0, 'string', l_parent_id);
+      else
+        insert into uc_ai_tool_parameters (tool_id, name, description, required, data_type)
+        values (l_tool_id, p_names(i), 'test', 0, 'string')
+        returning id into l_param_id;
+        l_parent_id := l_param_id;
+      end if;
+    end loop name_loop;
+  end custom_tool;
+
+  -- Names of the actions, comma separated
+  function names(
+    p_list in json_array_t
+  ) return varchar2
+  as
+    l_names varchar2(4000 char);
+  begin
+    <<action_loop>>
+    for i in 0 .. p_list.get_size - 1 loop
+      l_names := l_names || case when i > 0 then ',' end
+                 || treat(p_list.get(i) as json_object_t).get_string('name');
+    end loop action_loop;
+    return l_names;
+  end names;
+
+  function act(
+    p_list in json_array_t,
+    p_idx  in pls_integer
+  ) return json_object_t
+  as
+  begin
+    return treat(p_list.get(p_idx) as json_object_t);
+  end act;
+
+  -- The args member of an action, in one serialisation
+  function args_of(
+    p_list in json_array_t,
+    p_idx  in pls_integer
+  ) return varchar2
+  as
+  begin
+    return act(p_list, p_idx).get_object('args').to_string;
+  end args_of;
+
+  function build(
+    p_calls  in json_array_t,
+    p_policy in clob default gc_policy_custom
+  ) return json_array_t
+  as
+  begin
+    return uc_ai_chat_client.build_action_list(p_calls, p_policy);
+  end build;
+
+  function msg_call(
+    p_text in varchar2
+  ) return json_object_t
+  as
+  begin
+    return mk_call('apex_show_message', args_s('text', p_text));
+  end msg_call;
+
+  procedure ensure_session(
+    p_session in varchar2
+  )
+  as
+    l_found pls_integer;
+  begin
+    -- @dblinter ignore(G-8110): count(*) over dual with exists is the existence probe itself
+    select count(*)
+      into l_found
+      from dual
+     where exists (select 1 from uc_ai_agent_sessions s where s.session_id = p_session);
+    if l_found = 0 then
+      insert into uc_ai_agent_sessions (session_id, status, created_by, last_activity_at)
+      values (p_session, 'running', gc_user, systimestamp);
+    end if;
+  end ensure_session;
+
+  -- A tool_call row and its tool_result row in the message log of an execution
+  procedure add_tool_pair(
+    p_exec    in number,
+    p_seq     in number,
+    p_name    in varchar2,
+    p_input   in clob,
+    p_output  in clob,
+    p_call_id in varchar2
+  )
+  as
+  begin
+    insert into uc_ai_agent_messages (session_id, execution_id, seq, role, tool_name, tool_input, tool_call_id, created_at)
+    values (gc_session, p_exec, p_seq, 'tool_call', p_name, p_input, p_call_id, systimestamp);
+    insert into uc_ai_agent_messages (session_id, execution_id, seq, role, tool_name, tool_output, tool_call_id, tool_status, created_at)
+    values (gc_session, p_exec, p_seq + 1, 'tool_result', p_name, p_output, p_call_id, 'success', systimestamp);
+  end add_tool_pair;
+
+  function action_count(
+    p_user_msg in number
+  ) return pls_integer
+  as
+    l_count pls_integer;
+  begin
+    select count(*) into l_count from uc_ai_chat_client_actions a where a.user_msg_id = p_user_msg;
+    return l_count;
+  end action_count;
+
+  -- ==========================================================================
+  -- Widgets package: turn_tool_calls and resolve_source
+  -- ==========================================================================
+
+  procedure test_turn_tool_calls_shape
+  as
+    l_exec  number;
+    l_calls json_array_t;
+    l_call  json_object_t;
+  begin
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    add_tool_pair(l_exec, 1, 'functions.get_sales', '{"year":2025}', '[{"a":1}]', 'c1');
+    add_tool_pair(l_exec, 3, 'show', 'not json {', 'plain text, no json', 'c2');
+    -- a row from before the tool_call_id column: paired by order within the name
+    add_tool_pair(l_exec, 5, 'old_tool', '{}', '{"x":1}', null);
+
+    l_calls := uc_ai_chat_widgets.turn_tool_calls(l_exec);
+    ut.expect(l_calls.get_size, 'three calls').to_equal(3);
+
+    l_call := treat(l_calls.get(0) as json_object_t);
+    ut.expect(l_call.get_string('name')).to_equal('functions.get_sales');
+    ut.expect(l_call.get_string('toolCallId')).to_equal('c1');
+    ut.expect(l_call.get_object('args').get_number('year')).to_equal(2025);
+    ut.expect(l_call.get('output').is_array, 'output parsed').to_be_true();
+
+    l_call := treat(l_calls.get(1) as json_object_t);
+    ut.expect(l_call.get('args').is_string, 'args that are no JSON stay text').to_be_true();
+    ut.expect(l_call.has('output'), 'output that is no JSON is left out').to_be_false();
+    ut.expect(l_call.get_string('toolCallId')).to_equal('c2');
+
+    l_call := treat(l_calls.get(2) as json_object_t);
+    ut.expect(l_call.has('toolCallId'), 'legacy row has no call id').to_be_false();
+    ut.expect(l_call.get_object('output').get_number('x'), 'legacy pairing by order').to_equal(1);
+
+    ut.expect(uc_ai_chat_widgets.turn_tool_calls(l_exec + 100000).get_size, 'other execution').to_equal(0);
+  end test_turn_tool_calls_shape;
+
+  procedure test_resolve_source
+  as
+    l_calls json_array_t := json_array_t();
+    l_rows  json_array_t;
+
+    -- 0 when the source resolved, else the error code
+    function code_of(
+      p_source in varchar2,
+      p_calls  in json_array_t
+    ) return pls_integer
+    as
+    begin
+      return case when uc_ai_chat_widgets.resolve_source(p_source, p_calls) is not null then 0 else 1 end;
+    exception
+      when others then
+        return sqlcode;
+    end code_of;
+  begin
+    add_call(l_calls, mk_call('get_sales', '{}', '[{"m":"Jan"}]'));
+    add_call(l_calls, mk_call('get_sales', '{}', '{"rows":[{"m":"Feb"},{"m":"Mar"}]}'));
+
+    l_rows := uc_ai_chat_widgets.resolve_source('tool:get_sales', l_calls);
+    ut.expect(l_rows.get_size, 'latest call wins').to_equal(2);
+    l_rows := uc_ai_chat_widgets.resolve_source('tool:GET_SALES', l_calls);
+    ut.expect(l_rows.get_size, 'case ignored').to_equal(2);
+    l_rows := uc_ai_chat_widgets.resolve_source('tool:functions.get_sales', l_calls);
+    ut.expect(l_rows.get_size, 'prefix ignored').to_equal(2);
+
+    ut.expect(code_of('get_sales', l_calls), 'no tool: prefix').to_equal(-20900);
+    ut.expect(code_of('tool:nothing', l_calls), 'tool did not run').to_equal(-20900);
+    ut.expect(code_of(null, l_calls), 'no source').to_equal(-20900);
+  end test_resolve_source;
+
+  -- ==========================================================================
+  -- build_action_list
+  -- ==========================================================================
+
+  procedure test_build_skips_rejected_calls
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), gc_rejected));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), null));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), '"queued"'));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), '{"status":"queued-ish"}'));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), '{"status":["queued"]}'));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), '["queued"]'));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'nothing but a queued result counts').to_equal(0);
+
+    -- control: the same call with a queued result
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), gc_queued));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'control').to_equal('apex_navigate');
+  end test_build_skips_rejected_calls;
+
+  procedure test_build_skips_server_tools
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    ensure_tool(gc_server_tool, 'server');
+    custom_tool(apex_t_varchar2('title'));
+    add_call(l_calls, mk_call(gc_server_tool, '{"title":"x"}'));
+    add_call(l_calls, mk_call('TEST_CT_NO_SUCH_TOOL', '{"title":"x"}'));
+    add_call(l_calls, mk_call('get_sales', '{"title":"x"}'));
+    add_call(l_calls, mk_call(null, '{"title":"x"}'));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'server tool, unknown tool, no name').to_equal(0);
+
+    -- a client tool the policy does not enable is dropped, an enabled one stays
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"x"}'));
+    l_list := build(l_calls, gc_policy_nav);
+    ut.expect(l_list.get_size, 'custom tool not in the policy').to_equal(0);
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'custom tool in the policy').to_equal(gc_custom_tool);
+
+    -- a server tool is no action even when the policy names it
+    l_list := build(l_calls, '{"' || gc_server_tool || '":[],"' || gc_custom_tool || '":[]}');
+    ut.expect(names(l_list), 'policy names a server tool').to_equal(gc_custom_tool);
+  end test_build_skips_server_tools;
+
+  procedure test_build_matches_prefixed_name
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    add_call(l_calls, mk_call('functions.apex_navigate', args_s('page', 'orders')));
+    add_call(l_calls, mk_call('APEX_SHOW_MESSAGE', args_s('text', 'Hi')));
+    add_call(l_calls, mk_call('Functions.Apex_Set_Item', args_item('p1_name', 'x')));
+    add_call(l_calls, mk_call('apex_refresh_region', args_s('region', 'orders')));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'canonical code, navigation last')
+      .to_equal('apex_show_message,apex_set_item,apex_refresh_region,apex_navigate');
+  end test_build_matches_prefixed_name;
+
+  procedure test_build_drops_when_policy_disallows
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('title'));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', '99')));
+    add_call(l_calls, mk_call('apex_set_item', args_item('P9_X', 'x')));
+    add_call(l_calls, mk_call('apex_refresh_region', args_s('region', 'secret')));
+    add_call(l_calls, mk_call('apex_show_message', args_s('text', 'Hi')));
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"x"}'));
+
+    l_list := build(l_calls, gc_policy_all);
+    ut.expect(names(l_list), 'only the show message is allowed').to_equal('apex_show_message');
+
+    ut.expect(build(l_calls, '{"apex_navigate":["10"]}').get_size, 'tool not in policy, value not allowed').to_equal(0);
+    ut.expect(build(l_calls, '{"apex_navigate":[]}').get_size, 'empty allow-list').to_equal(0);
+    ut.expect(build(l_calls, '{}').get_size, 'empty policy').to_equal(0);
+    ut.expect(build(l_calls, '[]').get_size, 'policy is an array').to_equal(0);
+    ut.expect(build(l_calls, 'not json').get_size, 'policy does not parse').to_equal(0);
+    ut.expect(build(l_calls, null).get_size, 'no policy').to_equal(0);
+    ut.expect(build(null, gc_policy_all).get_size, 'no calls').to_equal(0);
+  end test_build_drops_when_policy_disallows;
+
+  procedure test_build_strips_ctx_and_undeclared_args
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('title', 'config', '~color', '_ctx', 'data_source'));
+
+    -- built-in tool: canonical keys only
+    add_call(l_calls, mk_call('apex_navigate', '{"page":"orders","evil":"x","_ctx":{"a":1},"url":"http://x"}'));
+    -- custom tool: declared top level parameters only
+    add_call(l_calls, mk_call(gc_custom_tool,
+      '{"title":"T","config":{"color":"red","x":1},"color":"stray","extra":1,"_ctx":{"a":1},"data_source":null}',
+      gc_queued, 'call-1'));
+    l_list := build(l_calls);
+
+    ut.expect(names(l_list)).to_equal('TEST_CT_CUSTOM,apex_navigate');
+    ut.expect(norm(args_of(l_list, 0)), 'custom args')
+      .to_equal(norm('{"title":"T","config":{"color":"red","x":1}}'));
+    ut.expect(act(l_list, 0).has('data'), 'no data without a data_source').to_be_false();
+    ut.expect(act(l_list, 0).get_string('toolCallId')).to_equal('call-1');
+    ut.expect(norm(args_of(l_list, 1)), 'built-in args').to_equal(norm('{"page":"ORDERS"}'));
+    ut.expect(act(l_list, 1).has('toolCallId'), 'no call id given').to_be_false();
+    ut.expect(act(l_list, 0).to_string like '%_ctx%', 'no _ctx anywhere').to_be_false();
+    ut.expect(act(l_list, 1).to_string like '%_ctx%', 'no _ctx in built-in').to_be_false();
+  end test_build_strips_ctx_and_undeclared_args;
+
+  procedure test_build_normalizes_values
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    add_call(l_calls, mk_call('apex_set_item', '{"item":"p1_name","value":123}'));
+    add_call(l_calls, mk_call('apex_refresh_region', args_s('region', 'Detail-1')));
+    add_call(l_calls, mk_call('apex_navigate', args_n('page', 10)));
+    l_list := build(l_calls);
+
+    ut.expect(l_list.get_size).to_equal(3);
+    ut.expect(norm(args_of(l_list, 0)), 'item upper case, value as text')
+      .to_equal(norm('{"item":"P1_NAME","value":"123"}'));
+    ut.expect(norm(args_of(l_list, 1)), 'region as it is').to_equal(norm('{"region":"Detail-1"}'));
+    ut.expect(norm(args_of(l_list, 2)), 'page number as text').to_equal(norm('{"page":"10"}'));
+
+    -- a region differs by case: the validator refuses it, so no action
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call('apex_refresh_region', args_s('region', 'DETAIL-1')));
+    ut.expect(build(l_calls).get_size, 'region is case sensitive').to_equal(0);
+  end test_build_normalizes_values;
+
+  procedure test_build_show_message_clean
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    add_call(l_calls, msg_call('Order' || chr(10) || '42' || chr(7) || ' closed' || chr(9) || '.'));
+    add_call(l_calls, mk_call('apex_show_message', '{"text":"Bad","type":"error"}'));
+    add_call(l_calls, mk_call('apex_show_message', '{"text":"Odd","type":"warning"}'));
+    add_call(l_calls, msg_call(chr(7) || chr(10)));
+    l_list := build(l_calls);
+
+    ut.expect(l_list.get_size, 'bad type and empty text are no action').to_equal(2);
+    ut.expect(norm(args_of(l_list, 0)), 'control characters removed, default type')
+      .to_equal(norm('{"text":"Order42 closed.","type":"success"}'));
+    ut.expect(norm(args_of(l_list, 1)), 'type error stays').to_equal(norm('{"text":"Bad","type":"error"}'));
+  end test_build_show_message_clean;
+
+  procedure test_build_single_navigate_last
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', '10'), gc_queued, 'n1'));
+    add_call(l_calls, msg_call('one'));
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders'), gc_queued, 'n2'));
+    add_call(l_calls, mk_call('apex_refresh_region', args_s('region', 'orders')));
+    l_list := build(l_calls);
+
+    ut.expect(names(l_list), 'one navigation, last')
+      .to_equal('apex_show_message,apex_refresh_region,apex_navigate');
+    ut.expect(norm(args_of(l_list, 2)), 'the last navigation wins').to_equal(norm('{"page":"ORDERS"}'));
+    ut.expect(act(l_list, 2).get_string('toolCallId')).to_equal('n2');
+
+    -- a rejected later navigation does not replace the earlier one
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', '10'), gc_rejected));
+    l_list := build(l_calls);
+    ut.expect(norm(args_of(l_list, 2)), 'rejected call keeps the earlier one').to_equal(norm('{"page":"ORDERS"}'));
+  end test_build_single_navigate_last;
+
+  procedure test_build_caps_action_count
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    <<msg_loop>>
+    for i in 1 .. 12 loop
+      add_call(l_calls, msg_call('m' || i));
+    end loop msg_loop;
+
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'at most 10').to_equal(uc_ai_chat_client.c_max_actions);
+    ut.expect(act(l_list, 9).get_object('args').get_string('text'), 'the first ones stay').to_equal('m10');
+
+    -- a navigation after the cap still comes last, the list stays at 10
+    add_call(l_calls, mk_call('apex_navigate', args_s('page', 'orders')));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'still 10 with a navigation').to_equal(10);
+    ut.expect(names(l_list) like '%apex_navigate', 'navigation last').to_be_true();
+    ut.expect(act(l_list, 8).get_object('args').get_string('text'), 'nine messages before').to_equal('m9');
+
+    -- exactly 10 actions are all kept
+    l_calls := json_array_t();
+    <<ten_loop>>
+    for i in 1 .. 10 loop
+      add_call(l_calls, msg_call('t' || i));
+    end loop ten_loop;
+    ut.expect(build(l_calls).get_size, 'ten are kept').to_equal(10);
+  end test_build_caps_action_count;
+
+  procedure test_build_drops_oversize_payload
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+    l_items json_array_t := json_array_t();
+    l_args  json_object_t := json_object_t();
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('items'));
+
+    <<chunk_loop>>
+    for i in 1 .. 10 loop
+      l_items.append(rpad('x', 30000, 'x'));
+    end loop chunk_loop;
+    l_args.put('items', l_items);
+    add_call(l_calls, mk_call(gc_custom_tool, l_args.to_clob));
+    add_call(l_calls, msg_call('stays'));
+
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'the big action is dropped, the other stays').to_equal('apex_show_message');
+
+    -- control: a payload below the limit is kept
+    l_items := json_array_t();
+    <<small_loop>>
+    for i in 1 .. 5 loop
+      l_items.append(rpad('x', 30000, 'x'));
+    end loop small_loop;
+    l_args := json_object_t();
+    l_args.put('items', l_items);
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call(gc_custom_tool, l_args.to_clob));
+    ut.expect(names(build(l_calls)), 'a payload below the limit').to_equal(gc_custom_tool);
+  end test_build_drops_oversize_payload;
+
+  procedure test_build_resolves_data_source
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+    l_rows  json_array_t := json_array_t();
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('title', 'data_source'));
+    add_call(l_calls, mk_call('get_sales', '{"year":2024}', '[{"month":"Old","total":1}]'));
+    add_call(l_calls, mk_call('get_sales', '{"year":2025}',
+      '[{"month":"Jan","total":1200,"open":true,"note":null},{"month":"Feb","total":900.5}]'));
+    add_call(l_calls, mk_call(gc_custom_tool,
+      '{"title":"Sales 2025","data_source":"tool:get_sales","extra":1}'));
+    l_list := build(l_calls);
+
+    ut.expect(l_list.get_size).to_equal(1);
+    ut.expect(norm(args_of(l_list, 0)), 'data_source is not sent').to_equal(norm('{"title":"Sales 2025"}'));
+    ut.expect(norm(act(l_list, 0).get('data').to_string), 'latest call, scalar cells')
+      .to_equal(norm('[{"month":"Jan","total":1200,"open":true,"note":null},{"month":"Feb","total":900.5}]'));
+    ut.expect(act(l_list, 0).to_string like '%data_source%', 'no data_source anywhere').to_be_false();
+
+    -- an object result: its first array member
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call('get_sales', '{}', '{"count":1,"rows":[{"month":"Mar"}]}'));
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"T","data_source":"tool:GET_SALES"}'));
+    l_list := build(l_calls);
+    ut.expect(norm(act(l_list, 0).get('data').to_string), 'object result').to_equal(norm('[{"month":"Mar"}]'));
+
+    -- exactly 500 rows are fine
+    l_calls := json_array_t();
+    <<row_loop>>
+    for i in 1 .. 500 loop
+      l_rows.append(json_object_t('{"n":' || i || '}'));
+    end loop row_loop;
+    add_call(l_calls, mk_call('get_sales', '{}', l_rows.to_string));
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"T","data_source":"tool:get_sales"}'));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, '500 rows').to_equal(1);
+    ut.expect(treat(act(l_list, 0).get('data') as json_array_t).get_size).to_equal(500);
+
+    -- a data_source that is missing or null gives an action without data
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"A"}'));
+    add_call(l_calls, mk_call(gc_custom_tool, '{"title":"B","data_source":null}'));
+    l_list := build(l_calls);
+    ut.expect(l_list.get_size, 'no data source').to_equal(2);
+    ut.expect(act(l_list, 1).has('data')).to_be_false();
+  end test_build_resolves_data_source;
+
+  procedure test_build_drops_bad_data_source
+  as
+    l_rows json_array_t := json_array_t();
+
+    -- The custom action with the given source and the output of get_sales is
+    -- dropped, the show message after it stays.
+    procedure check_dropped(
+      p_label  in varchar2,
+      p_source in varchar2,
+      p_rows   in clob
+    )
+    as
+      l_calls json_array_t := json_array_t();
+      l_list  json_array_t;
+    begin
+      add_call(l_calls, mk_call('get_sales', '{}', p_rows));
+      add_call(l_calls, mk_call(gc_custom_tool, '{"title":"T","data_source":' || p_source || '}'));
+      add_call(l_calls, msg_call('stays'));
+      l_list := build(l_calls);
+      ut.expect(names(l_list), p_label).to_equal('apex_show_message');
+    end check_dropped;
+  begin
+    ensure_builtins;
+    custom_tool(apex_t_varchar2('title', 'data_source'));
+
+    check_dropped('not a tool source', '"https://example.com/x"', '[{"a":1}]');
+    check_dropped('source of a tool that did not run', '"tool:nothing"', '[{"a":1}]');
+    check_dropped('source is a number', '5', '[{"a":1}]');
+    check_dropped('source is an object', '{"a":1}', '[{"a":1}]');
+    check_dropped('empty source', '""', '[{"a":1}]');
+    check_dropped('nested cell', '"tool:get_sales"', '[{"a":{"b":1}}]');
+    check_dropped('array cell', '"tool:get_sales"', '[{"a":[1]}]');
+    check_dropped('row is no object', '"tool:get_sales"', '[1,2]');
+    check_dropped('output holds no rows', '"tool:get_sales"', '{"status":"ok"}');
+    check_dropped('output is a string', '"tool:get_sales"', '"text"');
+
+    <<row_loop>>
+    for i in 1 .. 501 loop
+      l_rows.append(json_object_t('{"n":' || i || '}'));
+    end loop row_loop;
+    check_dropped('501 rows', '"tool:get_sales"', l_rows.to_clob);
+  end test_build_drops_bad_data_source;
+
+  -- ==========================================================================
+  -- store_actions
+  -- ==========================================================================
+
+  procedure test_store_actions_writes_rows
+  as
+    l_exec    number;
+    l_turn    number;
+    l_seqs    varchar2(200 char);
+    l_codes   varchar2(500 char);
+    l_ids     varchar2(500 char);
+    l_payload clob;
+    l_count   pls_integer;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    l_turn := make_turn(gc_session, 'processing', gc_policy_all);
+
+    add_tool_pair(l_exec, 1, 'functions.apex_navigate', '{"page":"orders"}', gc_queued, 'call_nav');
+    add_tool_pair(l_exec, 3, 'apex_show_message', '{"text":"Done"}', gc_queued, 'call_msg');
+    add_tool_pair(l_exec, 5, 'apex_set_item', '{"item":"p1_name","value":"x"}', gc_queued, 'call_item');
+    add_tool_pair(l_exec, 7, 'apex_show_message', '{"text":"Bad"}', 'text that is no JSON', 'call_bad');
+    add_tool_pair(l_exec, 9, 'apex_show_message', '{"text":"Rej"}', gc_rejected, 'call_rej');
+    add_tool_pair(l_exec, 11, 'apex_refresh_region', '{"region":"secret"}', gc_queued, 'call_secret');
+
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_all, gc_user);
+
+    select listagg(a.seq, ',') within group (order by a.seq),
+           listagg(a.tool_code, ',') within group (order by a.seq),
+           listagg(a.tool_call_id, ',') within group (order by a.seq)
+      into l_seqs, l_codes, l_ids
+      from uc_ai_chat_client_actions a
+     where a.user_msg_id = l_turn;
+
+    ut.expect(l_seqs, 'consecutive seq').to_equal('1,2,3');
+    ut.expect(l_codes, 'navigation last').to_equal('apex_show_message,apex_set_item,apex_navigate');
+    ut.expect(l_ids, 'tool call ids').to_equal('call_msg,call_item,call_nav');
+
+    select count(*)
+      into l_count
+      from uc_ai_chat_client_actions a
+      join uc_ai_chat_messages m on m.id = a.user_msg_id and m.role = 'user'
+     where a.user_msg_id = l_turn
+       and a.session_id = gc_session
+       and a.execution_id = l_exec
+       and a.created_by = gc_user
+       and a.claimed_at is null
+       and a.created_at is not null;
+    ut.expect(l_count, 'session, execution, user, FK to a real user message, unclaimed').to_equal(3);
+
+    select a.payload
+      into l_payload
+      from uc_ai_chat_client_actions a
+     where a.user_msg_id = l_turn and a.seq = 3;
+    ut.expect(norm(l_payload), 'payload is the action')
+      .to_equal(norm('{"name":"apex_navigate","toolCallId":"call_nav","args":{"page":"ORDERS"}}'));
+  end test_store_actions_writes_rows;
+
+  procedure test_store_actions_second_call_keeps_first
+  as
+    l_exec   number;
+    l_turn   number;
+    l_before varchar2(1000 char);
+    l_after  varchar2(1000 char);
+
+    function snapshot_rows(p_turn in number) return varchar2
+    as
+      l_text varchar2(1000 char);
+    begin
+      select listagg(a.id || ':' || a.seq || ':' || a.tool_code, ',') within group (order by a.seq)
+        into l_text
+        from uc_ai_chat_client_actions a
+       where a.user_msg_id = p_turn;
+      return l_text;
+    end snapshot_rows;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    l_turn := make_turn(gc_session, 'processing', gc_policy_all);
+    add_tool_pair(l_exec, 1, 'apex_show_message', '{"text":"One"}', gc_queued, 'a');
+    add_tool_pair(l_exec, 3, 'apex_navigate', '{"page":"10"}', gc_queued, 'b');
+
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_all, gc_user);
+    l_before := snapshot_rows(l_turn);
+    ut.expect(action_count(l_turn), 'first call').to_equal(2);
+
+    -- the same call again, then a call with more calls: the first set stays
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_all, gc_user);
+    add_tool_pair(l_exec, 5, 'apex_show_message', '{"text":"Two"}', gc_queued, 'c');
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_all, gc_user);
+    l_after := snapshot_rows(l_turn);
+
+    ut.expect(l_after, 'rows and ids unchanged').to_equal(l_before);
+    ut.expect(action_count(l_turn), 'no extra row').to_equal(2);
+  end test_store_actions_second_call_keeps_first;
+
+  procedure test_store_actions_never_raises
+  as
+    l_exec number;
+    l_turn number;
+
+    -- 0 when the call returned, else the error code it raised
+    function store_code(
+      p_turn    in number,
+      p_session in varchar2,
+      p_exec    in number,
+      p_policy  in clob
+    ) return pls_integer
+    as
+    begin
+      uc_ai_chat_client.store_actions(p_turn, p_session, p_exec, p_policy, gc_user);
+      return 0;
+    exception
+      when others then
+        return sqlcode;
+    end store_code;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    l_turn := make_turn(gc_session, 'processing', gc_policy_all);
+    add_tool_pair(l_exec, 1, 'apex_show_message', '{"text":"One"}', gc_queued, 'a');
+
+    ut.expect(store_code(l_turn, gc_session, l_exec, null), 'no policy').to_equal(0);
+    ut.expect(store_code(l_turn, gc_session, l_exec, 'not json'), 'policy that does not parse').to_equal(0);
+    ut.expect(store_code(l_turn, gc_session, null, gc_policy_all), 'no execution').to_equal(0);
+    ut.expect(store_code(null, gc_session, l_exec, gc_policy_all), 'no user message').to_equal(0);
+    ut.expect(store_code(l_turn, gc_session, l_exec + 100000, gc_policy_all), 'unknown execution').to_equal(0);
+    ut.expect(action_count(l_turn), 'nothing stored so far').to_equal(0);
+
+    -- writes that fail: no such user message (FK), no session (not null)
+    ut.expect(store_code(-1, gc_session, l_exec, gc_policy_all), 'user message does not exist').to_equal(0);
+    ut.expect(store_code(l_turn, null, l_exec, gc_policy_all), 'no session id').to_equal(0);
+    ut.expect(action_count(l_turn), 'a failed write leaves no row').to_equal(0);
+    ut.expect(action_count(-1), 'no row for the missing message').to_equal(0);
+
+    -- control: the same data with valid arguments is stored
+    ut.expect(store_code(l_turn, gc_session, l_exec, gc_policy_all), 'control').to_equal(0);
+    ut.expect(action_count(l_turn), 'control wrote the action').to_equal(1);
+  end test_store_actions_never_raises;
 
 end test_uc_ai_chat_client;
 /

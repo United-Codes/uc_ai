@@ -150,6 +150,40 @@ as
   ) return json_array_t;
 
   /**
+   * The tool calls of one execution in call order, shaped for render and
+   * resolve_source: [{"name","toolCallId","args","output"}, ...]. A call is paired
+   * with its result on tool_call_id; a row from before the core column has none,
+   * so those pair by order within the same tool name. "toolCallId" is missing for
+   * such a row. "args" is the parsed JSON object, or the text when the arguments
+   * are not JSON. "output" is missing when the result is not valid JSON or does
+   * not exist yet. Reads uc_ai_agent_messages, writes nothing.
+   *
+   * @param p_execution_id  Agent execution of the turn.
+   */
+  function turn_tool_calls(
+    p_execution_id in number
+  ) return json_array_t;
+
+  /**
+   * The rows a "tool:<tool_name>" source names: the output of the LATEST call of
+   * that tool in p_tool_calls (the name is matched case-insensitive, a provider
+   * prefix like "functions." is ignored). The output must be an array, or an object
+   * whose first array member is taken. Same rules as the "source" of a table or
+   * chart widget, without "args". The rows are returned as they are: the caller
+   * checks the number of rows and that each cell is a scalar.
+   *
+   * @param p_source      Text "tool:<tool_name>".
+   * @param p_tool_calls  The calls of the turn, as turn_tool_calls returns them.
+   * @return The array of rows.
+   * @raises -20900 when the source is malformed, the tool did not run in the
+   *         turn, or its output holds no array.
+   */
+  function resolve_source(
+    p_source     in varchar2,
+    p_tool_calls in json_array_t
+  ) return json_array_t;
+
+  /**
    * Emits the 'parts' member of an assistant message into the open apex_json
    * object, from the snapshot render() produced: {kind:"text",text,rejected?} or
    * {kind:"widget",type,spec}. Writes member by member, so the output is valid

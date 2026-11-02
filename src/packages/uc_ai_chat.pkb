@@ -913,69 +913,6 @@ end;]';
     return l_result;
   end region_widget_types;
 
-  -- The tool calls of one execution in call order, shaped for
-  -- uc_ai_chat_widgets.render: {"name","args","output"}. A call is paired with
-  -- its result on tool_call_id; a row from before the core column has none, so
-  -- those pair by order within the same tool name. Output that is not valid JSON
-  -- is left out of the entry.
-  function widget_tool_calls(
-    p_execution_id in number
-  ) return json_array_t
-  is
-    l_calls json_array_t := json_array_t();
-    l_call  json_object_t;
-    l_el    json_element_t;
-  begin
-    <<call_loop>>
-    for rec in (
-      with calls as (
-        select m.seq, m.tool_name, m.tool_input, m.tool_call_id,
-               row_number() over (partition by m.tool_name order by m.seq) as rn
-          from uc_ai_agent_messages m
-         where m.execution_id = p_execution_id
-           and m.role = 'tool_call'
-      ),
-      results as (
-        select m.tool_name, m.tool_output, m.tool_call_id,
-               row_number() over (partition by m.tool_name order by m.seq) as rn
-          from uc_ai_agent_messages m
-         where m.execution_id = p_execution_id
-           and m.role = 'tool_result'
-      )
-      select c.tool_name, c.tool_input, r.tool_output
-        from calls c
-        left join results r
-          on (c.tool_call_id is not null and r.tool_call_id = c.tool_call_id)
-          or (c.tool_call_id is null and r.tool_call_id is null
-              and r.tool_name = c.tool_name and r.rn = c.rn)
-       order by c.seq
-    ) loop
-      l_call := json_object_t();
-      l_call.put('name', rec.tool_name);
-
-      begin
-        l_call.put('args', json_object_t.parse(rec.tool_input));
-      exception
-        when others then -- @dblinter ignore(G-5040): arguments that are not JSON are kept as text and match no "args"
-          l_call.put('args', rec.tool_input);
-      end;
-
-      if rec.tool_output is not null then
-        begin
-          l_el := json_element_t.parse(rec.tool_output);
-          l_call.put('output', l_el);
-        exception
-          when others then -- @dblinter ignore(G-5040): output that is not JSON has no usable rows; the call stays without 'output'
-            null;
-        end;
-      end if;
-
-      l_calls.append(l_call);
-    end loop call_loop;
-
-    return l_calls;
-  end widget_tool_calls;
-
   -- The snapshot to store on the assistant row: the rendered parts as JSON, but
   -- only when the answer holds a widget or a rejected one. A plain answer (or
   -- widgets off) returns null and costs nothing. Never raises: a failure in the
@@ -997,7 +934,7 @@ end;]';
     l_parts := uc_ai_chat_widgets.render(
       p_answer     => p_answer,
       p_types      => p_types,
-      p_tool_calls => widget_tool_calls(p_execution_id)
+      p_tool_calls => uc_ai_chat_widgets.turn_tool_calls(p_execution_id)
     );
 
     <<part_loop>>
@@ -1212,6 +1149,7 @@ end;]';
     p_session_init_code in  clob,
     p_run_context       in  clob,
     p_widgets           in  varchar2,
+    p_client_tools      in  clob,
     p_created_by        in  varchar2,
     po_user_msg_id      out number
   )
@@ -1227,6 +1165,7 @@ end;]';
       session_init_code,
       run_context,
       widgets,
+      client_tools,
       turn_status,
       created_by
     ) values (
@@ -1235,6 +1174,7 @@ end;]';
       p_session_init_code,
       p_run_context,
       p_widgets,
+      p_client_tools,
       'pending',
       p_created_by
     ) returning id into po_user_msg_id;
@@ -1279,6 +1219,7 @@ end;]';
     l_session_init_code clob;
     l_run_context_str  clob;
     l_widgets          varchar2(200 char);
+    l_client_tools     clob;
     l_parts            clob;
     l_created_by       varchar2(255 char);
     l_is_follow_up     boolean := false;
@@ -1301,8 +1242,8 @@ end;]';
     l_hook_ctx_stmt    varchar2(200 char) := 'begin uc_ai_chat_hook.set_chat_context(:1, :2, :3); end;';
   begin
     -- Read request data from the user message row
-    select session_id, agent_code, agent_version, agent_request_params, content, session_init_code, run_context, widgets, created_by
-      into l_session_id, l_agent_code, l_agent_version, l_input_params_str, l_message_text, l_session_init_code, l_run_context_str, l_widgets, l_created_by
+    select session_id, agent_code, agent_version, agent_request_params, content, session_init_code, run_context, widgets, client_tools, created_by
+      into l_session_id, l_agent_code, l_agent_version, l_input_params_str, l_message_text, l_session_init_code, l_run_context_str, l_widgets, l_client_tools, l_created_by
       from uc_ai_chat_messages
      where id = p_user_msg_id;
 
@@ -1506,6 +1447,18 @@ end;]';
       );
     end if;
 
+    -- Client actions of the turn (see uc_ai_chat_client). Written in the same
+    -- transaction as the rows above, so the commit below publishes them together
+    -- and the rollback of the error path discards them. Never raises, so it can
+    -- not fail the turn. Does nothing when the turn had no client tool policy.
+    uc_ai_chat_client.store_actions(
+      p_user_msg_id  => p_user_msg_id,
+      p_session_id   => l_session_id,
+      p_execution_id => l_exec_id,
+      p_policy       => l_client_tools,
+      p_created_by   => l_created_by
+    );
+
     commit;
 
     -- Finish the turn. If it was cancelled mid-run the claim guard fails; keep
@@ -1637,6 +1590,7 @@ end;]';
 
     -- Widget types enabled for this turn (AI_SEND_MESSAGE), from the region only
     l_widgets        varchar2(200 char);
+    l_client_tools   clob;
     -- @dbLinter ignore(G-2410) Y/N flags (not boolean) so they can be used in SQL on pre-23ai databases
     l_show_reasoning varchar2(1 char);
     -- @dbLinter ignore(G-2410)
@@ -2042,6 +1996,15 @@ end;]';
       -- crafted request cannot enable a type the developer left off.
       l_widgets := region_widget_types(p_region);
 
+      -- Client tools: which of them the model may use is decided by the policy
+      -- rows of this app and page (uc_ai_chat_client), copied now while the APEX
+      -- session is live and stored on the user row. The client sends nothing of
+      -- it. Null when no client tool is enabled.
+      l_client_tools := uc_ai_chat_client.policy_snapshot(
+        p_app_id  => to_number(v('APP_ID')),
+        p_page_id => to_number(v('APP_PAGE_ID'))
+      );
+
       -- Insert user message and submit background job (autonomous transaction
       -- so the scheduler job can see the row immediately)
       submit_agent_job(
@@ -2056,6 +2019,7 @@ end;]';
                                  else l_run_context.to_clob
                                end,
         p_widgets           => l_widgets,
+        p_client_tools      => l_client_tools,
         p_created_by        => l_curr_user,
         po_user_msg_id      => l_new_msg_id
       );
