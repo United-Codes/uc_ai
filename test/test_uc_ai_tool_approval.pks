@@ -35,6 +35,8 @@ create or replace package test_uc_ai_tool_approval as
   -- client tool and returns null (a valid call).
   function ran(p_label in varchar2) return varchar2;
   function ran_validator(p_label in varchar2) return varchar2;
+  -- Fixture: the body of a tool that fails with an error that holds a secret
+  function boom(p_label in varchar2) return varchar2;
 
   --%test(A top-level run without p_acting_user acts as the creator of the run)
   procedure test_acting_user_defaults_to_created_by;
@@ -119,14 +121,92 @@ create or replace package test_uc_ai_tool_approval as
   --%test(A client tool that needs approval returns the placeholder and the validator does not run)
   procedure test_client_tool_returns_placeholder;
 
-  --%test(A call with an approval id is refused until the resume exists)
-  procedure test_approval_id_refused_until_resume;
-
   --%test(request stores the call with the data of the run)
   procedure test_request_direct;
 
   --%test(has_prior_use sees only executed rows of the same session, tool and user)
   procedure test_has_prior_use;
+
+  -- ---- S2-4: decide and resume ------------------------------------------------------
+  -- These tests COMMIT the request, the execution and the tools (decide and the
+  -- claim of a call are autonomous transactions and cannot see anything else).
+  -- rollback_each removes what they committed: only rows of the sessions and the
+  -- tools of this suite.
+
+  --%test(decide takes the first decision only)
+  procedure test_decide_once;
+
+  --%test(decide does not show or change the request of another user or session)
+  procedure test_decide_other_user_not_found;
+
+  --%test(decide refuses a request that is expired)
+  procedure test_decide_expired;
+
+  --%test(decide commits on its own: a rollback of the caller does not undo it)
+  procedure test_decide_commits_independently;
+
+  --%test(apply_decisions replaces the placeholder in place and the call ran)
+  procedure test_apply_patches_approved_result_in_place;
+
+  --%test(An approved call runs once, a second history gets the stored result)
+  procedure test_apply_runs_call_once;
+
+  --%test(A denied request gives the declined result and the tool does not run)
+  procedure test_apply_denied_patches_declined;
+
+  --%test(A pending request that is expired becomes expired and is patched)
+  procedure test_apply_expires_pending;
+
+  --%test(An approved request that is expired does not run)
+  procedure test_apply_expired_approved_not_run;
+
+  --%test(A request of another session or user is not available, the call does not run)
+  procedure test_apply_ignores_other_session;
+
+  --%test(A tool that changed after the request fails and does not run)
+  procedure test_apply_tool_changed_fails;
+
+  --%test(A client tool whose gate is closed in the resume turn fails, no error is raised)
+  procedure test_apply_gate_closed_fails_no_raise;
+
+  --%test(A placeholder without a request, or for another tool, is not available)
+  procedure test_apply_unknown_id_not_available;
+
+  --%test(A veto of the before_tool_call hook fails the call and does not raise)
+  procedure test_apply_veto_marks_failed;
+
+  --%test(A tool that raises an error fails the call, the model does not see the error text)
+  procedure test_apply_tool_error_marks_failed;
+
+  --%test(Placeholders are processed in order, a repeated id gets the same result)
+  procedure test_apply_two_approvals_in_order;
+
+  --%test(A placeholder that waits for a decision stays as it is)
+  procedure test_apply_pending_untouched;
+
+  --%test(A history without a placeholder, and a run without a session, are not changed)
+  procedure test_apply_noop_without_placeholder;
+
+  --%test(A request that is running is failed only when its run is over)
+  procedure test_apply_running_stuck;
+
+  --%test(An approval id opens the gate only for a row that this run claimed)
+  procedure test_resume_bypass_needs_running_row;
+
+  --%test(close_unresumed fails an approved or an unfinished request and nothing else)
+  procedure test_close_unresumed_marks_failed;
+
+  --%test(executed_calls lists the executed calls of an execution)
+  procedure test_executed_calls_shape;
+
+  --%test(A client tool approved and run in the resume turn returns queued and executed_calls shows it)
+  procedure test_apply_client_tool_queued;
+
+  --%test(generate_text applies the decision before the provider gets the history)
+  procedure test_dispatch_hook_integration;
+
+  --%test(generate_text without a session in the context does not apply decisions)
+  procedure test_dispatch_hook_needs_session;
 
 end test_uc_ai_tool_approval;
 /

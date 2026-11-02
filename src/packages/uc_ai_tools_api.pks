@@ -115,9 +115,12 @@ as
    * @param p_arguments  the tool arguments (for code mode: { "code": "<js>" })
    * @param p_settings   per-call settings (supplies tool_tags / enable_tools)
    * @param p_approval_id  approval (uc_ai_tool_approvals.id) that this call runs.
-   *                     Used by the resume of a frozen call (tool approval).
-   *                     Not yet supported: a call with an approval id returns the
-   *                     result of an unavailable tool.
+   *                     Used by the resume of a frozen call (tool approval): the call
+   *                     skips the approval gate only when uc_ai_tool_approval.is_resuming
+   *                     is true for the id, the tool and the execution of the settings
+   *                     (a row that this run claimed). Any other call with an approval
+   *                     id gets the result of an unavailable tool. All other gates
+   *                     (offered, client turn, scheme, condition) apply as for any call.
    * @return the tool's (or the program's) CLOB result
    *
    * Tool approval: when the tool needs the approval of the user (approval_mode
@@ -133,6 +136,22 @@ as
   , p_settings    in uc_ai_settings.t_settings default null
   , p_approval_id in number default null
   ) return clob;
+
+  /*
+   * True when the tool belongs to the set this run offers to the model: tools
+   * enabled, tool active, tag filter, code mode access, the authorization scheme and
+   * the server condition, and for a client tool a chat turn that enables it now.
+   * execute_agent_tool returns an error result for a tool that is not offered.
+   * The resume of an approved call (uc_ai_tool_approval.apply_decisions) asks first,
+   * so it can record that the call did not run.
+   *
+   * @param p_tool_code  tool code
+   * @param p_settings   per-call settings of the run
+   */
+  function is_tool_offered(
+    p_tool_code in uc_ai_tools.code%type
+  , p_settings  in uc_ai_settings.t_settings
+  ) return boolean;
 
   /*
    * Guard called by the uc_ai_ptc_api gateway for every callTool() from inside a

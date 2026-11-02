@@ -2056,25 +2056,33 @@ create or replace package body uc_ai_tools_api as
       return tool_unavailable_result(p_tool_code);
     end if;
 
-    -- TODO S2-4: a call with an approval id skips the gate only when
-    -- uc_ai_tool_approval.is_resuming(p_approval_id, p_tool_code, ctx_exec_id).
-    -- Until then no call may carry an approval id: it gets the result of an
-    -- unavailable tool, so the id cannot be used to bypass the gate.
-    if p_approval_id is not null then
-      uc_ai_logger.log_warn('Tool call refused, approval ids are not supported yet', l_scope, p_tool_code);
+    -- A call with an approval id is the resume of a frozen call. It gets no gate
+    -- bypass unless the id names a row that THIS run claimed for THIS tool
+    -- (status running, same session). Any other call with an id looks like a forged
+    -- or stale one and gets the result of an unavailable tool.
+    if p_approval_id is not null
+       and not uc_ai_tool_approval.is_resuming(
+                 p_approval_id => p_approval_id
+               , p_tool_code   => p_tool_code
+               , p_exec_id     => p_settings.ctx_exec_id
+               )
+    then
+      uc_ai_logger.log_warn('Tool call refused, the approval id does not name a call that this run resumes', l_scope, p_tool_code);
       return tool_unavailable_result(p_tool_code);
     end if;
 
     if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
       -- a tool that needs the approval of the user does not run: the model gets a
       -- placeholder (or a refusal), and the call is stored frozen
-      l_result := approval_gate(
-                    p_tool_code => p_tool_code
-                  , p_arguments => p_arguments
-                  , p_settings  => p_settings
-                  );
-      if l_result is not null then
-        return l_result;
+      if p_approval_id is null then
+        l_result := approval_gate(
+                      p_tool_code => p_tool_code
+                    , p_arguments => p_arguments
+                    , p_settings  => p_settings
+                    );
+        if l_result is not null then
+          return l_result;
+        end if;
       end if;
 
       return execute_tool(

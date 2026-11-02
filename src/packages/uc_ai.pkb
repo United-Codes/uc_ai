@@ -28,6 +28,18 @@ create or replace package body uc_ai as
     -- assign a fresh correlation id for this AI call; used by fire_event to gate emission
     g_request_id := rawtohex(sys_guid());
 
+    -- Tool approval: a history can hold the placeholder of a call that waited for the
+    -- decision of the user. Every provider gets its messages from here, so this is the
+    -- one place that patches the placeholders (in place) before a provider converts
+    -- the history. A run without a session has no request to apply. When the history
+    -- holds no placeholder this only reads the messages.
+    if p_settings.ctx_session_id is not null and p_messages is not null and p_messages.get_size > 0 then
+      uc_ai_tool_approval.apply_decisions(
+        p_messages => p_messages
+      , p_settings => p_settings
+      );
+    end if;
+
     case p_provider
       when c_provider_openai then
         l_result := uc_ai_openai.generate_text(
