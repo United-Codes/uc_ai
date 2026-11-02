@@ -76,6 +76,36 @@ as
   );
 
   -- ============================================================================
+  -- Turns that end without their job having run. Public only so that the tests can
+  -- call them: ACCESSIBLE BY limits the callers.
+  -- ============================================================================
+
+  /**
+   * Marks a pending or processing turn as error when its job never ran or died
+   * (called by AI_FETCH_MESSAGES for the newest user row). A turn with an approval
+   * (a resume turn) that is marked this way also ends its request
+   * (uc_ai_tool_approval.cancel_approval). Never raises.
+   */
+  procedure check_orphaned_turn(
+    p_user_msg_id in number,
+    p_session_id  in varchar2,
+    p_status      in varchar2,
+    p_created_at  in timestamp
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval);
+
+  /**
+   * Ends the request of the approval of a turn (the user row has approval_id), see
+   * uc_ai_tool_approval.cancel_approval. Called when a turn is cancelled
+   * (AI_CANCEL) or did not start. A turn without an approval does nothing. Never
+   * raises.
+   */
+  procedure cancel_turn_approval(
+    p_user_msg_id in number
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval);
+
+  -- ============================================================================
   -- Resume turn of a tool approval (AI_APPROVE / AI_DENY). Public so that the
   -- parts that need no APEX session can be tested.
   -- ============================================================================
@@ -130,13 +160,17 @@ as
    * @param p_user        The APP_USER of the request
    * @param po_source     The values to copy (only set when po_reason is null)
    * @param po_reason     null | not_found | turn_running
+   *
+   * ACCESSIBLE BY: it reads the run context of any session, so only uc_ai_chat and
+   * the tests may call it.
    */
   procedure read_resume_source(
     p_session_id in  varchar2,
     p_user       in  varchar2,
     po_source    out nocopy t_resume_source,
     po_reason    out varchar2
-  );
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval);
 
   /**
    * Stores the decision of the user and starts the resume turn. AI_APPROVE and
@@ -166,6 +200,13 @@ as
    * @param po_reason            null | not_found | already_decided | expired | turn_running
    * @param po_user_msg_id       The user row of the resume turn
    * @param po_submit_failed     true when the decision is stored but no turn was queued
+   * @param p_start_job          false: the user row is written (and committed) but no
+   *                             scheduler job is created. For the tests, which run
+   *                             execute_agent_job by hand.
+   *
+   * ACCESSIBLE BY: only uc_ai_chat and the two test packages may call this. It
+   * decides for the user it is given and reads the run context of any session, so it
+   * is not part of the public API (see TRUST BOUNDARY in uc_ai_tool_approval).
    */
   procedure resume_after_decision(
     p_session_id        in  varchar2,
@@ -177,8 +218,10 @@ as
     p_client_tools      in  clob,
     po_reason           out varchar2,
     po_user_msg_id      out number,
-    po_submit_failed    out boolean
-  );
+    po_submit_failed    out boolean,
+    p_start_job         in  boolean default true
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval);
 
 end uc_ai_chat;
 /

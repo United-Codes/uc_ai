@@ -1380,6 +1380,7 @@ create or replace package body uc_ai_chat_client as
     p_session_id in varchar2,
     p_user       in varchar2
   )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client)
   as
     c_scope constant varchar2(61 char) := c_scope_prefix || 'write_approvals';
     l_approvals json_array_t;

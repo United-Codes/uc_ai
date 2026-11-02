@@ -258,8 +258,23 @@ create or replace package test_uc_ai_tool_approval as
   --%test(the chat job closes the approved request of a resume turn that nothing ran, and only that one)
   procedure test_chat_job_closes_unresumed_approval;
 
-  --%test(the error path of the chat job closes the request of the resume turn)
-  procedure test_chat_job_error_closes_approval;
+  --%test(a run that raised before it had an execution leaves a decided request decided and does not close a row that a running execution claimed)
+  procedure test_chat_job_error_leaves_decided_request;
+
+  --%test(close_unresumed needs an execution that exists and is over)
+  procedure test_close_unresumed_needs_finished_execution;
+
+  --%test(cancel_approval fails an approved request that nothing claimed and leaves every other status, and the call does not run later)
+  procedure test_cancel_approval_fails_approved_only;
+
+  --%test(a job that cannot claim its turn cancels the approved request of the resume turn)
+  procedure test_chat_job_not_claimed_cancels_approval;
+
+  --%test(cancel_turn_approval reads the approval of the user row of the turn)
+  procedure test_cancel_turn_approval_by_user_row;
+
+  --%test(the sweep of orphaned turns cancels the request of a resume turn that never ran)
+  procedure test_orphaned_resume_turn_cancels_approval;
 
 
   --%test(a chat turn freezes the call, the approval starts a resume turn that runs it once and hands the real result to the model)

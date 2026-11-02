@@ -813,9 +813,33 @@ exception
   as
     -- @dblinter ignore(G-3330): the closing must stay when the turn of the caller is rolled back
     pragma autonomous_transaction;
-    l_not_found  clob;
-    l_unfinished clob;
+    l_exec_status uc_ai_agent_executions.status%type;
+    l_not_found   clob;
+    l_unfinished  clob;
   begin
+    -- Without the execution of the resume turn nothing is closed: a run that raised
+    -- before it had an execution (a guardrail veto, a failed session init, a context
+    -- conflict) never looked at the request, and a decided request stays decided: the
+    -- next turn applies the decision.
+    if p_approval_id is null or p_execution_id is null then
+      return;
+    end if;
+
+    -- The execution must exist and be over. A request that a run that is still going
+    -- has claimed, or may still claim, is not unfinished.
+    begin
+      select e.status
+        into l_exec_status
+        from uc_ai_agent_executions e
+       where e.id = p_execution_id;
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): no execution is the answer: nothing is closed
+        return;
+    end;
+    if l_exec_status = uc_ai_agents_api.c_exec_running then
+      return;
+    end if;
+
     l_not_found  := status_result('failed', 'The approved call was not found in the conversation. It did not run.');
     l_unfinished := unfinished_result;
 
@@ -854,6 +878,51 @@ exception
 
     commit; -- @dblinter ignore(G-6040): commits on its own, the closing must survive a rollback of the turn
   end close_unresumed;
+
+
+  procedure cancel_approval(
+    p_approval_id in number
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_tool_approval, package test_uc_ai_chat_client)
+  as
+    -- @dblinter ignore(G-3330): the cancel must stay whatever the transaction of the caller does, and the next run must see it
+    pragma autonomous_transaction;
+    l_scope     uc_ai_logger.scope := gc_scope_prefix || 'cancel_approval';
+    l_cancelled clob;
+  begin
+    if p_approval_id is null then
+      return;
+    end if;
+
+    l_cancelled := status_result('failed', 'The turn was cancelled. The call did not run. Ask for it again.');
+
+    -- SKIP LOCKED: never wait for another transaction. A row that is locked is being
+    -- changed by a run, so it is not "approved and untouched" any more.
+    <<row_loop>>
+    for rec in (
+      select a.id
+        from uc_ai_tool_approvals a
+       where a.id     = p_approval_id
+         and a.status = 'approved'
+         for update skip locked
+    ) loop
+      -- @dblinter ignore(G-3210): the loop holds the one row of the request, found by its primary key
+      update uc_ai_tool_approvals a
+         set a.status = 'failed'
+           , a.result = l_cancelled
+       where a.id = rec.id;
+    end loop row_loop;
+
+    commit; -- @dblinter ignore(G-6040): commits on its own, see the note above
+  exception
+    when others then -- @dblinter ignore(G-5040): the cancel of a turn must never fail, the row stays as it was
+      rollback; -- @dblinter ignore(G-6040): ends the autonomous transaction
+      uc_ai_logger.log_error(
+        'Could not cancel the approval ' || p_approval_id
+      , l_scope
+      , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
+      );
+  end cancel_approval;
 
 
   function executed_calls(
@@ -907,6 +976,7 @@ exception
   , p_user       in varchar2
   , p_approver   in varchar2 default null
   ) return json_array_t
+  accessible by (package uc_ai_chat_client, package test_uc_ai_tool_approval, package test_uc_ai_chat_client)
   as
     l_scope   uc_ai_logger.scope := gc_scope_prefix || 'pending_approvals';
     l_list    json_array_t := json_array_t();

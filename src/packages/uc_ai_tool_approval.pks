@@ -35,6 +35,15 @@ as
    * reach, may hold these grants. Only the code that asks the user (for the chat: the
    * plug-in backend) may call them.
    *
+   * The subprograms that take a user as a parameter and act for that user or read
+   * the data of that user are limited with ACCESSIBLE BY, so that an EXECUTE grant
+   * alone does not open them: uc_ai_chat.resume_after_decision and
+   * uc_ai_chat.read_resume_source (the plug-in package and the tests),
+   * uc_ai_chat_client.write_approvals, uc_ai_tool_approval.pending_approvals and
+   * uc_ai_tool_approval.cancel_approval. decide, close_unresumed and the other
+   * public subprograms of this package have no such limit: the first rule above
+   * applies to them.
+   *
    * BROWSER CONTRACT (chat plug-in; the full text is in uc_ai_chat_client)
    * The browser gets the requests that wait (pending_approvals) in the top level
    * member "approvals" of AI_FETCH_MESSAGES, on the initial load and on the polls
@@ -62,6 +71,18 @@ as
    *    step. Two decisions that arrive at the same moment can start two turns of one
    *    session (AI_SEND_MESSAGE has the same gap). Both requests are decided and
    *    each call runs at most once; client tools are hidden while two turns run.
+   *  - Two tabs that decide different requests at the same moment start two resume
+   *    turns of one session (see above). The client tool gate allows a client tool
+   *    only while exactly one turn of the session is processing, so it hides the
+   *    client tools in both turns, and a client call that was approved then fails
+   *    (the row is "failed", the result says the tool is not available). The
+   *    apply_decisions of one turn can run the approved call of the other turn: it
+   *    matches by the id, the session and the user, not by the turn.
+   *  - A resume job that is killed (a database restart, a stopped job) leaves its
+   *    execution and its request "running". No sweeper ends them. The model keeps
+   *    seeing the placeholder (approval_pending) until the request expires. The
+   *    execution of the killed job stays "running", so no later run treats the
+   *    row as unfinished.
    *  - first_use_per_session is scoped to the session, the tool and the user. It does
    *    not look at the arguments of the earlier call.
    *  - A tool handler that commits inside a turn that fails later leaves its changes
@@ -236,6 +257,11 @@ as
    * Closes a request that was approved but that apply_decisions never ran, for
    * example because the placeholder is not in the history of the resume turn (it
    * was trimmed or the agent type does not use a history). Autonomous transaction.
+   * The execution p_execution_id must exist and must not be running (an execution
+   * with the status running may still claim the call). Without an execution id, or
+   * with an unknown or running execution, nothing changes: a run that raised before
+   * it had an execution never looked at the request, so a decided request stays
+   * decided and the next turn applies the decision.
    * A row that is "approved", or "running" under p_execution_id (the run ended
    * without a result), becomes "failed" with a result text. Any other row stays.
    * A row that the calling transaction changed and did not commit is locked and is
@@ -243,12 +269,31 @@ as
    * The chat job calls this after the run of the resume turn.
    *
    * @param p_approval_id   Id of the request
-   * @param p_execution_id  Execution of the resume turn
+   * @param p_execution_id  Execution of the resume turn (null: nothing is closed)
    */
   procedure close_unresumed(
     p_approval_id  in number
   , p_execution_id in number
   );
+
+  /*
+   * Ends a request whose resume turn did not start: the user cancelled the turn, or
+   * its job never ran. Autonomous transaction, never raises. A row that is still
+   * "approved" (no run claimed it) becomes "failed" with the result {"status":
+   * "failed","message":"The turn was cancelled. The call did not run. Ask for it
+   * again."}. A row in any other status, and a row that another transaction holds
+   * locked, stays as it is: a call that is running or ran is not touched. Without
+   * this, a decided request would stay "approved" and the apply_decisions of a later,
+   * unrelated turn would run the call without the user asking again.
+   * Called by the chat: the job when it could not claim the turn, AI_CANCEL, and the
+   * sweep of orphaned turns.
+   *
+   * @param p_approval_id  Id of the request (null: nothing happens)
+   */
+  procedure cancel_approval(
+    p_approval_id in number
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_tool_approval, package test_uc_ai_chat_client);
 
   /*
    * The calls that ran as the resume of an approval in an execution, in the shape
@@ -289,12 +334,16 @@ as
    * @param p_session_id  Chat session
    * @param p_user        The acting user (APP_USER of the request)
    * @param p_approver    Only rows of this approver; null for every approver
+   *
+   * ACCESSIBLE BY: it reads the requests of the user it is given, so only the chat
+   * package (uc_ai_chat_client.write_approvals) and the tests may call it.
    */
   function pending_approvals(
     p_session_id in varchar2
   , p_user       in varchar2
   , p_approver   in varchar2 default null
-  ) return json_array_t;
+  ) return json_array_t
+  accessible by (package uc_ai_chat_client, package test_uc_ai_tool_approval, package test_uc_ai_chat_client);
 
 end uc_ai_tool_approval;
 /

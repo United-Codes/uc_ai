@@ -86,6 +86,24 @@ create or replace package body test_uc_ai_tool_approval as
   end make_exec;
 
 
+  procedure end_exec(p_exec_id in number)
+  as
+  begin
+    update uc_ai_agent_executions set status = 'failed', completed_at = systimestamp where id = p_exec_id;
+    commit;
+  end end_exec;
+
+  -- The same in its own transaction: it keeps the changes of the open transaction of the test
+  procedure end_exec_apart(p_exec_id in number)
+  as
+    -- @dblinter ignore(G-3330): the test needs an execution that is over while its own transaction stays open
+    pragma autonomous_transaction;
+  begin
+    update uc_ai_agent_executions set status = 'failed', completed_at = systimestamp where id = p_exec_id;
+    commit;
+  end end_exec_apart;
+
+
   function ran(p_label in varchar2) return varchar2
   as
   begin
@@ -2299,7 +2317,9 @@ create or replace package body test_uc_ai_tool_approval as
     update uc_ai_tool_approvals set status = 'executed', result = '{"ran":"E"}' where id = l_executed;
     update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
     update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id + 1000000 where id = l_other;
+    -- the execution of the resume turn is over
     commit;
+    end_exec(g_exec_id);
 
     uc_ai_tool_approval.close_unresumed(l_approved, g_exec_id);
     uc_ai_tool_approval.close_unresumed(l_pending, g_exec_id);
@@ -2511,14 +2531,6 @@ create or replace package body test_uc_ai_tool_approval as
     return l_id;
   end committed_exec;
 
-  procedure end_exec(p_exec_id in number)
-  as
-  begin
-    update uc_ai_agent_executions set status = 'failed', completed_at = systimestamp where id = p_exec_id;
-    commit;
-  end end_exec;
-
-
   procedure test_turn_rollback_not_executed
   as
     l_tool   uc_ai_tools.id%type;
@@ -2610,7 +2622,9 @@ create or replace package body test_uc_ai_tool_approval as
     apply(l_msgs, run_settings(p_exec_id => l_resume));
     ut.expect(row_status(l_id), 'changed in this transaction').to_equal('executed');
 
-    -- the autonomous transactions must not wait for this transaction (a deadlock)
+    -- the autonomous transactions must not wait for this transaction (a deadlock).
+    -- The execution is over, so the closing looks at the row and has to skip it.
+    end_exec_apart(l_resume);
     uc_ai_tool_approval.close_unresumed(l_id, l_resume);
     ut.expect(row_status(l_id), 'close_unresumed skipped the locked row').to_equal('executed');
     ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, false), 'decide on it').to_equal('already_decided');
@@ -3028,28 +3042,182 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(row_status(l_plain), 'a normal turn does not touch requests').to_equal('pending');
   end test_chat_job_closes_unresumed_approval;
 
-  procedure test_chat_job_error_closes_approval
+  procedure test_chat_job_error_leaves_decided_request
   as
     l_approved number := frozen_and_approved('JOB_ERR');
     l_running  number := frozen_and_approved('JOB_ERR_RUN');
     l_turn     number;
   begin
-    -- a run that claimed the call and then failed: rolled back, so still "running"
+    -- a request that another run claimed, and that run is still going (g_exec_id
+    -- is a running execution)
     update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
     commit;
 
+    -- The run raises before an execution exists (the agent is unknown; a guardrail
+    -- veto, a failed session init or a context conflict end the same way). The
+    -- request was never looked at: a decided request stays decided.
     l_turn := chat_user_row('TEST_APPR_NO_SUCH_AGENT', l_approved);
     uc_ai_chat.execute_agent_job(l_turn);
     ut.expect(turn_status_of(l_turn), 'the turn failed').to_equal('error');
-    ut.expect(row_status(l_approved), 'the error path closes the request that nothing ran').to_equal('failed');
+    ut.expect(row_status(l_approved), 'the decision stays, the next turn applies it').to_equal('approved');
 
-    -- the claimed row is closed too when the failed run is the newest execution of the session
+    -- no execution of this turn: a request that another, running execution claimed is not closed
     l_turn := chat_user_row('TEST_APPR_NO_SUCH_AGENT', l_running);
     uc_ai_chat.execute_agent_job(l_turn);
     ut.expect(turn_status_of(l_turn), 'the second turn failed').to_equal('error');
-    ut.expect(row_status(l_running), 'a claimed row of the newest execution is closed').to_equal('failed');
-  end test_chat_job_error_closes_approval;
+    ut.expect(row_status(l_running), 'a row claimed by a running execution is not failed').to_equal('running');
+  end test_chat_job_error_leaves_decided_request;
 
+  procedure test_close_unresumed_needs_finished_execution
+  as
+    l_approved number := frozen_and_approved('CLOSE_EXEC_A');
+    l_running  number := frozen_and_approved('CLOSE_EXEC_R');
+  begin
+    update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
+    commit;
+
+    -- no execution, an unknown execution, an execution that still runs: nothing is closed
+    uc_ai_tool_approval.close_unresumed(l_approved, null);
+    uc_ai_tool_approval.close_unresumed(l_running, null);
+    ut.expect(row_status(l_approved), 'no execution id').to_equal('approved');
+    ut.expect(row_status(l_running), 'no execution id, claimed row').to_equal('running');
+    uc_ai_tool_approval.close_unresumed(l_approved, g_exec_id + 1000000);
+    ut.expect(row_status(l_approved), 'unknown execution').to_equal('approved');
+    uc_ai_tool_approval.close_unresumed(l_approved, g_exec_id);
+    uc_ai_tool_approval.close_unresumed(l_running, g_exec_id);
+    ut.expect(row_status(l_approved), 'execution is running').to_equal('approved');
+    ut.expect(row_status(l_running), 'claimed by a running execution').to_equal('running');
+
+    -- the execution is over
+    end_exec(g_exec_id);
+    uc_ai_tool_approval.close_unresumed(l_approved, g_exec_id);
+    uc_ai_tool_approval.close_unresumed(l_running, g_exec_id);
+    ut.expect(row_status(l_approved), 'execution is over').to_equal('failed');
+    ut.expect(row_status(l_running), 'claimed by an execution that is over').to_equal('failed');
+  end test_close_unresumed_needs_finished_execution;
+
+  procedure test_cancel_approval_fails_approved_only
+  as
+    l_approved number := frozen_and_approved('CANCEL_A');
+    l_pending  number := freeze('CANCEL_P');
+    l_denied   number := freeze('CANCEL_D');
+    l_executed number := freeze('CANCEL_E');
+    l_running  number := freeze('CANCEL_R');
+    l_failed   number := freeze('CANCEL_F');
+    l_msgs     json_array_t;
+  begin
+    ut.expect(uc_ai_tool_approval.decide(l_denied, gc_session, gc_user, false), 'deny').to_be_null();
+    update uc_ai_tool_approvals set status = 'executed', result = '{"ran":"E"}' where id = l_executed;
+    update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
+    update uc_ai_tool_approvals set status = 'failed', result = '{"status":"failed"}' where id = l_failed;
+    commit;
+
+    uc_ai_tool_approval.cancel_approval(l_approved);
+    uc_ai_tool_approval.cancel_approval(l_pending);
+    uc_ai_tool_approval.cancel_approval(l_denied);
+    uc_ai_tool_approval.cancel_approval(l_executed);
+    uc_ai_tool_approval.cancel_approval(l_running);
+    uc_ai_tool_approval.cancel_approval(l_failed);
+    -- never raises
+    uc_ai_tool_approval.cancel_approval(null);
+    uc_ai_tool_approval.cancel_approval(l_approved + 1000000);
+
+    ut.expect(row_status(l_approved), 'approved, not claimed').to_equal('failed');
+    ut.expect(json_value(row_result(l_approved), '$.status')).to_equal('failed');
+    ut.expect(json_value(row_result(l_approved), '$.message'))
+      .to_equal('The turn was cancelled. The call did not run. Ask for it again.');
+    ut.expect(row_status(l_pending), 'pending stays').to_equal('pending');
+    ut.expect(row_status(l_denied), 'denied stays').to_equal('denied');
+    ut.expect(row_status(l_executed), 'executed stays').to_equal('executed');
+    ut.expect(json_value(row_result(l_executed), '$.ran'), 'result stays').to_equal('E');
+    ut.expect(row_status(l_running), 'running stays').to_equal('running');
+    ut.expect(json_value(row_result(l_failed), '$.status'), 'failed keeps its result').to_equal('failed');
+
+    -- a later turn does not run the call: it gets the cancel result
+    l_msgs := history('CANCEL_A', l_approved);
+    apply(l_msgs);
+    ut.expect(g_runs, 'the call did not run').to_equal(0);
+    ut.expect(json_value(nth_result(l_msgs), '$.message'), 'the model is told').to_equal('The turn was cancelled. The call did not run. Ask for it again.');
+    ut.expect(row_status(l_approved)).to_equal('failed');
+  end test_cancel_approval_fails_approved_only;
+
+  procedure test_chat_job_not_claimed_cancels_approval
+  as
+    l_approved number := frozen_and_approved('JOB_CANCEL');
+    l_other    number := frozen_and_approved('JOB_CANCEL_OTHER');
+    l_turn     number;
+    l_plain    number;
+  begin
+    -- the user cancelled the resume turn before its job started: the claim fails
+    l_turn := chat_user_row(gc_plain_code, l_approved, p_status => 'cancelled');
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(turn_status_of(l_turn), 'the turn stays cancelled').to_equal('cancelled');
+    ut.expect(g_seen.count, 'the agent did not run').to_equal(0);
+    ut.expect(row_status(l_approved), 'the call must not run later').to_equal('failed');
+    ut.expect(row_status(l_other), 'another approved request is not touched').to_equal('approved');
+
+    -- a cancelled turn without an approval touches no request
+    l_plain := chat_user_row(gc_plain_code, p_status => 'cancelled');
+    uc_ai_chat.execute_agent_job(l_plain);
+    ut.expect(row_status(l_other), 'a normal turn that did not start').to_equal('approved');
+  end test_chat_job_not_claimed_cancels_approval;
+
+  procedure test_cancel_turn_approval_by_user_row
+  as
+    l_approved number := frozen_and_approved('CANCEL_TURN');
+    l_running  number := frozen_and_approved('CANCEL_TURN_R');
+    l_other    number := frozen_and_approved('CANCEL_TURN_O');
+    l_turn     number;
+  begin
+    update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
+    commit;
+
+    -- AI_CANCEL: the user row of the cancelled turn names the request
+    l_turn := chat_user_row(gc_plain_code, l_approved, p_status => 'cancelled');
+    uc_ai_chat.cancel_turn_approval(l_turn);
+    ut.expect(row_status(l_approved), 'approved, cancelled').to_equal('failed');
+    ut.expect(row_status(l_other), 'a request of another turn').to_equal('approved');
+
+    -- a request that a run claimed is not touched
+    l_turn := chat_user_row(gc_plain_code, l_running, p_status => 'cancelled');
+    uc_ai_chat.cancel_turn_approval(l_turn);
+    ut.expect(row_status(l_running), 'running stays').to_equal('running');
+
+    -- a turn without an approval, and an unknown row, change nothing and raise nothing
+    l_turn := chat_user_row(gc_plain_code, p_status => 'cancelled');
+    uc_ai_chat.cancel_turn_approval(l_turn);
+    uc_ai_chat.cancel_turn_approval(l_turn + 1000000);
+    uc_ai_chat.cancel_turn_approval(null);
+    ut.expect(row_status(l_other), 'a request of another turn').to_equal('approved');
+  end test_cancel_turn_approval_by_user_row;
+
+  procedure test_orphaned_resume_turn_cancels_approval
+  as
+    l_approved number := frozen_and_approved('ORPHAN');
+    l_other    number := frozen_and_approved('ORPHAN_O');
+    l_turn     number;
+    l_plain    number;
+    l_old      timestamp := cast(systimestamp as timestamp) - numtodsinterval(10, 'minute'); -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+  begin
+    -- a resume turn whose job never ran (no scheduler job UC_AI_EXEC_n exists)
+    l_turn := chat_user_row(gc_plain_code, l_approved);
+    uc_ai_chat.check_orphaned_turn(l_turn, gc_session, 'pending', l_old);
+    ut.expect(turn_status_of(l_turn), 'marked as error').to_equal('error');
+    ut.expect(row_status(l_approved), 'its approved call must not run later').to_equal('failed');
+    ut.expect(row_status(l_other), 'another request').to_equal('approved');
+
+    -- inside the grace window nothing happens
+    l_turn := chat_user_row(gc_plain_code, l_other);
+    uc_ai_chat.check_orphaned_turn(l_turn, gc_session, 'pending', cast(systimestamp as timestamp)); -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+    ut.expect(turn_status_of(l_turn), 'a young turn is not orphaned').to_equal('pending');
+    ut.expect(row_status(l_other), 'and its request stays').to_equal('approved');
+
+    -- an orphaned normal turn touches no request
+    l_plain := chat_user_row(gc_plain_code);
+    uc_ai_chat.check_orphaned_turn(l_plain, gc_session, 'pending', l_old);
+    ut.expect(turn_status_of(l_plain), 'a normal turn is marked').to_equal('error');
+    ut.expect(row_status(l_other), 'a request of another turn').to_equal('approved');
+  end test_orphaned_resume_turn_cancels_approval;
 
   -- ==========================================================================
   -- S2-5: freeze and resume through the chat job, with a profile agent and the
@@ -3137,6 +3305,69 @@ create or replace package body test_uc_ai_tool_approval as
     return l_id;
   end e2e_first_turn;
 
+  -- AI_APPROVE / AI_DENY up to the scheduler job: the decision, the checks and the
+  -- user row of the resume turn. Returns the id of the user row, which is pending.
+  -- Checks what lands in the row: the fixed text, the approval id, the user, and the
+  -- values copied from the newest user row.
+  function resume_turn(
+    p_id      in number
+  , p_approve in boolean
+  ) return number
+  as
+    l_reason varchar2(20 char);
+    l_msg_id number;
+    l_failed boolean;
+    l_tool   uc_ai_tool_approvals.tool_code%type;
+    l_row    uc_ai_chat_messages%rowtype;
+    l_old_ctx    uc_ai_chat_messages.run_context%type;
+    l_old_params uc_ai_chat_messages.agent_request_params%type;
+  begin
+    select a.tool_code into l_tool from uc_ai_tool_approvals a where a.id = p_id;
+    select m.run_context, m.agent_request_params
+      into l_old_ctx, l_old_params
+      from uc_ai_chat_messages m
+     where m.session_id = gc_session
+       and m.role = 'user'
+     order by m.id desc
+     fetch first 1 row only;
+
+    uc_ai_chat.resume_after_decision(
+      p_session_id        => gc_session
+    , p_approval_text     => to_char(p_id)
+    , p_user              => gc_user
+    , p_approve           => p_approve
+    , p_cfg_agent_code    => gc_e2e_agent
+    , p_cfg_agent_version => null
+    , p_client_tools      => '{"apex_show_message":[]}'
+    , po_reason           => l_reason
+    , po_user_msg_id      => l_msg_id
+    , po_submit_failed    => l_failed
+    , p_start_job         => false
+    );
+    ut.expect(l_reason, 'the decision is stored').to_be_null();
+    ut.expect(l_failed, 'the user row was written').to_be_false();
+    ut.expect(l_msg_id, 'a resume turn').to_be_not_null();
+    ut.expect(row_status(p_id), 'decided').to_equal(case when p_approve then 'approved' else 'denied' end);
+
+    select * into l_row from uc_ai_chat_messages m where m.id = l_msg_id;
+    ut.expect(l_row.role).to_equal('user');
+    ut.expect(to_char(l_row.content), 'the fixed text').to_equal(uc_ai_chat.resume_message(p_approve, p_id, l_tool));
+    ut.expect(to_char(l_row.content), 'the text of the approval').to_equal(
+      case when p_approve
+        then 'I approved call #' || p_id || ' of tool ' || l_tool || '. Its real result is now in that call''s tool result. Continue.'
+        else 'I declined call #' || p_id || ' of tool ' || l_tool || '. Do not run it again unless I ask.'
+      end);
+    ut.expect(l_row.approval_id, 'the request it resumes').to_equal(p_id);
+    ut.expect(l_row.created_by, 'the user of the request').to_equal(gc_user);
+    ut.expect(l_row.turn_status, 'waits for the job').to_equal('pending');
+    ut.expect(l_row.session_id).to_equal(gc_session);
+    ut.expect(l_row.agent_code, 'agent of the region').to_equal(gc_e2e_agent);
+    ut.expect(to_char(l_row.client_tools), 'policy of the page').to_equal('{"apex_show_message":[]}');
+    ut.expect(l_row.run_context is null and l_old_ctx is null, 'run context copied').to_be_true();
+    ut.expect(to_char(l_row.agent_request_params), 'input parameters copied').to_equal(to_char(l_old_params));
+    return l_msg_id;
+  end resume_turn;
+
   procedure test_chat_resume_runs_approved_call_once
   as
     l_id     number;
@@ -3153,11 +3384,12 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(ids_of(l_list), 'the request is listed for the user').to_equal(to_char(l_id));
     ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, 'BOB', uc_ai_chat_client.c_approver).get_size, 'not for another user').to_equal(0);
 
-    -- the decision, then the resume turn
-    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true), 'approve').to_be_null();
+    -- the decision and the resume turn, the way AI_APPROVE does it, up to the
+    -- scheduler job: resume_after_decision decides, writes the user row with the fixed
+    -- text and the approval id, and starts no job. The job body runs by hand.
+    l_turn := resume_turn(l_id, true);
     ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, gc_user, uc_ai_chat_client.c_approver).get_size, 'decided: not listed').to_equal(0);
     uc_ai_test_http_mock.enqueue(wire_text('The call ran.'));
-    l_turn := chat_user_row(gc_e2e_agent, l_id);
     uc_ai_chat.execute_agent_job(l_turn);
 
     ut.expect(turn_status_of(l_turn), 'the resume turn is done').to_equal('done');
@@ -3191,9 +3423,8 @@ create or replace package body test_uc_ai_tool_approval as
     create_e2e_fixtures('E2E_DENY');
     l_id := e2e_first_turn('E2E_DENY');
 
-    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, false), 'deny').to_be_null();
+    l_turn := resume_turn(l_id, false);
     uc_ai_test_http_mock.enqueue(wire_text('Understood.'));
-    l_turn := chat_user_row(gc_e2e_agent, l_id);
     uc_ai_chat.execute_agent_job(l_turn);
 
     ut.expect(turn_status_of(l_turn), 'the resume turn is done').to_equal('done');

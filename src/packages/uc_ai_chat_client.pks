@@ -258,6 +258,19 @@ as
   --    is configured for another agent than the one of the session gets -20005
   --    (the same check as AI_SEND_MESSAGE).
   --
+  -- KNOWN LIMITATIONS (approvals; the full text is in uc_ai_tool_approval)
+  --   - Two tabs that decide different requests at the same moment start two resume
+  --     turns. The client tool gate (exactly one processing turn) then hides the
+  --     client tools in both turns, each approved client call is marked failed, and
+  --     the apply_decisions of one turn may run the approved call of the other.
+  --   - A resume job that is killed leaves its execution and its request
+  --     "running". No sweeper ends them: the model keeps seeing approval_pending
+  --     until the request expires.
+  --   - A resume turn that is cancelled before the job claims it, or whose job
+  --     never runs, makes its request "failed" (AI_CANCEL, the job, and the sweep of
+  --     orphaned turns call uc_ai_tool_approval.cancel_approval): the call does not
+  --     run later. A request that a run already claimed is not touched.
+  --
   -- RULES FOR THE BROWSER (approvals)
   --   - Show the card from toolCode, toolDescription and the RAW text of
   --     "arguments", as plain text (never HTML, never parsed into friendly words).
@@ -489,11 +502,15 @@ as
    *
    * @param p_session_id  Chat session.
    * @param p_user        The APP_USER of the caller.
+   *
+   * ACCESSIBLE BY: it writes the requests of the user it is given, so only
+   * AI_FETCH_MESSAGES (uc_ai_chat) and the tests may call it.
    */
   procedure write_approvals(
     p_session_id in varchar2,
     p_user       in varchar2
-  );
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client);
 
   /**
    * Claims one action for the browser. Autonomous transaction: the claim is

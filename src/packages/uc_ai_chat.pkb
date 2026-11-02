@@ -296,6 +296,36 @@ create or replace package body uc_ai_chat as
   end get_session_feedback;
 
   -- ============================================================================
+  -- Helper: a turn that ends without its job having run (cancelled, orphaned)
+  -- must not leave the request of a resume turn decided and live. The row of the
+  -- request that is still "approved" becomes failed (uc_ai_tool_approval.
+  -- cancel_approval). A turn without an approval does nothing. Never raises.
+  -- ============================================================================
+  procedure cancel_turn_approval(
+    p_user_msg_id in number
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
+  is
+    l_approval_id uc_ai_chat_messages.approval_id%type;
+  begin
+    select m.approval_id
+      into l_approval_id
+      from uc_ai_chat_messages m
+     where m.id = p_user_msg_id
+       and m.role = 'user';
+
+    if l_approval_id is not null then
+      uc_ai_tool_approval.cancel_approval(l_approval_id);
+    end if;
+  exception
+    when others then -- @dblinter ignore(G-5040): ending a turn must never fail because of its approval, an approved row that stays is failed by close_unresumed or run by the next turn
+      apex_debug.error(
+        '%s | cancel_turn_approval failed for msg %s: %s - %s',
+        c_scope, p_user_msg_id, sqlerrm, sys.dbms_utility.format_error_backtrace
+      );
+  end cancel_turn_approval;
+
+  -- ============================================================================
   -- Helper: detect and mark a turn whose background job never ran or died.
   -- Called from AI_FETCH_MESSAGES for the latest user row. Best-effort: any
   -- error here is logged and swallowed so a fetch can never fail because of it.
@@ -306,6 +336,7 @@ create or replace package body uc_ai_chat as
     p_status      in varchar2,
     p_created_at  in timestamp
   )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
   is
     c_pending_grace_min constant number := 2;
     c_running_grace_min constant number := 1;
@@ -383,6 +414,10 @@ create or replace package body uc_ai_chat as
         po_updated     => l_updated
       );
       apex_debug.warn('%s | Marked orphaned turn %s as error: %s', c_scope, p_user_msg_id, l_detail);
+      -- The resume turn of an approval that never ran: the call must not run later
+      if l_updated then
+        cancel_turn_approval(p_user_msg_id);
+      end if;
     end if;
   exception
     when others then -- @dblinter ignore(G-5040)
@@ -1152,7 +1187,8 @@ end;]';
     p_client_tools      in  clob,
     p_approval_id       in  number,
     p_created_by        in  varchar2,
-    po_user_msg_id      out number
+    po_user_msg_id      out number,
+    p_start_job         in  boolean default true
   )
   is
     -- @dblinter ignore(G-3330) Autonomous transaction required: APEX commits after
@@ -1184,14 +1220,17 @@ end;]';
 
     l_job_name := 'UC_AI_EXEC_' || po_user_msg_id;
 
-    sys.dbms_scheduler.create_job(
-      job_name   => l_job_name,
-      job_type   => 'PLSQL_BLOCK',
-      job_action => 'begin uc_ai_chat.execute_agent_job(p_user_msg_id => ' || po_user_msg_id || '); end;',
-      start_date => systimestamp,
-      enabled    => true,
-      auto_drop  => true
-    );
+    -- p_start_job is false only for the tests: they run the job body by hand
+    if p_start_job then
+      sys.dbms_scheduler.create_job(
+        job_name   => l_job_name,
+        job_type   => 'PLSQL_BLOCK',
+        job_action => 'begin uc_ai_chat.execute_agent_job(p_user_msg_id => ' || po_user_msg_id || '); end;',
+        start_date => systimestamp,
+        enabled    => true,
+        auto_drop  => true
+      );
+    end if;
 
     commit;
   exception
@@ -1232,27 +1271,6 @@ end;]';
         c_scope, p_approval_id, sqlerrm, sys.dbms_utility.format_error_backtrace
       );
   end close_approval;
-
-  -- ============================================================================
-  -- Helper: the newest top level execution of a session, or null. Used by the error
-  -- path of the job when execute_agent raised and gave no execution id.
-  -- ============================================================================
-  function newest_execution(
-    p_session_id in varchar2
-  ) return number
-  is
-    l_exec_id number;
-  begin
-    select max(e.id)
-      into l_exec_id
-      from uc_ai_agent_executions e
-     where e.session_id = p_session_id
-       and e.parent_execution_id is null;
-    return l_exec_id;
-  exception
-    when others then -- @dblinter ignore(G-5040): the id is only a hint for closing a request, no id is a valid answer
-      return null;
-  end newest_execution;
 
   -- ============================================================================
   -- Background job: execute AI agent and store response messages
@@ -1317,6 +1335,8 @@ end;]';
         '%s | Turn %s was not pending (cancelled before start); skipping execution',
         c_scope, p_user_msg_id
       );
+      -- A resume turn that never started: its approved call must not run later
+      uc_ai_tool_approval.cancel_approval(l_approval_id);
       return;
     end if;
 
@@ -1560,16 +1580,14 @@ end;]';
       -- generic error message.
       rollback;
 
-      -- The request of a resume turn: the rollback removed what the turn settled,
-      -- so a call that was claimed is still "running". Close it now. The id of the
-      -- execution is not known when execute_agent raised: take the newest top level
-      -- execution of the session.
-      if l_approval_id is not null then
-        if l_exec_id is null then
-          l_exec_id := newest_execution(l_session_id);
-        end if;
-        close_approval(l_approval_id, l_exec_id);
-      end if;
+      -- The request of a resume turn: the rollback removed what the turn settled, so
+      -- a call that was claimed is still "running". Close it when the execution is
+      -- known (the run got that far). When execute_agent raised, the execution is
+      -- not known and the request is left alone: the run may not have looked at it
+      -- (a guardrail veto, a failed session init, a context conflict), and a decided
+      -- request stays decided for the next turn. close_unresumed does nothing
+      -- without an execution.
+      close_approval(l_approval_id, l_exec_id);
 
       -- Clear provisional progress rows (committed by the hook) in their own
       -- transaction.
@@ -1667,6 +1685,7 @@ end;]';
     po_source    out nocopy t_resume_source,
     po_reason    out varchar2
   )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
   is
     l_status uc_ai_chat_messages.turn_status%type;
     l_owner  uc_ai_chat_messages.created_by%type;
@@ -1712,8 +1731,10 @@ end;]';
     p_client_tools      in  clob,
     po_reason           out varchar2,
     po_user_msg_id      out number,
-    po_submit_failed    out boolean
+    po_submit_failed    out boolean,
+    p_start_job         in  boolean default true
   )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
   is
     l_id        number;
     l_source    t_resume_source;
@@ -1798,7 +1819,8 @@ end;]';
         p_client_tools      => p_client_tools,
         p_approval_id       => l_id,
         p_created_by        => p_user,
-        po_user_msg_id      => po_user_msg_id
+        po_user_msg_id      => po_user_msg_id,
+        p_start_job         => p_start_job
       );
     exception
       when others then -- @dblinter ignore(G-5040): the decision is stored, the answer says that no turn was queued
@@ -2857,6 +2879,11 @@ end;]';
         p_expected    => apex_t_varchar2('pending', 'processing'),
         po_updated    => l_updated
       );
+
+      -- The cancelled turn may be a resume turn: its approved call must not run later
+      if l_updated then
+        cancel_turn_approval(l_last_msg_id);
+      end if;
 
       apex_json.open_object;
       apex_json.write('cancelled', l_updated);
