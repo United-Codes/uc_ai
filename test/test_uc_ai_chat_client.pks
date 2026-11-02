@@ -5,10 +5,16 @@ create or replace package test_uc_ai_chat_client as
   --%suitepath(uc_ai.chat)
   --%rollback(manual)
 
-  -- Model-free tests of uc_ai_chat_client part 1. The fixtures (a client tool, an
+  -- Model-free tests of uc_ai_chat_client. The fixtures (a client tool, an
   -- agent and executions, chat rows, policy rows) are created inside the test and
   -- rolled back after each test. Nothing is committed, so a failed run leaves no
   -- row behind. The exec context is set by hand with uc_ai.set_exec_context.
+  --
+  -- Exception: the claim tests. claim_action is an autonomous transaction and does
+  -- not see rows that the test has not committed. Their fixtures (user rows and
+  -- action rows of the sessions TEST_CT_SESSION and TEST_CT_SESSION_OTHER) are
+  -- committed, and before_each, after_each and teardown delete them again (the
+  -- actions go with the user rows, on delete cascade).
 
   --%beforeeach
   procedure before_each;
@@ -160,6 +166,49 @@ create or replace package test_uc_ai_chat_client as
 
   --%test(store_actions never raises and leaves no row behind)
   procedure test_store_actions_never_raises;
+
+  -- ---- claim_action -------------------------------------------------------------------
+
+  --%test(a claim works once, the second claim says already_claimed)
+  procedure test_claim_once;
+
+  --%test(an action of another user is not found, and it stays unclaimed)
+  procedure test_claim_other_user_not_found;
+
+  --%test(a claim with a wrong session id is not found)
+  procedure test_claim_wrong_session_not_found;
+
+  --%test(an unknown action id and a null id are not found)
+  procedure test_claim_unknown_id_not_found;
+
+  --%test(an action older than the time to live is expired and stays unclaimed)
+  procedure test_claim_expired;
+
+  --%test(a turn that is not done gives not_found and no claim)
+  procedure test_claim_turn_not_done;
+
+  --%test(a claim touches only its own action)
+  procedure test_claim_leaves_other_actions;
+
+  -- ---- write_actions -------------------------------------------------------------------
+
+  --%test(write_actions writes only unclaimed actions, in seq order, with the contract keys)
+  procedure test_write_actions_only_unclaimed;
+
+  --%test(write_actions leaves out expired actions)
+  procedure test_write_actions_omits_expired;
+
+  --%test(the member is absent without actions, for another user and for a turn that is not done)
+  procedure test_write_actions_absent_when_none;
+
+  --%test(args, nested values, data rows and text over 32 KB are written in full)
+  procedure test_write_actions_shape;
+
+  --%test(without a working url the apex_navigate action is left out and the others stay)
+  procedure test_write_actions_navigate_without_url;
+
+  --%test(in an APEX session apex_navigate gets a url built from the page value)
+  procedure test_write_actions_navigate_url;
 
 end test_uc_ai_chat_client;
 /

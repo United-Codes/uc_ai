@@ -1049,6 +1049,267 @@ create or replace package body uc_ai_chat_client as
   end store_actions;
 
   -- ============================================================================
+  -- Fetch and claim
+  -- ============================================================================
+
+  -- Actions created at or before this moment are expired. created_at is a plain
+  -- TIMESTAMP written from systimestamp, so it holds the wall clock of the
+  -- database host. Assigning systimestamp to a TIMESTAMP variable keeps that wall
+  -- clock and drops the zone. A comparison of created_at with systimestamp itself
+  -- would read created_at in the SESSION time zone instead (see c_action_ttl_seconds).
+  function expiry_cutoff return timestamp
+  as
+    l_cutoff timestamp;
+  begin
+    l_cutoff := systimestamp - numtodsinterval(c_action_ttl_seconds, 'second');
+    return l_cutoff;
+  end expiry_cutoff;
+
+  -- Writes a JSON element into the open apex_json output, member by member, so
+  -- the output is valid JSON by construction. Text goes through get_clob: a
+  -- custom tool may send a text longer than a varchar2. A name of null writes an
+  -- array element.
+  procedure write_array(
+    p_name in varchar2,
+    p_arr  in json_array_t
+  );
+
+  procedure write_object(
+    p_name in varchar2,
+    p_obj  in json_object_t
+  )
+  as
+    l_keys json_key_list := p_obj.get_keys;
+    l_el   json_element_t;
+  begin
+    apex_json.open_object(p_name);
+    <<key_loop>>
+    for i in 1 .. l_keys.count loop
+      l_el := p_obj.get(l_keys(i));
+      if l_el is null or l_el.is_null then
+        apex_json.write(l_keys(i), cast(null as varchar2), p_write_null => true);
+      elsif l_el.is_object then
+        write_object(l_keys(i), treat(l_el as json_object_t));
+      elsif l_el.is_array then
+        write_array(l_keys(i), treat(l_el as json_array_t));
+      elsif l_el.is_string then
+        apex_json.write(l_keys(i), p_obj.get_clob(l_keys(i)));
+      elsif l_el.is_number then
+        apex_json.write(l_keys(i), p_obj.get_number(l_keys(i)));
+      elsif l_el.is_boolean then
+        apex_json.write(l_keys(i), p_obj.get_boolean(l_keys(i)));
+      else
+        apex_json.write(l_keys(i), cast(null as varchar2), p_write_null => true);
+      end if;
+    end loop key_loop;
+    apex_json.close_object;
+  end write_object;
+
+  procedure write_array(
+    p_name in varchar2,
+    p_arr  in json_array_t
+  )
+  as
+    l_el json_element_t;
+  begin
+    apex_json.open_array(p_name);
+    <<item_loop>>
+    for i in 0 .. p_arr.get_size - 1 loop
+      l_el := p_arr.get(i);
+      if l_el is null or l_el.is_null then
+        apex_json.write(cast(null as varchar2));
+      elsif l_el.is_object then
+        write_object(null, treat(l_el as json_object_t));
+      elsif l_el.is_array then
+        write_array(null, treat(l_el as json_array_t));
+      elsif l_el.is_string then
+        apex_json.write(p_arr.get_clob(i));
+      elsif l_el.is_number then
+        apex_json.write(p_arr.get_number(i));
+      elsif l_el.is_boolean then
+        apex_json.write(p_arr.get_boolean(i));
+      else
+        apex_json.write(cast(null as varchar2));
+      end if;
+    end loop item_loop;
+    apex_json.close_array;
+  end write_array;
+
+  procedure write_actions(
+    p_user_msg_id in number,
+    p_user        in varchar2
+  )
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'write_actions';
+    l_actions json_array_t := json_array_t();
+    l_payload json_object_t;
+    l_action  json_object_t;
+    l_el      json_element_t;
+    l_page    varchar2(255 char);
+    l_url     varchar2(4000 char);
+    l_found   pls_integer;
+    l_cutoff  timestamp := expiry_cutoff;
+  begin
+    <<action_loop>>
+    for rec in (
+      select a.id, a.seq, a.tool_code, a.payload
+        from uc_ai_chat_client_actions a
+       where a.user_msg_id = p_user_msg_id
+         and a.created_by  = p_user
+         and a.claimed_at is null
+         and a.created_at > l_cutoff
+         and exists (
+           select 1
+             from uc_ai_chat_messages m
+            where m.id = a.user_msg_id
+              and m.role = 'user'
+              and m.turn_status = 'done'
+         )
+       order by a.seq
+    ) loop
+      begin
+        l_payload := treat(json_element_t.parse(rec.payload) as json_object_t);
+        l_el := l_payload.get('args');
+        if l_el is null or not l_el.is_object then
+          raise_application_error(-20000, 'the payload has no args object');
+        end if;
+
+        l_action := json_object_t();
+        l_action.put('actionId', rec.id);
+        l_action.put('seq', rec.seq);
+        l_action.put('name', rec.tool_code);
+        l_action.put('args', treat(l_el as json_object_t));
+
+        l_el := l_payload.get('data');
+        if l_el is not null and l_el.is_array then
+          l_action.put('data', treat(l_el as json_array_t));
+        end if;
+
+        -- The url comes from the page value that validate_call accepted when the
+        -- action was built, and it is judged again here. No other text of the
+        -- model reaches it.
+        if rec.tool_code = c_tool_navigate then
+          l_page := treat(l_action.get('args') as json_object_t).get_string('page');
+          if page_problem(l_page) is not null then
+            raise_application_error(-20000, 'the page value is not a page id or alias');
+          end if;
+          -- Outside an APEX session get_url does not raise: it gives a url without
+          -- application and session ("f?p=:PAGE::::::"), which would be wrong.
+          if apex_application.g_instance is null then
+            raise_application_error(-20000, 'no APEX session, so no url');
+          end if;
+          -- The page must exist in the application, as an id or an alias. A
+          -- missing page would send the user to an error page.
+          -- @dblinter ignore(G-8110): count(*) over dual with exists is the existence probe itself
+          select count(*)
+            into l_found
+            from dual
+           where exists (
+             select 1
+               from apex_application_pages p
+              where p.application_id = apex_application.g_flow_id
+                and (to_char(p.page_id) = l_page or upper(p.page_alias) = upper(l_page))
+           );
+          if l_found = 0 then
+            raise_application_error(-20000, 'the page does not exist in the application');
+          end if;
+          l_url := apex_page.get_url(p_page => l_page);
+          if l_url is null then
+            raise_application_error(-20000, 'no url for the page');
+          end if;
+          l_action.put('url', l_url);
+        end if;
+
+        l_actions.append(l_action);
+      exception
+        when others then -- @dblinter ignore(G-5040): one action that cannot be written is left out, the fetch of the messages must not fail
+          uc_ai_logger.log_warn(
+            'A client action was left out of the fetch',
+            c_scope,
+            'action ' || rec.id || ' (' || rec.tool_code || '): ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+          );
+      end;
+    end loop action_loop;
+
+    if l_actions.get_size = 0 then
+      return;
+    end if;
+
+    apex_json.open_array('clientActions');
+    <<write_loop>>
+    for i in 0 .. l_actions.get_size - 1 loop
+      write_object(null, treat(l_actions.get(i) as json_object_t));
+    end loop write_loop;
+    apex_json.close_array;
+  exception
+    when others then -- @dblinter ignore(G-5040): a failure while the actions are read must not fail the fetch of the messages
+      uc_ai_logger.log_error(
+        'Could not write the client actions',
+        c_scope,
+        'user message ' || p_user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+  end write_actions;
+
+  function claim_action(
+    p_action_id  in number,
+    p_session_id in varchar2,
+    p_user       in varchar2
+  ) return varchar2
+  as
+    -- @dblinter ignore(G-3330) Autonomous: the claim must be committed at once, whatever the caller does
+    pragma autonomous_transaction;
+    l_rows       pls_integer;
+    l_claimed_at uc_ai_chat_client_actions.claimed_at%type;
+    l_created_at uc_ai_chat_client_actions.created_at%type;
+    l_reason     varchar2(20 char);
+    l_cutoff     timestamp := expiry_cutoff;
+  begin
+    update uc_ai_chat_client_actions a
+       set a.claimed_at = systimestamp
+     where a.id = p_action_id
+       and a.session_id = p_session_id
+       and a.created_by = p_user
+       and a.claimed_at is null
+       and a.created_at > l_cutoff
+       and exists (
+         select 1
+           from uc_ai_chat_messages m
+          where m.id = a.user_msg_id
+            and m.turn_status = 'done'
+       );
+    l_rows := sql%rowcount;
+    commit;
+
+    if l_rows > 0 then
+      return null;
+    end if;
+
+    -- Nothing changed: tell why. Only rows of this user and session are looked
+    -- at, so the answer never tells that an action of someone else exists. A turn
+    -- that is not done is answered as not_found: the status of a turn is not told.
+    begin
+      select a.claimed_at, a.created_at
+        into l_claimed_at, l_created_at
+        from uc_ai_chat_client_actions a
+       where a.id = p_action_id
+         and a.session_id = p_session_id
+         and a.created_by = p_user;
+
+      if l_claimed_at is not null then
+        l_reason := c_claim_already_claimed;
+      elsif l_created_at <= l_cutoff then
+        l_reason := c_claim_expired;
+      else
+        l_reason := c_claim_not_found;
+      end if;
+    exception
+      when no_data_found then
+        l_reason := c_claim_not_found;
+    end;
+    return l_reason;
+  end claim_action;
+
+  -- ============================================================================
   -- Registration of the built-in tools
   -- ============================================================================
 

@@ -104,6 +104,66 @@ as
   -- A second store_actions call for the same user message writes nothing and leaves
   -- the first set as it is (a turn runs once). It does not raise.
   --
+  -- THE BROWSER CONTRACT (fetch and claim)
+  -- The browser gets the actions with the normal message polling
+  -- (AI_FETCH_MESSAGES). write_actions adds the member "clientActions" to the
+  -- "turn" object, and only when ALL of these hold: the call has a cursor (it is
+  -- not the initial load), the direction is "newer", and the status of the turn
+  -- is "done". The initial load and every page of older history never get
+  -- actions. The member lists only actions that are not claimed and not older
+  -- than c_action_ttl_seconds. When there is no such action the member is ABSENT,
+  -- not an empty array: the browser treats an absent member as "nothing to do".
+  --
+  --   "turn":{"userMessageId":4711,"status":"done","clientActions":[
+  --     {"actionId":812,"seq":1,"name":"apex_refresh_region","args":{"region":"orders"}},
+  --     {"actionId":814,"seq":3,"name":"acme_show_chart","args":{"title":"Sales"},
+  --      "data":[{"month":"Jan","total":1200}]},
+  --     {"actionId":815,"seq":4,"name":"apex_navigate","args":{"page":"ORDERS"},
+  --      "url":"f?p=107:ORDERS:1234"}]}
+  --
+  -- "data" is present only when the action has rows. "url" is present only for
+  -- apex_navigate. It is built at fetch time with apex_page.get_url from the page
+  -- value that validate_call accepted, never from other text of the model. The
+  -- url is built only in a live APEX session (outside one, apex_page.get_url gives
+  -- a url without application and session instead of an error) and only for a
+  -- page that exists in the application, as page id or alias. When the url cannot
+  -- be built the action is left out and logged: the fetch does not fail and the
+  -- browser sees no action to claim. The action stays unclaimed until it expires.
+  --
+  -- The browser claims an action with the ajax method AI_CLAIM_ACTION (x02 =
+  -- session id, x03 = action id). The reply is {"claimed":true} or
+  -- {"claimed":false,"reason":<reason>}. claim_action returns the reason:
+  --
+  --   null             the caller has claimed the action: it MAY run it now
+  --   already_claimed  an earlier call claimed it (a second tab, a retry)
+  --   expired          it is older than c_action_ttl_seconds
+  --   not_found        no action of this user in this session has the id, or
+  --                    the id is no number, or the turn is not "done" (the
+  --                    package does not tell what the status of a turn is)
+  --
+  -- The claim is ONE update statement, so two calls at the same time cannot both
+  -- succeed. A claim of an action of another user or session is never told
+  -- apart from an id that does not exist. A caller that is not the owner of
+  -- the session gets the error -20002 (assert_session_owner of uc_ai_chat).
+  --
+  -- RULES FOR THE BROWSER (apex-chat)
+  --   - Act only for a userMessageId that this page sent in its own lifetime.
+  --   - Run the actions in seq order, after the answer is shown.
+  --   - Check that a handler for the action name exists BEFORE the claim. No
+  --     handler: do not claim and let the action expire.
+  --   - Claim first. Run the action only when the reply is {"claimed":true}.
+  --   - show_message: the text is plain text, never HTML.
+  --   - apex_set_item: the value is NOT cleaned here beyond the limit of 4000
+  --     characters. The browser must set it with apex.item(<name>).setValue on a
+  --     normal item, and must never render it as HTML (no innerHTML, no
+  --     apex.message with markup).
+  --   - apex_navigate: only when "url" is present and it has the same origin as
+  --     the page.
+  --   - apex_set_item and apex_refresh_region: skip the action when the item or
+  --     region is not on the page.
+  --   - A custom tool is registered in the browser by its name. Never write a
+  --     generic dispatcher like apex.item(data.item): that rebuilds run_js.
+  --
   -- REGISTRATION
   -- register_builtin_tools adds or updates the four built-in tools as client tools
   -- (tag apex_client). src/post-scripts/register_client_tools.sql calls it on every
@@ -118,8 +178,18 @@ as
   -- ============================================================================
 
   -- Seconds after the end of a turn during which the browser may still claim an
-  -- action of that turn.
+  -- action of that turn. The age is measured from created_at, with
+  -- cast(systimestamp as timestamp): created_at is a plain TIMESTAMP that holds
+  -- the clock of the database host. A comparison with systimestamp itself would
+  -- read it in the SESSION time zone, and a session in another zone than the
+  -- database (a client in Europe/Berlin, a database in GMT) would see every action
+  -- as expired, or as valid for hours too long.
   c_action_ttl_seconds constant pls_integer := 600;
+
+  -- Reasons that claim_action returns (see THE BROWSER CONTRACT).
+  c_claim_already_claimed constant varchar2(20 char) := 'already_claimed';
+  c_claim_expired         constant varchar2(20 char) := 'expired';
+  c_claim_not_found       constant varchar2(20 char) := 'not_found';
 
   -- Built-in client tools (registered by src/post-scripts/register_client_tools.sql).
   c_tool_refresh_region constant varchar2(30 char) := 'apex_refresh_region';
@@ -267,6 +337,45 @@ as
     p_policy       in clob,
     p_created_by   in varchar2
   );
+
+  /**
+   * Writes the member "clientActions" (an array) into the apex_json output that is
+   * open now. The caller has an open object (the "turn" object of
+   * AI_FETCH_MESSAGES). See THE BROWSER CONTRACT. It writes the actions of one
+   * user message that are not claimed, that are not older than
+   * c_action_ttl_seconds and whose turn has the status "done", in seq order.
+   * Nothing is written when there is no such action. It never raises. Before it
+   * writes anything it builds every element in memory: an action whose payload
+   * cannot be read, or an apex_navigate whose url cannot be built, is left out
+   * and logged.
+   *
+   * Needs a live APEX session for the url of apex_navigate: without one every
+   * apex_navigate action is left out.
+   *
+   * @param p_user_msg_id  The user row of the turn.
+   * @param p_user         The APP_USER of the caller (uc_ai_chat_client_actions.created_by).
+   */
+  procedure write_actions(
+    p_user_msg_id in number,
+    p_user        in varchar2
+  );
+
+  /**
+   * Claims one action for the browser. Autonomous transaction: the claim is
+   * committed at once and does not depend on the transaction of the caller.
+   * Does not check who owns the session: the caller (AI_CLAIM_ACTION) does.
+   *
+   * @param p_action_id   uc_ai_chat_client_actions.id.
+   * @param p_session_id  Chat session of the action.
+   * @param p_user        The APP_USER of the caller.
+   * @return Null when the call claimed the action, else the reason
+   *         (c_claim_already_claimed, c_claim_expired, c_claim_not_found).
+   */
+  function claim_action(
+    p_action_id  in number,
+    p_session_id in varchar2,
+    p_user       in varchar2
+  ) return varchar2;
 
   /**
    * Adds or updates the four built-in client tools (apex_refresh_region,

@@ -4,11 +4,13 @@ create or replace package body test_uc_ai_chat_client as
   -- @dblinter ignore(g-2160): allow initializing variables in declare in test packages
   -- @dblinter ignore(g-4395): the builder tests need exact row and action counts (500, 501, 10, 12) to hit the limits
   -- @dblinter ignore(g-3210): fixtures insert a few rows, one statement for each row is the clearest form
+  -- @dblinter ignore(g-7210): one test package for the whole uc_ai_chat_client package, its tests share the fixture helpers
 
   gc_app           constant number := 99901;
   gc_session       constant varchar2(255 char) := 'TEST_CT_SESSION';
   gc_other_session constant varchar2(255 char) := 'TEST_CT_SESSION_OTHER';
   gc_user          constant varchar2(255 char) := 'TEST_CT_USER';
+  gc_other_user    constant varchar2(255 char) := 'TEST_CT_USER_OTHER';
 
   gc_custom_tool   constant varchar2(255 char) := 'TEST_CT_CUSTOM';
   gc_server_tool   constant varchar2(255 char) := 'TEST_CT_SERVER';
@@ -18,6 +20,15 @@ create or replace package body test_uc_ai_chat_client as
   gc_policy_region constant varchar2(200 char) := '{"apex_refresh_region":["orders","Detail-1"]}';
   gc_policy_all    constant varchar2(500 char) :=
     '{"apex_navigate":["10","ORDERS"],"apex_set_item":["P1_NAME"],"apex_refresh_region":["orders"],"apex_show_message":[]}';
+
+  gc_pl_message constant varchar2(200 char) :=
+    '{"name":"apex_show_message","args":{"text":"Order 42 is closed.","type":"success"}}';
+  gc_pl_nav     constant varchar2(200 char) :=
+    '{"name":"apex_navigate","toolCallId":"c4","args":{"page":"ORDERS"}}';
+  gc_pl_nav_url constant varchar2(200 char) :=
+    '{"name":"apex_navigate","args":{"page":"http://evil.example"}}';
+  gc_pl_chart   constant varchar2(300 char) :=
+    '{"name":"TEST_CT_CUSTOM","args":{"title":"Sales"},"data":[{"month":"Jan","total":1200}]}';
 
   gc_queued   constant varchar2(100 char) := '{"status":"queued","message":"Queued."}';
   gc_rejected constant varchar2(100 char) := '{"status":"rejected","reason":"no"}';
@@ -216,10 +227,23 @@ create or replace package body test_uc_ai_chat_client as
     return uc_ai_chat_client.validate_call(uc_ai_chat_client.c_tool_navigate, p_args, p_policy);
   end nav;
 
+  -- The claim tests commit their rows (see the header of the spec). This removes
+  -- them: the actions go with the user rows (on delete cascade). Only rows of the
+  -- two test sessions are touched.
+  procedure purge_committed
+  as
+  begin
+    delete from uc_ai_chat_messages m
+     where m.session_id in (gc_session, gc_other_session)
+       and m.created_by in (gc_user, gc_other_user);
+    commit;
+  end purge_committed;
+
   procedure before_each
   as
   begin
     rollback;
+    purge_committed;
     uc_ai.clear_exec_context;
   end before_each;
 
@@ -227,6 +251,7 @@ create or replace package body test_uc_ai_chat_client as
   as
   begin
     rollback;
+    purge_committed;
     uc_ai.clear_exec_context;
   end after_each;
 
@@ -234,6 +259,7 @@ create or replace package body test_uc_ai_chat_client as
   as
   begin
     rollback;
+    purge_committed;
     uc_ai.clear_exec_context;
   end teardown;
 
@@ -1688,6 +1714,523 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(store_code(l_turn, gc_session, l_exec, gc_policy_all), 'control').to_equal(0);
     ut.expect(action_count(l_turn), 'control wrote the action').to_equal(1);
   end test_store_actions_never_raises;
+
+  -- ==========================================================================
+  -- claim_action and write_actions
+  -- The rows are COMMITTED (claim_action cannot see more) and removed by
+  -- purge_committed.
+  -- ==========================================================================
+
+  -- A committed user row of a test session
+  function committed_turn(
+    p_status  in varchar2 default 'done',
+    p_session in varchar2 default gc_session
+  ) return number
+  as
+    l_id number;
+  begin
+    l_id := make_turn(p_session, p_status, gc_policy_all);
+    commit;
+    return l_id;
+  end committed_turn;
+
+  -- A committed action. p_age_seconds backdates created_at.
+  function committed_action(
+    p_turn        in number,
+    p_seq         in number,
+    p_payload     in clob,
+    p_tool        in varchar2 default 'apex_show_message',
+    p_user        in varchar2 default gc_user,
+    p_session     in varchar2 default gc_session,
+    p_age_seconds in number   default 0
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_chat_client_actions (
+      user_msg_id, session_id, seq, tool_code, payload, created_by, created_at
+    ) values (
+      p_turn, p_session, p_seq, p_tool, p_payload, p_user,
+      systimestamp - numtodsinterval(p_age_seconds, 'second')
+    )
+    returning id into l_id;
+    commit;
+    return l_id;
+  end committed_action;
+
+  procedure backdate(
+    p_action  in number,
+    p_seconds in number
+  )
+  as
+  begin
+    update uc_ai_chat_client_actions
+       set created_at = systimestamp - numtodsinterval(p_seconds, 'second')
+     where id = p_action;
+    commit;
+  end backdate;
+
+  function is_claimed(
+    p_action in number
+  ) return boolean
+  as
+    l_claimed_at timestamp;
+  begin
+    select a.claimed_at into l_claimed_at from uc_ai_chat_client_actions a where a.id = p_action;
+    return l_claimed_at is not null;
+  end is_claimed;
+
+  -- The result of a claim as text: 'ok' for null
+  function claim(
+    p_action  in number,
+    p_session in varchar2 default gc_session,
+    p_user    in varchar2 default gc_user
+  ) return varchar2
+  as
+  begin
+    return nvl(uc_ai_chat_client.claim_action(p_action, p_session, p_user), 'ok');
+  end claim;
+
+  -- What write_actions writes into an object, as the browser would read it
+  function written(
+    p_turn in number,
+    p_user in varchar2 default gc_user
+  ) return json_object_t
+  as
+    l_out clob;
+  begin
+    apex_json.initialize_clob_output;
+    apex_json.open_object;
+    uc_ai_chat_client.write_actions(p_turn, p_user);
+    apex_json.close_object;
+    l_out := apex_json.get_clob_output;
+    apex_json.free_output;
+    return treat(json_element_t.parse(l_out) as json_object_t);
+  exception
+    when others then
+      apex_json.free_output;
+      raise;
+  end written;
+
+  -- 'id:seq:name' of every written action, comma separated, in written order.
+  -- 'absent' when the member is missing.
+  function listed(
+    p_written in json_object_t
+  ) return varchar2
+  as
+    l_arr  json_array_t;
+    l_act  json_object_t;
+    l_text varchar2(4000 char);
+  begin
+    if not p_written.has('clientActions') then
+      return 'absent';
+    end if;
+    l_arr := p_written.get_array('clientActions');
+    <<action_loop>>
+    for i in 0 .. l_arr.get_size - 1 loop
+      l_act := treat(l_arr.get(i) as json_object_t);
+      l_text := l_text || case when i > 0 then ',' end
+        || l_act.get_number('actionId') || ':' || l_act.get_number('seq') || ':' || l_act.get_string('name');
+    end loop action_loop;
+    return nvl(l_text, 'empty');
+  end listed;
+
+  procedure test_claim_once
+  as
+    l_turn   number;
+    l_action number;
+    l_other  number;
+  begin
+    l_turn   := committed_turn;
+    l_action := committed_action(l_turn, 1, gc_pl_message);
+    l_other  := committed_action(l_turn, 2, gc_pl_message);
+
+    ut.expect(claim(l_action), 'first claim').to_equal('ok');
+    ut.expect(is_claimed(l_action), 'claimed_at is set').to_be_true();
+    ut.expect(claim(l_action), 'second claim').to_equal(uc_ai_chat_client.c_claim_already_claimed);
+    ut.expect(claim(l_action), 'third claim').to_equal(uc_ai_chat_client.c_claim_already_claimed);
+    ut.expect(is_claimed(l_other), 'the other action is not touched').to_be_false();
+
+    -- the claim is committed on its own: a rollback of the caller does not undo it
+    rollback;
+    ut.expect(is_claimed(l_action), 'the claim survives a rollback of the caller').to_be_true();
+  end test_claim_once;
+
+  procedure test_claim_other_user_not_found
+  as
+    l_turn   number;
+    l_action number;
+  begin
+    l_turn   := committed_turn;
+    l_action := committed_action(l_turn, 1, gc_pl_message, p_user => gc_other_user);
+
+    ut.expect(claim(l_action, p_user => gc_user), 'claim of an action of another user')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_action), 'it stays unclaimed').to_be_false();
+
+    ut.expect(claim(l_action, p_user => gc_other_user), 'control: the owner can claim it').to_equal('ok');
+
+    -- an action that is claimed already looks the same to a stranger: not found
+    ut.expect(claim(l_action, p_user => gc_user), 'stranger after the claim of the owner')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+  end test_claim_other_user_not_found;
+
+  procedure test_claim_wrong_session_not_found
+  as
+    l_turn   number;
+    l_action number;
+  begin
+    l_turn   := committed_turn;
+    l_action := committed_action(l_turn, 1, gc_pl_message);
+
+    ut.expect(claim(l_action, p_session => gc_other_session), 'wrong session')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(l_action, p_session => null), 'no session')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_action), 'it stays unclaimed').to_be_false();
+    ut.expect(claim(l_action), 'control: the right session claims it').to_equal('ok');
+  end test_claim_wrong_session_not_found;
+
+  procedure test_claim_unknown_id_not_found
+  as
+    l_turn   number;
+    l_action number;
+  begin
+    l_turn   := committed_turn;
+    l_action := committed_action(l_turn, 1, gc_pl_message);
+
+    ut.expect(claim(l_action + 100000), 'unknown id').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(-1), 'negative id').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(uc_ai_chat_client.claim_action(null, gc_session, gc_user), 'null id')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(uc_ai_chat_client.claim_action(l_action, gc_session, null), 'no user')
+      .to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_action), 'it stays unclaimed').to_be_false();
+  end test_claim_unknown_id_not_found;
+
+  procedure test_claim_expired
+  as
+    l_turn  number;
+    l_old   number;
+    l_edge  number;
+    l_fresh number;
+    c_ttl   constant number := uc_ai_chat_client.c_action_ttl_seconds;
+  begin
+    l_turn  := committed_turn;
+    l_old   := committed_action(l_turn, 1, gc_pl_message, p_age_seconds => c_ttl + 5);
+    l_fresh := committed_action(l_turn, 2, gc_pl_message, p_age_seconds => c_ttl - 60);
+    l_edge  := committed_action(l_turn, 3, gc_pl_message);
+
+    ut.expect(claim(l_old), 'older than the time to live').to_equal(uc_ai_chat_client.c_claim_expired);
+    ut.expect(is_claimed(l_old), 'an expired action is not claimed').to_be_false();
+    ut.expect(claim(l_old), 'again').to_equal(uc_ai_chat_client.c_claim_expired);
+
+    ut.expect(claim(l_fresh), 'a minute before the end of the time to live').to_equal('ok');
+    ut.expect(claim(l_edge), 'new action').to_equal('ok');
+
+    -- an action that is old but claimed reports the claim, not the expiry
+    backdate(l_edge, c_ttl + 5);
+    ut.expect(claim(l_edge), 'claimed and old').to_equal(uc_ai_chat_client.c_claim_already_claimed);
+  end test_claim_expired;
+
+  procedure test_claim_turn_not_done
+  as
+    l_pending number;
+    l_proc    number;
+    l_error   number;
+    l_cancel  number;
+    l_done    number;
+    l_a_pend  number;
+    l_a_proc  number;
+    l_a_err   number;
+    l_a_canc  number;
+    l_a_done  number;
+  begin
+    l_pending := committed_turn('pending');
+    l_proc    := committed_turn('processing');
+    l_error   := committed_turn('error');
+    l_cancel  := committed_turn('cancelled');
+    l_done    := committed_turn('done');
+    l_a_pend  := committed_action(l_pending, 1, gc_pl_message);
+    l_a_proc  := committed_action(l_proc, 1, gc_pl_message);
+    l_a_err   := committed_action(l_error, 1, gc_pl_message);
+    l_a_canc  := committed_action(l_cancel, 1, gc_pl_message);
+    l_a_done  := committed_action(l_done, 1, gc_pl_message);
+
+    ut.expect(claim(l_a_pend), 'pending turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(l_a_proc), 'processing turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(l_a_err), 'turn with an error').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(l_a_canc), 'cancelled turn').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_a_proc), 'no claim on a turn that is not done').to_be_false();
+    ut.expect(claim(l_a_done), 'control: done turn').to_equal('ok');
+
+    -- the same action works as soon as its turn is done
+    update uc_ai_chat_messages set turn_status = 'done' where id = l_proc;
+    commit;
+    ut.expect(claim(l_a_proc), 'turn is done now').to_equal('ok');
+  end test_claim_turn_not_done;
+
+  procedure test_claim_leaves_other_actions
+  as
+    l_turn  number;
+    l_turn2 number;
+    l_a1    number;
+    l_a2    number;
+    l_a3    number;
+    l_b1    number;
+    l_other number;
+  begin
+    l_turn  := committed_turn;
+    l_turn2 := committed_turn;
+    l_a1    := committed_action(l_turn, 1, gc_pl_message);
+    l_a2    := committed_action(l_turn, 2, gc_pl_message);
+    l_a3    := committed_action(l_turn, 3, gc_pl_message);
+    l_b1    := committed_action(l_turn2, 1, gc_pl_message);
+    l_other := committed_action(l_turn2, 2, gc_pl_message, p_user => gc_other_user);
+
+    ut.expect(claim(l_a2), 'claim the middle one').to_equal('ok');
+    ut.expect(is_claimed(l_a1), 'seq 1').to_be_false();
+    ut.expect(is_claimed(l_a3), 'seq 3').to_be_false();
+    ut.expect(is_claimed(l_b1), 'other turn').to_be_false();
+    ut.expect(is_claimed(l_other), 'action of another user').to_be_false();
+    ut.expect(is_claimed(l_a2), 'the claimed one').to_be_true();
+  end test_claim_leaves_other_actions;
+
+  procedure test_write_actions_only_unclaimed
+  as
+    l_turn  number;
+    l_a1    number;
+    l_a2    number;
+    l_a3    number;
+    l_out   json_object_t;
+    l_arr   json_array_t;
+    l_chart json_object_t;
+  begin
+    l_turn := committed_turn;
+    -- inserted out of order: the output is ordered by seq
+    l_a3 := committed_action(l_turn, 3, gc_pl_chart, 'TEST_CT_CUSTOM');
+    l_a1 := committed_action(l_turn, 1, gc_pl_message);
+    l_a2 := committed_action(l_turn, 2, gc_pl_message);
+
+    ut.expect(listed(written(l_turn)), 'all three, by seq')
+      .to_equal(l_a1 || ':1:apex_show_message,' || l_a2 || ':2:apex_show_message,' || l_a3 || ':3:TEST_CT_CUSTOM');
+
+    ut.expect(claim(l_a2), 'claim the middle one').to_equal('ok');
+    l_out := written(l_turn);
+    ut.expect(listed(l_out), 'the claimed one is gone')
+      .to_equal(l_a1 || ':1:apex_show_message,' || l_a3 || ':3:TEST_CT_CUSTOM');
+
+    -- the keys of the contract: actionId, seq, name, args, and data only when present
+    l_arr := l_out.get_array('clientActions');
+    ut.expect(norm(treat(l_arr.get(0) as json_object_t).to_clob), 'action without data')
+      .to_equal(norm('{"actionId":' || l_a1 || ',"seq":1,"name":"apex_show_message","args":{"text":"Order 42 is closed.","type":"success"}}'));
+    l_chart := treat(l_arr.get(1) as json_object_t);
+    ut.expect(norm(l_chart.to_clob), 'action with data')
+      .to_equal(norm('{"actionId":' || l_a3 || ',"seq":3,"name":"TEST_CT_CUSTOM","args":{"title":"Sales"},"data":[{"month":"Jan","total":1200}]}'));
+
+    ut.expect(claim(l_a1), 'claim the first').to_equal('ok');
+    ut.expect(claim(l_a3), 'claim the last').to_equal('ok');
+    ut.expect(listed(written(l_turn)), 'all claimed: absent').to_equal('absent');
+  end test_write_actions_only_unclaimed;
+
+  procedure test_write_actions_omits_expired
+  as
+    l_turn  number;
+    l_old   number;
+    l_fresh number;
+    c_ttl   constant number := uc_ai_chat_client.c_action_ttl_seconds;
+  begin
+    l_turn  := committed_turn;
+    l_old   := committed_action(l_turn, 1, gc_pl_message, p_age_seconds => c_ttl + 5);
+    l_fresh := committed_action(l_turn, 2, gc_pl_message, p_age_seconds => c_ttl - 60);
+
+    ut.expect(listed(written(l_turn)), 'only the fresh one')
+      .to_equal(l_fresh || ':2:apex_show_message');
+
+    backdate(l_fresh, c_ttl + 5);
+    ut.expect(listed(written(l_turn)), 'all expired: absent').to_equal('absent');
+    ut.expect(is_claimed(l_old), 'write_actions claims nothing').to_be_false();
+  end test_write_actions_omits_expired;
+
+  procedure test_write_actions_absent_when_none
+  as
+    l_none   number;
+    l_proc   number;
+    l_done   number;
+    l_unused number;
+    l_other  number;
+    l_out    json_object_t;
+  begin
+    l_none := committed_turn;
+    ut.expect(listed(written(l_none)), 'turn without actions').to_equal('absent');
+    l_out := written(l_none);
+    ut.expect(l_out.get_size, 'the object stays empty: no empty array').to_equal(0);
+
+    l_proc   := committed_turn('processing');
+    l_unused := committed_action(l_proc, 1, gc_pl_message);
+    ut.expect(listed(written(l_proc)), 'turn that is not done').to_equal('absent');
+
+    l_done  := committed_turn;
+    l_other := committed_action(l_done, 1, gc_pl_message, p_user => gc_other_user);
+    ut.expect(listed(written(l_done)), 'action of another user').to_equal('absent');
+    ut.expect(listed(written(l_done, gc_other_user)), 'control: the other user sees it')
+      .to_equal(l_other || ':1:apex_show_message');
+    ut.expect(listed(written(null)), 'no user message').to_equal('absent');
+    ut.expect(is_claimed(l_unused), 'write_actions claims nothing').to_be_false();
+  end test_write_actions_absent_when_none;
+
+  procedure test_write_actions_shape
+  as
+    l_turn    number;
+    l_action  number;
+    l_payload json_object_t := json_object_t();
+    l_args    json_object_t := json_object_t();
+    l_nested  json_object_t := json_object_t();
+    l_list    json_array_t  := json_array_t();
+    l_row     json_object_t := json_object_t();
+    l_data    json_array_t  := json_array_t();
+    l_big     clob;
+    l_act     json_object_t;
+    l_got     json_object_t;
+  begin
+    l_big := to_clob(rpad('x', 20000, 'x')) || rpad('x', 20000, 'x');
+
+    l_nested.put('flag', true);
+    l_nested.put_null('nothing');
+    l_nested.put('n', 12.5);
+    l_list := json_array_t.parse('["a",2,true,null,{"k":"v"}]');
+    l_args.put('text', l_big);
+    l_args.put('nested', l_nested);
+    l_args.put('list', l_list);
+    l_args.put('quote', 'say "hi" \ and <b>bold</b>' || chr(10) || 'line two');
+    l_row.put('month', 'Jan');
+    l_row.put('total', 1200);
+    l_row.put_null('note');
+    l_data.append(l_row);
+    l_payload.put('name', 'TEST_CT_CUSTOM');
+    l_payload.put('args', l_args);
+    l_payload.put('data', l_data);
+
+    l_turn   := committed_turn;
+    l_action := committed_action(l_turn, 1, l_payload.to_clob, 'TEST_CT_CUSTOM');
+
+    l_act := treat(written(l_turn).get_array('clientActions').get(0) as json_object_t);
+    ut.expect(l_act.get_number('actionId'), 'actionId').to_equal(l_action);
+    ut.expect(l_act.get_string('name'), 'name').to_equal('TEST_CT_CUSTOM');
+    l_got := l_act.get_object('args');
+    ut.expect(length(l_got.get_clob('text')), 'text over 32 KB is complete').to_equal(40000);
+    ut.expect(norm(l_got.get_object('nested').to_clob), 'nested object')
+      .to_equal(norm('{"flag":true,"nothing":null,"n":12.5}'));
+    ut.expect(norm(l_got.get_array('list').to_clob), 'array of mixed values')
+      .to_equal(norm('["a",2,true,null,{"k":"v"}]'));
+    ut.expect(l_got.get_string('quote'), 'quotes, backslash, markup and line break survive as text')
+      .to_equal('say "hi" \ and <b>bold</b>' || chr(10) || 'line two');
+    ut.expect(norm(l_act.get_array('data').to_clob), 'data rows with a null cell')
+      .to_equal(norm('[{"month":"Jan","total":1200,"note":null}]'));
+  end test_write_actions_shape;
+
+  procedure test_write_actions_navigate_without_url
+  as
+    l_turn number;
+    l_msg  number;
+    l_nav  number;
+    l_url  number;
+  begin
+    -- Without an APEX session apex_page.get_url does not raise, it gives a url
+    -- without application and session ("f?p=:ORDERS::::::"). write_actions leaves
+    -- the navigation out then. A page value that is no page id or alias is left
+    -- out in every context (see test_write_actions_navigate_url).
+    if apex_application.g_instance is not null then
+      ut.expect(true, 'skipped: an APEX session is active').to_be_true();
+      return;
+    end if;
+
+    l_turn := committed_turn;
+    l_msg  := committed_action(l_turn, 1, gc_pl_message);
+    l_nav  := committed_action(l_turn, 2, gc_pl_nav, 'apex_navigate');
+    l_url  := committed_action(l_turn, 3, gc_pl_nav_url, 'apex_navigate');
+
+    ut.expect(listed(written(l_turn)), 'the navigations are left out, the message stays')
+      .to_equal(l_msg || ':1:apex_show_message');
+    ut.expect(is_claimed(l_nav) or is_claimed(l_url), 'a left out action is not claimed by the fetch').to_be_false();
+  end test_write_actions_navigate_without_url;
+
+  procedure test_write_actions_navigate_url
+  as
+    l_turn    number;
+    l_msg     number;
+    l_nav     number;
+    l_url_row number;
+    l_created boolean := false;
+    l_out     json_object_t;
+    l_arr     json_array_t;
+    l_listed  varchar2(4000 char);
+    l_url     varchar2(4000 char);
+    l_failed  varchar2(4000 char);
+    l_page    number;
+    l_session number;
+    l_missing number;
+  begin
+    if apex_application.g_instance is not null then
+      ut.expect(true, 'skipped: an APEX session is already active').to_be_true();
+      return;
+    end if;
+
+    begin
+      uc_ai_agent_exec_api.create_apex_session_if_needed;
+      l_created := apex_application.g_instance is not null;
+    exception
+      when others then -- @dblinter ignore(G-5040): no application or no rights: the test is skipped, not failed
+        l_created := false;
+    end;
+    if not l_created then
+      ut.expect(true, 'skipped: no APEX session could be created').to_be_true();
+      return;
+    end if;
+
+    begin
+      l_session := apex_application.g_instance;
+      -- a page that exists in the application of the session
+      select min(p.page_id)
+        into l_page
+        from apex_application_pages p
+       where p.application_id = apex_application.g_flow_id
+         and p.page_id > 0;
+
+      l_turn    := committed_turn;
+      l_msg     := committed_action(l_turn, 1, gc_pl_message);
+      l_nav     := committed_action(l_turn, 2, '{"name":"apex_navigate","args":{"page":"' || l_page || '"}}', 'apex_navigate');
+      -- never a url, whatever the policy says: judged again at fetch time
+      l_url_row := committed_action(l_turn, 3, gc_pl_nav_url, 'apex_navigate');
+      -- a page value that fits the pattern but is no page of the application
+      l_missing := committed_action(l_turn, 4, '{"name":"apex_navigate","args":{"page":"NO_SUCH_PAGE_XYZ"}}', 'apex_navigate');
+
+      l_out    := written(l_turn);
+      l_listed := listed(l_out);
+      l_arr    := l_out.get_array('clientActions');
+      l_url    := treat(l_arr.get(l_arr.get_size - 1) as json_object_t).get_string('url');
+      l_failed := case when treat(l_arr.get(0) as json_object_t).has('url') then 'url on the message' end;
+    exception
+      when others then -- @dblinter ignore(G-5040): the session is ended first, then the error is reported
+        l_failed := 'raised ' || sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace;
+    end;
+
+    begin
+      apex_session.delete_session;
+    exception
+      when others then -- @dblinter ignore(G-5040): a session that cannot be ended must not hide the test result
+        sys.dbms_output.put_line('test_write_actions_navigate_url: the APEX session could not be deleted: ' || sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace);
+    end;
+
+    ut.expect(l_failed, 'no error').to_be_null();
+    ut.expect(l_listed, 'message and the valid navigation, not the URL value')
+      .to_equal(l_msg || ':1:apex_show_message,' || l_nav || ':2:apex_navigate');
+    ut.expect(l_url, 'url of the page').to_be_not_null();
+    ut.expect(instr(l_url, to_char(l_session)) > 0, 'the url holds the session: ' || l_url).to_be_true();
+    ut.expect(instr(l_url, 'evil') = 0, 'no model text besides the page').to_be_true();
+    ut.expect(instr(l_url, 'f?p=:') = 0, 'a url with application and session: ' || l_url).to_be_true();
+    ut.expect(l_url_row is not null and l_missing is not null, 'fixture').to_be_true();
+  end test_write_actions_navigate_url;
 
 end test_uc_ai_chat_client;
 /

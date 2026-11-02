@@ -1612,6 +1612,10 @@ end;]';
     l_new_msg_id    number;
     l_updated       boolean;
 
+    -- AI_CLAIM_ACTION
+    l_action_id     number;
+    l_claim_reason  varchar2(20 char);
+
     -- Latest user row of a session, used for the turn status / orphan sweep
     l_turn_msg_id   number;
     l_turn_status   uc_ai_chat_messages.turn_status%type;
@@ -2211,6 +2215,20 @@ end;]';
             apex_json.write('contextConflict', true);
           end if;
         end if;
+        -- Client actions of the finished turn (see uc_ai_chat_client). Only a poll
+        -- with a cursor and direction 'newer' on a turn that is 'done': the initial
+        -- load (no cursor) and the pages of older history never get actions, so a
+        -- page that is only opened or scrolled cannot run an action of an old turn.
+        -- The status is the real column value: a legacy NULL status has no actions.
+        if l_last_msg_id is not null
+           and l_direction = 'newer'
+           and l_turn_status = 'done'
+        then
+          uc_ai_chat_client.write_actions(
+            p_user_msg_id => l_turn_msg_id,
+            p_user        => l_curr_user
+          );
+        end if;
         apex_json.close_object;
       end if;
 
@@ -2409,6 +2427,39 @@ end;]';
 
         apex_json.close_object;
       end if;
+
+    -- ========================================================================
+    -- AI_CLAIM_ACTION (the browser claims one client action before it runs it.
+    -- x02 = session id, x03 = action id. The user is the APP_USER of the request,
+    -- never a parameter. Reply: {"claimed":true} or {"claimed":false,"reason":
+    -- "already_claimed" | "expired" | "not_found"}.)
+    -- ========================================================================
+    when 'AI_CLAIM_ACTION' then
+      l_session_id := apex_application.g_x02;
+
+      -- Authorization: only the session owner may claim an action of it
+      assert_session_owner(p_session_id => l_session_id, p_user => l_curr_user);
+
+      -- Not a whole number: the same answer as an unknown id
+      if regexp_like(apex_application.g_x03, '^[0-9]{1,18}$') then
+        l_action_id := to_number(apex_application.g_x03);
+        l_claim_reason := uc_ai_chat_client.claim_action(
+          p_action_id  => l_action_id,
+          p_session_id => l_session_id,
+          p_user       => l_curr_user
+        );
+      else
+        l_claim_reason := uc_ai_chat_client.c_claim_not_found;
+      end if;
+
+      apex_json.open_object;
+      if l_claim_reason is null then
+        apex_json.write('claimed', true);
+      else
+        apex_json.write('claimed', false);
+        apex_json.write('reason', l_claim_reason);
+      end if;
+      apex_json.close_object;
 
     -- ========================================================================
     -- AI_CANCEL (cooperative: mark the turn cancelled; the job checks before it
