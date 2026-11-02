@@ -901,5 +901,67 @@ exception
     return l_calls;
   end executed_calls;
 
+
+  function pending_approvals(
+    p_session_id in varchar2
+  , p_user       in varchar2
+  , p_approver   in varchar2 default null
+  ) return json_array_t
+  as
+    l_scope   uc_ai_logger.scope := gc_scope_prefix || 'pending_approvals';
+    l_list    json_array_t := json_array_t();
+    l_item    json_object_t;
+    l_now     timestamp;
+    l_offset  varchar2(10 char);
+  begin
+    if p_session_id is null or p_user is null then
+      return l_list;
+    end if;
+
+    l_now := now_ts;
+    -- the stored timestamps hold the wall clock of the database host
+    l_offset := to_char(systimestamp, 'TZH:TZM');
+
+    <<row_loop>>
+    for rec in (
+      select a.id
+           , a.tool_code
+           , t.description as tool_description
+           , a.arguments
+           , to_char(a.created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_offset as created_at
+           , to_char(a.expires_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_offset as expires_at
+        from uc_ai_tool_approvals a
+        left join uc_ai_tools t
+          on t.code = a.tool_code
+       where a.session_id  = p_session_id
+         and a.acting_user = p_user
+         and a.status      = 'pending'
+         and a.expires_at  > l_now
+         and (p_approver is null or a.approver = p_approver)
+       order by a.id
+    ) loop
+      l_item := json_object_t();
+      l_item.put('approvalId', rec.id);
+      l_item.put('toolCode', rec.tool_code);
+      if rec.tool_description is not null then
+        l_item.put('toolDescription', rec.tool_description);
+      end if;
+      l_item.put('arguments', rec.arguments);
+      l_item.put('createdAt', rec.created_at);
+      l_item.put('expiresAt', rec.expires_at);
+      l_list.append(l_item);
+    end loop row_loop;
+
+    return l_list;
+  exception
+    when others then -- @dblinter ignore(G-5040): no card is the safe answer, the fetch of the messages must not fail
+      uc_ai_logger.log_error(
+        'Could not read the pending approvals'
+      , l_scope
+      , sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+      return json_array_t();
+  end pending_approvals;
+
 end uc_ai_tool_approval;
 /

@@ -199,6 +199,76 @@ as
   --   - A custom tool is registered in the browser by its name. Never write a
   --     generic dispatcher like apex.item(data.item): that rebuilds run_js.
   --
+  -- THE BROWSER CONTRACT FOR APPROVALS (tool approval, see uc_ai_tool_approval)
+  -- A tool call that needs the approval of the user does not run. The model tells
+  -- the user that it waits, and the turn ends. The browser shows the request as a
+  -- card and sends the decision. The decision starts a NEW turn (the resume turn)
+  -- that runs the call and hands the real result to the model.
+  --
+  -- 1. The requests. AI_FETCH_MESSAGES adds the member "approvals" at the TOP LEVEL
+  --    of the response, next to "turn" (not inside it). write_approvals writes it.
+  --    It is written on the initial load (no cursor) and on every poll with the
+  --    direction "newer", the live end of the conversation. A page of older history
+  --    never gets it. The member lists only requests that are pending and not
+  --    expired, of THIS session and THIS user (uc_ai_tool_approval.
+  --    pending_approvals, approver "uc_ai_chat" only). When there is none, the
+  --    member is ABSENT, not an empty array. A request that the user decides, or
+  --    that expires, is gone from the next fetch.
+  --
+  --      "approvals":[{"approvalId":17,
+  --                    "toolCode":"send_invoice",
+  --                    "toolDescription":"Sends the invoice of an order by mail.",
+  --                    "arguments":"{\"invoice_id\":42}",
+  --                    "createdAt":"2026-11-02T10:15:00+00:00",
+  --                    "expiresAt":"2026-11-02T11:15:00+00:00"}]
+  --
+  --    "toolDescription" is the text of the developer (uc_ai_tools.description) at
+  --    the time of the fetch. It is absent when the tool has none. "arguments" is a
+  --    STRING: the frozen arguments exactly as the model sent them. The two times
+  --    are ISO 8601 with the UTC offset of the database host (like "messageDate").
+  --
+  -- 2. The user row of a resume turn. In the message list, the user row of a resume
+  --    turn has the member "approvalId" (the request that started the turn). The
+  --    member is absent on every other row.
+  --
+  -- 3. The decision. The ajax methods AI_APPROVE and AI_DENY (x02 = session id,
+  --    x03 = approval id). The user is the APP_USER of the request, never a
+  --    parameter: nothing but the two ids comes from the browser.
+  --
+  --      {"decided":true,"decision":"approved","userMessageId":4712,"turnStatus":"pending"}
+  --      {"decided":true,"decision":"denied","userMessageId":4712,"turnStatus":"pending"}
+  --      {"decided":true,"decision":"approved","turnStatus":"error"}
+  --      {"decided":false,"reason":"not_found" | "already_decided" | "expired" | "turn_running"}
+  --
+  --    "decided":true with "userMessageId": the decision is stored and the resume
+  --    turn is queued. The browser polls like after AI_SEND_MESSAGE. The text of
+  --    the user row is fixed ("I approved call #17 of tool send_invoice. ..."), the
+  --    browser shows it as the message of the user.
+  --    "decided":true with "turnStatus":"error" and no userMessageId: the decision
+  --    is stored, but the resume turn could not be queued. The next turn of the
+  --    session applies the decision anyway (the call runs in that turn, when it was
+  --    approved). The browser should say so and let the user send a message.
+  --    "decided":false: nothing changed. not_found: no request of this user in this
+  --    session has the id (also a request of somebody else, an id that is no number,
+  --    a session without messages). already_decided: a decision exists already.
+  --    expired: the request is older than uc_ai_tool_approval.c_ttl_minutes.
+  --    turn_running: the newest turn of the session is still pending or processing.
+  --    The request stays pending: the user can decide when the turn is done. A user
+  --    who is not the owner of the session gets the error -20002. A region that
+  --    is configured for another agent than the one of the session gets -20005
+  --    (the same check as AI_SEND_MESSAGE).
+  --
+  -- RULES FOR THE BROWSER (approvals)
+  --   - Show the card from toolCode, toolDescription and the RAW text of
+  --     "arguments", as plain text (never HTML, never parsed into friendly words).
+  --     Never show text of the model in the card: it can be wrong or hostile.
+  --   - Disable the approve and deny buttons while a turn runs (turn status pending
+  --     or processing). The server refuses with turn_running anyway.
+  --   - Send only the session id and the approval id. A card for an id that the
+  --     fetch no longer returns is removed.
+  --   - After a reply with "userMessageId", poll for that turn. Client actions of
+  --     the resume turn belong to that user message and follow the rules above.
+  --
   -- REGISTRATION
   -- register_builtin_tools adds or updates the four built-in tools as client tools
   -- (tag apex_client). src/post-scripts/register_client_tools.sql calls it on every
@@ -211,6 +281,12 @@ as
   --         added). Widgets use -20901, agents -20011 to -20023, core -20301 to
   --         -20305.
   -- ============================================================================
+
+  -- The approver that the chat passes to a run (p_approver of execute_agent). A run
+  -- of the chat has somebody who can ask the user, so a tool that needs approval
+  -- is frozen and waits. Rows of another approver are not shown to the browser and
+  -- AI_APPROVE does not decide them.
+  c_approver constant varchar2(30 char) := 'uc_ai_chat';
 
   -- Seconds after the end of a turn during which the browser may still claim an
   -- action of that turn. The age is measured from created_at, with
@@ -356,7 +432,11 @@ as
 
   /**
    * Builds the actions of a turn and stores them in uc_ai_chat_client_actions,
-   * with seq 1 to n in the order of build_action_list. Does not commit: the caller
+   * with seq 1 to n in the order of build_action_list. The calls of the turn are the
+   * calls that an approval resumed in this turn (uc_ai_tool_approval.executed_calls,
+   * first: they ran before the model call) followed by the calls of the message log
+   * (uc_ai_chat_widgets.turn_tool_calls). The rules of build_action_list apply to
+   * both, so a resumed call becomes an action only when its output says "queued". Does not commit: the caller
    * commits with the rest of the turn, or rolls back. Never raises: an error is
    * logged and the rows of this call are removed again. Does nothing when
    * p_policy or p_execution_id is null, or when the user message has actions
@@ -396,6 +476,23 @@ as
   procedure write_actions(
     p_user_msg_id in number,
     p_user        in varchar2
+  );
+
+  /**
+   * Writes the member "approvals" (an array) into the apex_json output that is
+   * open now: the pending, unexpired requests of this session and user, see THE
+   * BROWSER CONTRACT FOR APPROVALS. The caller has an open object (the response of
+   * AI_FETCH_MESSAGES) and calls this at its top level. Nothing is written when
+   * there is no request. It never raises. The elements are built in memory before
+   * the first apex_json call, and anything that is open after a write error is
+   * closed again, so the response stays valid JSON.
+   *
+   * @param p_session_id  Chat session.
+   * @param p_user        The APP_USER of the caller.
+   */
+  procedure write_approvals(
+    p_session_id in varchar2,
+    p_user       in varchar2
   );
 
   /**

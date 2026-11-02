@@ -1064,6 +1064,8 @@ create or replace package body uc_ai_chat_client as
   as
     c_scope constant varchar2(61 char) := c_scope_prefix || 'store_actions';
     l_found   pls_integer;
+    l_calls   json_array_t;
+    l_turn_calls json_array_t;
     l_actions json_array_t;
     l_action  json_object_t;
     l_call_id uc_ai_chat_client_actions.tool_call_id%type;
@@ -1091,7 +1093,17 @@ create or replace package body uc_ai_chat_client as
       return;
     end if;
 
-    l_actions := build_action_list(uc_ai_chat_widgets.turn_tool_calls(p_execution_id), p_policy);
+    -- The calls of the turn. A call that an approval resumed in THIS turn ran
+    -- before the model call (the history patch), so it comes first. Its row is in
+    -- uc_ai_tool_approvals, not in the message log of the turn.
+    l_calls := uc_ai_tool_approval.executed_calls(p_execution_id);
+    l_turn_calls := uc_ai_chat_widgets.turn_tool_calls(p_execution_id);
+    <<turn_call_loop>>
+    for i in 0 .. l_turn_calls.get_size - 1 loop
+      l_calls.append(l_turn_calls.get(i));
+    end loop turn_call_loop;
+
+    l_actions := build_action_list(l_calls, p_policy);
 
     <<action_loop>>
     for i in 0 .. l_actions.get_size - 1 loop
@@ -1363,6 +1375,60 @@ create or replace package body uc_ai_chat_client as
         'user message ' || p_user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
       );
   end write_actions;
+
+  procedure write_approvals(
+    p_session_id in varchar2,
+    p_user       in varchar2
+  )
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'write_approvals';
+    l_approvals json_array_t;
+    l_open      varchar2(4000 char);
+  begin
+    -- Built completely in memory before the first apex_json call, like the actions.
+    -- pending_approvals never raises.
+    l_approvals := uc_ai_tool_approval.pending_approvals(
+                     p_session_id => p_session_id,
+                     p_user       => p_user,
+                     p_approver   => c_approver
+                   );
+
+    if l_approvals is null or l_approvals.get_size = 0 then
+      return;
+    end if;
+
+    apex_json.open_array('approvals');
+    begin
+      <<write_loop>>
+      for i in 0 .. l_approvals.get_size - 1 loop
+        l_open := null;
+        write_object(null, treat(l_approvals.get(i) as json_object_t), l_open);
+      end loop write_loop;
+    exception
+      when others then -- @dblinter ignore(G-5040): everything that is open is closed below, the response stays valid JSON
+        uc_ai_logger.log_error(
+          'Could not write the pending approvals',
+          c_scope,
+          'session ' || p_session_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+        );
+        <<close_loop>>
+        for k in reverse 1 .. nvl(length(l_open), 0) loop
+          if substr(l_open, k, 1) = 'o' then
+            apex_json.close_object;
+          else
+            apex_json.close_array;
+          end if;
+        end loop close_loop;
+    end;
+    apex_json.close_array;
+  exception
+    when others then -- @dblinter ignore(G-5040): a failure must not fail the fetch of the messages. The array is open only inside the block above, which closes it
+      uc_ai_logger.log_error(
+        'Could not write the pending approvals',
+        c_scope,
+        'session ' || p_session_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+  end write_approvals;
 
   function claim_action(
     p_action_id  in number,

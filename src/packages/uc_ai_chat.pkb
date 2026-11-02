@@ -1150,6 +1150,7 @@ end;]';
     p_run_context       in  clob,
     p_widgets           in  varchar2,
     p_client_tools      in  clob,
+    p_approval_id       in  number,
     p_created_by        in  varchar2,
     po_user_msg_id      out number
   )
@@ -1166,6 +1167,7 @@ end;]';
       run_context,
       widgets,
       client_tools,
+      approval_id,
       turn_status,
       created_by
     ) values (
@@ -1175,6 +1177,7 @@ end;]';
       p_run_context,
       p_widgets,
       p_client_tools,
+      p_approval_id,
       'pending',
       p_created_by
     ) returning id into po_user_msg_id;
@@ -1205,6 +1208,53 @@ end;]';
   end submit_agent_job;
 
   -- ============================================================================
+  -- Helper: close the request of a resume turn that nothing ran (see
+  -- uc_ai_tool_approval.close_unresumed). It must never raise and never break the
+  -- turn, so a failure is only logged.
+  -- ============================================================================
+  procedure close_approval(
+    p_approval_id  in number,
+    p_execution_id in number
+  )
+  is
+  begin
+    if p_approval_id is null then
+      return;
+    end if;
+    uc_ai_tool_approval.close_unresumed(
+      p_approval_id  => p_approval_id,
+      p_execution_id => p_execution_id
+    );
+  exception
+    when others then -- @dblinter ignore(G-5040): closing the request must never fail or change the turn, a row that stays open is failed by the next apply_decisions
+      apex_debug.error(
+        '%s | close_unresumed failed for approval %s: %s - %s',
+        c_scope, p_approval_id, sqlerrm, sys.dbms_utility.format_error_backtrace
+      );
+  end close_approval;
+
+  -- ============================================================================
+  -- Helper: the newest top level execution of a session, or null. Used by the error
+  -- path of the job when execute_agent raised and gave no execution id.
+  -- ============================================================================
+  function newest_execution(
+    p_session_id in varchar2
+  ) return number
+  is
+    l_exec_id number;
+  begin
+    select max(e.id)
+      into l_exec_id
+      from uc_ai_agent_executions e
+     where e.session_id = p_session_id
+       and e.parent_execution_id is null;
+    return l_exec_id;
+  exception
+    when others then -- @dblinter ignore(G-5040): the id is only a hint for closing a request, no id is a valid answer
+      return null;
+  end newest_execution;
+
+  -- ============================================================================
   -- Background job: execute AI agent and store response messages
   -- ============================================================================
   procedure execute_agent_job(
@@ -1220,6 +1270,7 @@ end;]';
     l_run_context_str  clob;
     l_widgets          varchar2(200 char);
     l_client_tools     clob;
+    l_approval_id      number;
     l_parts            clob;
     l_created_by       varchar2(255 char);
     l_is_follow_up     boolean := false;
@@ -1242,8 +1293,8 @@ end;]';
     l_hook_ctx_stmt    varchar2(200 char) := 'begin uc_ai_chat_hook.set_chat_context(:1, :2, :3); end;';
   begin
     -- Read request data from the user message row
-    select session_id, agent_code, agent_version, agent_request_params, content, session_init_code, run_context, widgets, client_tools, created_by
-      into l_session_id, l_agent_code, l_agent_version, l_input_params_str, l_message_text, l_session_init_code, l_run_context_str, l_widgets, l_client_tools, l_created_by
+    select session_id, agent_code, agent_version, agent_request_params, content, session_init_code, run_context, widgets, client_tools, approval_id, created_by
+      into l_session_id, l_agent_code, l_agent_version, l_input_params_str, l_message_text, l_session_init_code, l_run_context_str, l_widgets, l_client_tools, l_approval_id, l_created_by
       from uc_ai_chat_messages
      where id = p_user_msg_id;
 
@@ -1334,7 +1385,9 @@ end;]';
         p_agent_version     => l_agent_version,
         p_follow_up_message => l_message_text,
         p_session_id        => l_session_id,
-        p_run_context       => l_run_context
+        p_run_context       => l_run_context,
+        p_acting_user       => l_created_by,
+        p_approver          => uc_ai_chat_client.c_approver
       );
     else
       -- Initial call: pass input parameters. The WIDGET PROTOCOL goes on the first
@@ -1348,7 +1401,9 @@ end;]';
         p_input_parameters => l_input_params,
         p_session_id       => l_session_id,
         p_run_context      => l_run_context,
-        p_prompt_addendum  => uc_ai_chat_widgets.get_protocol(l_widgets)
+        p_prompt_addendum  => uc_ai_chat_widgets.get_protocol(l_widgets),
+        p_acting_user      => l_created_by,
+        p_approver         => uc_ai_chat_client.c_approver
       );
     end if;
 
@@ -1461,6 +1516,10 @@ end;]';
 
     commit;
 
+    -- The request of a resume turn: close it when nothing ran it. After the commit,
+    -- because close_unresumed skips a row that this transaction holds locked.
+    close_approval(l_approval_id, l_exec_id);
+
     -- Finish the turn. If it was cancelled mid-run the claim guard fails; keep
     -- the 'cancelled' status but still record the execution id. Results stay
     -- persisted (the core conversation history contains them regardless, so
@@ -1500,6 +1559,17 @@ end;]';
       -- error handler can never persist a half-written answer alongside the
       -- generic error message.
       rollback;
+
+      -- The request of a resume turn: the rollback removed what the turn settled,
+      -- so a call that was claimed is still "running". Close it now. The id of the
+      -- execution is not known when execute_agent raised: take the newest top level
+      -- execution of the session.
+      if l_approval_id is not null then
+        if l_exec_id is null then
+          l_exec_id := newest_execution(l_session_id);
+        end if;
+        close_approval(l_approval_id, l_exec_id);
+      end if;
 
       -- Clear provisional progress rows (committed by the hook) in their own
       -- transaction.
@@ -1557,6 +1627,264 @@ end;]';
         end;
       end if;
   end execute_agent_job;
+
+  -- ============================================================================
+  -- Resume turn of a tool approval
+  -- ============================================================================
+  function parse_approval_id(
+    p_text in varchar2
+  ) return number
+  is
+  begin
+    -- translate, not a regular expression: "$" also matches before a final line break
+    if p_text is not null
+       and length(p_text) <= 18
+       and translate(p_text, 'x0123456789', 'x') is null
+    then
+      return to_number(p_text);
+    end if;
+    return null;
+  end parse_approval_id;
+
+  function resume_message(
+    p_approve     in boolean,
+    p_approval_id in number,
+    p_tool_code   in varchar2
+  ) return varchar2
+  is
+  begin
+    if coalesce(p_approve, false) then
+      return 'I approved call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
+        || '. Its real result is now in that call''s tool result. Continue.';
+    end if;
+    return 'I declined call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
+      || '. Do not run it again unless I ask.';
+  end resume_message;
+
+  procedure read_resume_source(
+    p_session_id in  varchar2,
+    p_user       in  varchar2,
+    po_source    out nocopy t_resume_source,
+    po_reason    out varchar2
+  )
+  is
+    l_status uc_ai_chat_messages.turn_status%type;
+    l_owner  uc_ai_chat_messages.created_by%type;
+  begin
+    -- The newest user row of the SESSION decides: a turn that still runs blocks the
+    -- resume, and its values are the ones the next turn must continue with.
+    select id, turn_status, created_by, agent_code, agent_version, agent_request_params,
+           session_init_code, run_context, widgets
+      into po_source.user_msg_id, l_status, l_owner, po_source.agent_code, po_source.agent_version,
+           po_source.input_params, po_source.session_init_code, po_source.run_context, po_source.widgets
+      from (
+        select id, turn_status, created_by, agent_code, agent_version, agent_request_params,
+               session_init_code, run_context, widgets
+          from uc_ai_chat_messages
+         where session_id = p_session_id
+           and role = 'user'
+         order by id desc
+      )
+     where rownum = 1;
+
+    if l_owner is null or p_user is null or l_owner != p_user then
+      po_source := null;
+      po_reason := 'not_found';
+    elsif l_status in ('pending', 'processing') then
+      po_source := null;
+      po_reason := 'turn_running';
+    else
+      po_reason := null;
+    end if;
+  exception
+    when no_data_found then
+      po_source := null;
+      po_reason := 'not_found';
+  end read_resume_source;
+
+  procedure resume_after_decision(
+    p_session_id        in  varchar2,
+    p_approval_text     in  varchar2,
+    p_user              in  varchar2,
+    p_approve           in  boolean,
+    p_cfg_agent_code    in  varchar2,
+    p_cfg_agent_version in  number,
+    p_client_tools      in  clob,
+    po_reason           out varchar2,
+    po_user_msg_id      out number,
+    po_submit_failed    out boolean
+  )
+  is
+    l_id        number;
+    l_source    t_resume_source;
+    l_tool_code uc_ai_tool_approvals.tool_code%type;
+  begin
+    po_user_msg_id   := null;
+    po_submit_failed := false;
+
+    -- 1. The id is the only input of the browser: a whole number or nothing
+    l_id := parse_approval_id(p_approval_text);
+    if l_id is null then
+      po_reason := 'not_found';
+      return;
+    end if;
+
+    -- 2. A turn that still runs blocks the decision. Refused BEFORE decide, so the
+    -- request stays pending and the user can decide when the turn is done.
+    read_resume_source(
+      p_session_id => p_session_id,
+      p_user       => p_user,
+      po_source    => l_source,
+      po_reason    => po_reason
+    );
+    if po_reason is not null then
+      return;
+    end if;
+
+    -- 3. The REGION decides which agent runs, like in AI_SEND_MESSAGE: the agent of
+    -- the newest turn must be the agent that this region is configured for. Without
+    -- this, a region B could resume a session of region A (and run the agent of A).
+    if l_source.agent_code is not null
+       and (l_source.agent_code != p_cfg_agent_code
+            or nvl(l_source.agent_version, -1) != nvl(p_cfg_agent_version, -1)
+            or p_cfg_agent_code is null)
+    then
+      apex_debug.error(
+        '%s | Agent mismatch on approval: session %s ran %s (version %s), region is configured for %s (version %s)',
+        c_scope, p_session_id, l_source.agent_code, l_source.agent_version, p_cfg_agent_code, p_cfg_agent_version
+      );
+      raise_application_error(-20005, 'Unknown or unauthorized agent.');
+    end if;
+
+    -- 4. The request of this session, this user and the chat as approver. Only the
+    -- tool code is read, for the text of the message; decide checks the rest again.
+    begin
+      select a.tool_code
+        into l_tool_code
+        from uc_ai_tool_approvals a
+       where a.id          = l_id
+         and a.session_id  = p_session_id
+         and a.acting_user = p_user
+         and a.approver    = uc_ai_chat_client.c_approver;
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): no such request for this user is the answer
+        po_reason := 'not_found';
+        return;
+    end;
+
+    -- 5. The decision: one statement, committed before the job exists
+    po_reason := uc_ai_tool_approval.decide(
+                   p_approval_id => l_id,
+                   p_session_id  => p_session_id,
+                   p_user        => p_user,
+                   p_approve     => p_approve
+                 );
+    if po_reason is not null then
+      return;
+    end if;
+
+    -- 6. The resume turn. A failure here leaves the stored decision as it is: the
+    -- next turn of the session applies it anyway.
+    begin
+      submit_agent_job(
+        p_session_id        => p_session_id,
+        p_message_text      => resume_message(p_approve, l_id, l_tool_code),
+        p_agent_code        => p_cfg_agent_code,
+        p_agent_version     => p_cfg_agent_version,
+        p_input_params      => l_source.input_params,
+        p_session_init_code => l_source.session_init_code,
+        p_run_context       => l_source.run_context,
+        p_widgets           => l_source.widgets,
+        p_client_tools      => p_client_tools,
+        p_approval_id       => l_id,
+        p_created_by        => p_user,
+        po_user_msg_id      => po_user_msg_id
+      );
+    exception
+      when others then -- @dblinter ignore(G-5040): the decision is stored, the answer says that no turn was queued
+        po_user_msg_id   := null;
+        po_submit_failed := true;
+        apex_debug.error(
+          '%s | Resume turn for approval %s could not be queued: %s - %s',
+          c_scope, l_id, sqlerrm, sys.dbms_utility.format_error_backtrace
+        );
+    end;
+  end resume_after_decision;
+
+  -- ============================================================================
+  -- AI_APPROVE / AI_DENY (the user decides a tool call that waits for approval).
+  -- x02 = session id, x03 = approval id. The user is the APP_USER, the agent the
+  -- one of the region: the browser sends nothing but the two ids.
+  -- Reply: {"decided":true,"decision":"approved"|"denied","userMessageId":n,
+  -- "turnStatus":"pending"}, or {"decided":true,"decision":...,"turnStatus":
+  -- "error"} when the decision is stored but no turn was queued, or
+  -- {"decided":false,"reason":"not_found"|"already_decided"|"expired"|
+  -- "turn_running"}. The work is in resume_after_decision.
+  -- ============================================================================
+  procedure ajax_decide(
+    p_region  in apex_plugin.t_region,
+    p_user    in varchar2,
+    p_approve in boolean
+  )
+  is
+    l_session_id    varchar2(255 char) := apex_application.g_x02;
+    l_client_tools  clob;
+    l_reason        varchar2(20 char);
+    l_failed        boolean;
+    l_user_msg_id   number;
+  begin
+    -- Authorization: only the session owner may decide a request of it
+    assert_session_owner(p_session_id => l_session_id, p_user => p_user);
+
+    -- Same guard as AI_SEND_MESSAGE: a failure leaves the turn without client tools
+    begin
+      l_client_tools := uc_ai_chat_client.policy_snapshot(
+        p_app_id  => to_number(v('APP_ID')),
+        p_page_id => to_number(v('APP_PAGE_ID'))
+      );
+    exception
+      when others then -- @dblinter ignore(G-5040): client tools are off for this turn, the decision goes on
+        l_client_tools := null;
+        apex_debug.error(
+          '%s | policy_snapshot failed, client tools are off for this turn: %s - %s',
+          c_scope, sqlerrm, sys.dbms_utility.format_error_backtrace
+        );
+    end;
+
+    resume_after_decision(
+      p_session_id        => l_session_id,
+      p_approval_text     => apex_application.g_x03,
+      p_user              => p_user,
+      p_approve           => p_approve,
+      p_cfg_agent_code    => p_region.attributes.get_varchar2('agent_code'),
+      p_cfg_agent_version => to_number(
+                               p_region.attributes.get_varchar2('agent_version') default null on conversion error
+                             , '9999999999999999999999999999D9999999999'
+                             , q'[nls_numeric_characters='.,']'
+                             ),
+      p_client_tools      => l_client_tools,
+      po_reason           => l_reason,
+      po_user_msg_id      => l_user_msg_id,
+      po_submit_failed    => l_failed
+    );
+
+    apex_json.open_object;
+    if l_reason is not null then
+      apex_json.write('decided', false);
+      apex_json.write('reason', l_reason);
+    else
+      apex_json.write('decided', true);
+      apex_json.write('decision', case when p_approve then 'approved' else 'denied' end);
+      if l_failed then
+        -- The decision is stored. The next turn of the session applies it.
+        apex_json.write('turnStatus', 'error');
+      else
+        apex_json.write('userMessageId', l_user_msg_id);
+        apex_json.write('turnStatus', 'pending');
+      end if;
+    end if;
+    apex_json.close_object;
+  end ajax_decide;
 
   -- ============================================================================
   -- AJAX_REGION
@@ -2035,6 +2363,7 @@ end;]';
                                end,
         p_widgets           => l_widgets,
         p_client_tools      => l_client_tools,
+        p_approval_id       => null,
         p_created_by        => l_curr_user,
         po_user_msg_id      => l_new_msg_id
       );
@@ -2136,6 +2465,7 @@ end;]';
                tool_status,
                turn_status,
                parts,
+               approval_id,
                input_tokens,
                output_tokens,
                to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_tz_offset as message_date
@@ -2166,6 +2496,10 @@ end;]';
         -- Lets a reloaded page mark the right turn as in-flight / errored.
         if rec.role = 'user' and rec.turn_status is not null then
           apex_json.write('turnStatus', rec.turn_status);
+        end if;
+        -- The user row of a resume turn names the request that started it
+        if rec.role = 'user' and rec.approval_id is not null then
+          apex_json.write('approvalId', rec.approval_id);
         end if;
         -- Per-flag server-side field gating: omitted keys never leave the server
         if l_show_reasoning = 'Y' and rec.reasoning_content is not null then
@@ -2241,6 +2575,16 @@ end;]';
           );
         end if;
         apex_json.close_object;
+      end if;
+
+      -- Requests that wait for the decision of the user (tool approval). They belong
+      -- to the live end of the conversation: the initial load and the polls for
+      -- newer rows, never a page of older history. Omitted when there is none.
+      if l_last_msg_id is null or l_direction = 'newer' then
+        uc_ai_chat_client.write_approvals(
+          p_session_id => l_session_id,
+          p_user       => l_curr_user
+        );
       end if;
 
       if l_session_title is not null then
@@ -2471,6 +2815,16 @@ end;]';
         apex_json.write('reason', l_claim_reason);
       end if;
       apex_json.close_object;
+
+    -- ========================================================================
+    -- AI_APPROVE / AI_DENY (the user decides a tool call that waits for approval.
+    -- x02 = session id, x03 = approval id. See ajax_decide.)
+    -- ========================================================================
+    when 'AI_APPROVE' then
+      ajax_decide(p_region => p_region, p_user => l_curr_user, p_approve => true);
+
+    when 'AI_DENY' then
+      ajax_decide(p_region => p_region, p_user => l_curr_user, p_approve => false);
 
     -- ========================================================================
     -- AI_CANCEL (cooperative: mark the turn cancelled; the job checks before it

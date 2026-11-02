@@ -23,6 +23,11 @@ create or replace package body test_uc_ai_tool_approval as
   gc_approver      constant varchar2(30 char)  := 'uc_ai_chat';
   gc_empty_schema  constant varchar2(200 char) := '{"type": "object", "properties": {}, "required": []}';
 
+  -- S2-5: the agent, the profile and the credential name of the chat tests
+  gc_e2e_agent   constant varchar2(50 char) := 'TEST_APPR_E2E_AGENT';
+  gc_e2e_profile constant varchar2(50 char) := 'TEST_APPR_E2E_PROFILE';
+  gc_e2e_cred    constant varchar2(50 char) := 'APPR_TEST_CREDENTIAL';
+
   -- What one probe call saw
   type t_seen is record (
     ctx_agent_code   varchar2(255 char)
@@ -246,6 +251,17 @@ create or replace package body test_uc_ai_tool_approval as
   end delete_fixture_agents;
 
 
+  procedure delete_e2e_fixtures
+  as
+  begin
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_e2e_agent);
+    delete from uc_ai_prompt_profiles where code = gc_e2e_profile;
+    commit;
+    -- the run of a profile agent sets the globals of the model configuration (tool
+    -- tags, the provider); the next suite must not see them
+    uc_ai.reset_globals;
+  end delete_e2e_fixtures;
+
   procedure create_workflow(
     p_code in varchar2
   , p_def  in clob
@@ -360,6 +376,7 @@ create or replace package body test_uc_ai_tool_approval as
     delete_fixture_agents;
     delete from uc_ai_tool_approvals where session_id like 'TEST\_APPR%' escape '\';
     commit;
+    delete_e2e_fixtures;
   end teardown;
 
 
@@ -2822,6 +2839,419 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(json_value(nth_result(l_msgs), '$.ran'), 'runs').to_equal('DEADLINE');
     ut.expect(row_status(l_id1)).to_equal('executed');
   end test_decide_refreshes_deadline;
+
+
+  -- ==========================================================================
+  -- S2-5: pending requests for the browser
+  -- ==========================================================================
+
+  -- One request row, inserted by hand (no commit: the test rolls back). The time
+  -- to expiry is given in minutes, a negative number makes an expired row.
+  function insert_row(
+    p_tool     in varchar2
+  , p_status   in varchar2
+  , p_session  in varchar2 default gc_session
+  , p_user     in varchar2 default gc_user
+  , p_approver in varchar2 default gc_approver
+  , p_minutes  in number   default 60
+  , p_args     in clob     default '{}'
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_tool_approvals (
+      session_id, execution_id, tool_code, tool_updated_at, arguments, acting_user, approver, status, expires_at
+    ) values (
+      p_session, g_exec_id, p_tool, systimestamp, p_args, p_user, p_approver, p_status
+    , cast(systimestamp as timestamp) + numtodsinterval(p_minutes, 'minute') -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+    )
+    returning id into l_id;
+    return l_id;
+  end insert_row;
+
+  -- 'id,id' of the approvals in the list, in order; 'none' for an empty list
+  function ids_of(p_list in json_array_t) return varchar2
+  as
+    l_text varchar2(1000 char);
+  begin
+    <<item_loop>>
+    for i in 0 .. p_list.get_size - 1 loop
+      l_text := l_text || case when i > 0 then ',' end
+                || treat(p_list.get(i) as json_object_t).get_number('approvalId');
+    end loop item_loop;
+    return coalesce(l_text, 'none');
+  end ids_of;
+
+  procedure test_pending_approvals_only_owner_unexpired
+  as
+    l_other  number; -- the ids of the rows that must not be listed are not needed
+    l_own_a  number;
+    l_own_b  number;
+    l_list   json_array_t;
+    l_item   json_object_t;
+    l_keys   json_key_list;
+    l_span   interval day to second;
+    l_minutes number;
+  begin
+    l_other := register_tool('PEND_A');
+    l_own_a := insert_row(gc_tool_prefix || 'PEND_A', 'pending', p_args => '{"invoice_id":42}');
+    -- no tool row: the description is left out
+    l_own_b := insert_row(gc_tool_prefix || 'PEND_GONE', 'pending', p_args => '{ "b" : 2 }');
+
+    -- rows that must never be listed
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'pending', p_user => 'BOB');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'pending', p_session => gc_other_session);
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'pending', p_minutes => -1);
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'approved');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'denied');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'executed');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'expired');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'failed');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'running');
+    l_other := insert_row(gc_tool_prefix || 'PEND_A', 'pending', p_approver => 'other_app');
+
+    l_list := uc_ai_tool_approval.pending_approvals(gc_session, gc_user, gc_approver);
+    ut.expect(ids_of(l_list), 'own pending, unexpired, approver of the chat; oldest first')
+      .to_equal(to_char(l_own_a) || ',' || to_char(l_own_b));
+
+    -- shape
+    l_item := treat(l_list.get(0) as json_object_t);
+    l_keys := l_item.get_keys;
+    ut.expect(l_keys.count, 'six members').to_equal(6);
+    ut.expect(l_keys(1) || ',' || l_keys(2) || ',' || l_keys(3) || ',' || l_keys(4) || ',' || l_keys(5) || ',' || l_keys(6))
+      .to_equal('approvalId,toolCode,toolDescription,arguments,createdAt,expiresAt');
+    ut.expect(l_item.get_string('toolCode')).to_equal(gc_tool_prefix || 'PEND_A');
+    ut.expect(l_item.get_string('toolDescription'), 'developer text').to_equal('Tool approval test tool');
+    ut.expect(l_item.get('arguments').is_string, 'arguments are a string').to_be_true();
+    ut.expect(l_item.get_string('arguments'), 'as stored').to_equal('{"invoice_id":42}');
+    ut.expect(regexp_like(l_item.get_string('createdAt'), '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$'), 'ISO 8601 with offset').to_be_true();
+    ut.expect(regexp_like(l_item.get_string('expiresAt'), '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$'), 'ISO 8601 with offset').to_be_true();
+    l_span := to_timestamp_tz(l_item.get_string('expiresAt'), 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM')
+            - to_timestamp_tz(l_item.get_string('createdAt'), 'YYYY-MM-DD"T"HH24:MI:SSTZH:TZM');
+    l_minutes := extract(hour from l_span) * 60 + extract(minute from l_span);
+    ut.expect(l_minutes, 'expires about an hour after the request').to_be_between(55, 61);
+
+    -- no tool row: no description member
+    l_item := treat(l_list.get(1) as json_object_t);
+    ut.expect(l_item.has('toolDescription'), 'the tool is gone').to_be_false();
+    ut.expect(l_item.get_string('arguments')).to_equal('{ "b" : 2 }');
+
+    -- without an approver filter the row of the other approver is listed too
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, gc_user).get_size, 'every approver').to_equal(3);
+
+    -- other session and other user see their own rows only
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_other_session, gc_user, gc_approver).get_size, 'other session').to_equal(1);
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, 'BOB', gc_approver).get_size, 'other user').to_equal(1);
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, 'CAROL', gc_approver).get_size, 'a user without requests').to_equal(0);
+
+    -- nothing is read without a session or a user
+    ut.expect(uc_ai_tool_approval.pending_approvals(null, gc_user, gc_approver).get_size, 'no session').to_equal(0);
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, null, gc_approver).get_size, 'no user').to_equal(0);
+  end test_pending_approvals_only_owner_unexpired;
+
+  procedure test_pending_approvals_leaves_decided_rows
+  as
+    l_id   number := freeze('PEND_D');
+    l_list json_array_t;
+  begin
+    l_list := uc_ai_tool_approval.pending_approvals(gc_session, gc_user, gc_approver);
+    ut.expect(ids_of(l_list), 'the frozen call waits').to_equal(to_char(l_id));
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, false), 'deny').to_be_null();
+    ut.expect(ids_of(uc_ai_tool_approval.pending_approvals(gc_session, gc_user, gc_approver)), 'a decided request is gone').to_equal('none');
+  end test_pending_approvals_leaves_decided_rows;
+
+
+  -- ==========================================================================
+  -- S2-5: the chat job. execute_agent_job runs here directly (no scheduler job):
+  -- a plain workflow agent with a PL/SQL step is the agent, so no model is called.
+  -- The user row is committed, the job commits, purge_committed cleans up.
+  -- ==========================================================================
+
+  function chat_user_row(
+    p_agent_code  in varchar2
+  , p_approval_id in number   default null
+  , p_status      in varchar2 default 'pending'
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_chat_messages (
+      session_id, role, content, agent_code, agent_request_params, turn_status, approval_id, created_by
+    ) values (
+      gc_session, 'user', 'resume', p_agent_code, '{}', p_status, p_approval_id, gc_user
+    )
+    returning id into l_id;
+    commit;
+    return l_id;
+  end chat_user_row;
+
+  function turn_status_of(p_id in number) return varchar2
+  as
+    l_status uc_ai_chat_messages.turn_status%type;
+  begin
+    select m.turn_status into l_status from uc_ai_chat_messages m where m.id = p_id;
+    return l_status;
+  end turn_status_of;
+
+  procedure test_chat_job_passes_user_and_approver
+  as
+    l_turn number := chat_user_row(gc_plain_code);
+  begin
+    uc_ai_chat.execute_agent_job(l_turn);
+
+    ut.expect(turn_status_of(l_turn), 'the turn ran').to_equal('done');
+    ut.expect(g_seen('plain').ctx_acting_user, 'the user of the user row, not the database user').to_equal(gc_user);
+    ut.expect(g_seen('plain').ctx_approver, 'the chat is the approver').to_equal('uc_ai_chat');
+    ut.expect(g_seen('plain').ctx_approver).to_equal(uc_ai_chat_client.c_approver);
+  end test_chat_job_passes_user_and_approver;
+
+  procedure test_chat_job_closes_unresumed_approval
+  as
+    l_approved number := frozen_and_approved('JOB_CLOSE');
+    l_pending  number := freeze('JOB_PENDING');
+    l_plain    number := freeze('JOB_PLAIN');
+    l_turn     number;
+  begin
+    -- the agent has no history, so nothing can resume the approved call
+    l_turn := chat_user_row(gc_plain_code, l_approved);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(turn_status_of(l_turn), 'the turn itself is fine').to_equal('done');
+    ut.expect(row_status(l_approved), 'approved, no run claimed it: closed').to_equal('failed');
+    ut.expect(json_value(row_result(l_approved), '$.message')).to_equal('The approved call was not found in the conversation. It did not run.');
+
+    -- a request that is still pending is left as it is, and a turn without an approval closes nothing
+    l_turn := chat_user_row(gc_plain_code, l_pending);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(row_status(l_pending), 'pending stays').to_equal('pending');
+    l_turn := chat_user_row(gc_plain_code);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(row_status(l_plain), 'a normal turn does not touch requests').to_equal('pending');
+  end test_chat_job_closes_unresumed_approval;
+
+  procedure test_chat_job_error_closes_approval
+  as
+    l_approved number := frozen_and_approved('JOB_ERR');
+    l_running  number := frozen_and_approved('JOB_ERR_RUN');
+    l_turn     number;
+  begin
+    -- a run that claimed the call and then failed: rolled back, so still "running"
+    update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_running;
+    commit;
+
+    l_turn := chat_user_row('TEST_APPR_NO_SUCH_AGENT', l_approved);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(turn_status_of(l_turn), 'the turn failed').to_equal('error');
+    ut.expect(row_status(l_approved), 'the error path closes the request that nothing ran').to_equal('failed');
+
+    -- the claimed row is closed too when the failed run is the newest execution of the session
+    l_turn := chat_user_row('TEST_APPR_NO_SUCH_AGENT', l_running);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(turn_status_of(l_turn), 'the second turn failed').to_equal('error');
+    ut.expect(row_status(l_running), 'a claimed row of the newest execution is closed').to_equal('failed');
+  end test_chat_job_error_closes_approval;
+
+
+  -- ==========================================================================
+  -- S2-5: freeze and resume through the chat job, with a profile agent and the
+  -- mocked wire of the provider (no model is called). Turn 1 asks for the tool,
+  -- the gate freezes the call. The decision is stored with decide, a user row with
+  -- approval_id is the resume turn, and execute_agent_job runs it (the follow-up
+  -- path of the job: p_acting_user and p_approver reach the engine, the history is
+  -- patched, the call runs once).
+  -- ==========================================================================
+
+  -- An OpenAI chat completion answer: plain text, or one call of the tool
+  function wire_text(p_text in varchar2) return clob
+  as
+  begin
+    return '{"id":"chatcmpl-e2e","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,'
+      || '"message":{"role":"assistant","content":"' || p_text || '"},"finish_reason":"stop"}],'
+      || '"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}';
+  end wire_text;
+
+  function wire_tool_call(p_tool in varchar2, p_call_id in varchar2) return clob
+  as
+  begin
+    return '{"id":"chatcmpl-e2e-tool","object":"chat.completion","model":"gpt-4o-mini","choices":[{"index":0,'
+      || '"message":{"role":"assistant","content":null,"tool_calls":[{"id":"' || p_call_id || '","type":"function",'
+      || '"function":{"name":"' || p_tool || '","arguments":"{}"}}]},"finish_reason":"tool_calls"}],'
+      || '"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}';
+  end wire_tool_call;
+
+  procedure create_e2e_fixtures(p_suffix in varchar2)
+  as
+    l_config json_object_t := json_object_t();
+    l_id     number;
+  begin
+    delete_e2e_fixtures;
+    l_id := register_tool(p_suffix, 'always');
+    l_config.put('g_apex_web_credential', gc_e2e_cred);
+    l_config.put('openai', json_object_t('{"g_use_responses_api":false}'));
+    l_config.put('g_enable_tools', true);
+    l_config.put('g_tool_tags', json_array_t('["' || gc_tool_tag || '"]'));
+    l_id := uc_ai_prompt_profiles_api.create_prompt_profile(
+      p_code                   => gc_e2e_profile
+    , p_description            => 'Tool approval chat test profile'
+    , p_system_prompt_template => 'You are a test assistant.'
+    , p_user_prompt_template   => 'hello'
+    , p_provider               => uc_ai.c_provider_openai
+    , p_model                  => 'gpt-4o-mini'
+    , p_model_config_json      => l_config.to_clob
+    , p_status                 => uc_ai_prompt_profiles_api.c_status_active
+    );
+    l_id := uc_ai_agents_api.create_agent(
+      p_code                => gc_e2e_agent
+    , p_description         => 'Tool approval chat test agent'
+    , p_agent_type          => uc_ai_agents_api.c_type_profile
+    , p_prompt_profile_code => gc_e2e_profile
+    , p_status              => uc_ai_agents_api.c_status_active
+    );
+    commit; -- agents must be committed before execution (autonomous telemetry)
+    uc_ai.reset_globals;
+    uc_ai.clear_exec_context;
+    uc_ai_http.set_transport('uc_ai_test_http_mock');
+    uc_ai_test_http_mock.reset;
+  end create_e2e_fixtures;
+
+  -- Turn 1 of the chat: the model asks for the tool, the gate freezes the call and
+  -- the model answers that it waits. Returns the id of the request.
+  function e2e_first_turn(p_suffix in varchar2) return number
+  as
+    l_turn number;
+    l_id   number;
+  begin
+    uc_ai_test_http_mock.enqueue(wire_tool_call(gc_tool_prefix || p_suffix, 'call_e2e'));
+    uc_ai_test_http_mock.enqueue(wire_text('It waits for your approval.'));
+    l_turn := chat_user_row(gc_e2e_agent);
+    uc_ai_chat.execute_agent_job(l_turn);
+
+    ut.expect(turn_status_of(l_turn), 'turn 1 is done').to_equal('done');
+    ut.expect(g_runs, 'the tool did not run in turn 1').to_equal(0);
+    select max(a.id)
+      into l_id
+      from uc_ai_tool_approvals a
+     where a.session_id = gc_session
+       and a.tool_code  = gc_tool_prefix || p_suffix;
+    ut.expect(l_id, 'the call is frozen').to_be_not_null();
+    ut.expect(row_status(l_id)).to_equal('pending');
+    return l_id;
+  end e2e_first_turn;
+
+  procedure test_chat_resume_runs_approved_call_once
+  as
+    l_id     number;
+    l_turn   number;
+    l_req    clob;
+    l_resume number;
+    l_list   json_array_t;
+  begin
+    create_e2e_fixtures('E2E');
+    l_id := e2e_first_turn('E2E');
+
+    -- what the browser sees at the fetch, and the user of the request
+    l_list := uc_ai_tool_approval.pending_approvals(gc_session, gc_user, uc_ai_chat_client.c_approver);
+    ut.expect(ids_of(l_list), 'the request is listed for the user').to_equal(to_char(l_id));
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, 'BOB', uc_ai_chat_client.c_approver).get_size, 'not for another user').to_equal(0);
+
+    -- the decision, then the resume turn
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true), 'approve').to_be_null();
+    ut.expect(uc_ai_tool_approval.pending_approvals(gc_session, gc_user, uc_ai_chat_client.c_approver).get_size, 'decided: not listed').to_equal(0);
+    uc_ai_test_http_mock.enqueue(wire_text('The call ran.'));
+    l_turn := chat_user_row(gc_e2e_agent, l_id);
+    uc_ai_chat.execute_agent_job(l_turn);
+
+    ut.expect(turn_status_of(l_turn), 'the resume turn is done').to_equal('done');
+    ut.expect(g_runs, 'the call ran once').to_equal(1);
+    ut.expect(row_status(l_id)).to_equal('executed');
+    select a.resume_execution_id into l_resume from uc_ai_tool_approvals a where a.id = l_id;
+    ut.expect(l_resume, 'the resume turn claimed it').to_be_not_null();
+
+    -- the third request of the mock is the call of the resume turn: it holds the real result
+    ut.expect(uc_ai_test_http_mock.request_count, 'requests made').to_equal(3);
+    l_req := uc_ai_test_http_mock.request(3).body;
+    ut.expect(l_req like '%E2E%ran%', 'the model gets the real result').to_be_true();
+    ut.expect(l_req not like '%approval_pending%', 'and no placeholder').to_be_true();
+
+    -- a later normal turn does not run the call again
+    uc_ai_test_http_mock.enqueue(wire_text('Anything else?'));
+    l_turn := chat_user_row(gc_e2e_agent);
+    uc_ai_chat.execute_agent_job(l_turn);
+    ut.expect(turn_status_of(l_turn), 'the next turn is done').to_equal('done');
+    ut.expect(g_runs, 'no second run').to_equal(1);
+
+    delete_e2e_fixtures;
+  end test_chat_resume_runs_approved_call_once;
+
+  procedure test_chat_resume_denied_does_not_run
+  as
+    l_id   number;
+    l_turn number;
+    l_req  clob;
+  begin
+    create_e2e_fixtures('E2E_DENY');
+    l_id := e2e_first_turn('E2E_DENY');
+
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, false), 'deny').to_be_null();
+    uc_ai_test_http_mock.enqueue(wire_text('Understood.'));
+    l_turn := chat_user_row(gc_e2e_agent, l_id);
+    uc_ai_chat.execute_agent_job(l_turn);
+
+    ut.expect(turn_status_of(l_turn), 'the resume turn is done').to_equal('done');
+    ut.expect(g_runs, 'a denied call never runs').to_equal(0);
+    ut.expect(row_status(l_id)).to_equal('denied');
+    l_req := uc_ai_test_http_mock.request(3).body;
+    ut.expect(l_req not like '%approval_pending%', 'the placeholder is replaced').to_be_true();
+
+    delete_e2e_fixtures;
+  end test_chat_resume_denied_does_not_run;
+
+
+  -- The decision flow of AI_APPROVE and AI_DENY reads committed rows (decide is
+  -- autonomous). A request of another user or of another approver is never decided
+  -- by it, and the call does not run.
+  procedure test_resume_flow_ignores_foreign_requests
+  as
+    l_foreign_user     number := freeze('FLOW_USER');
+    l_foreign_approver number := freeze('FLOW_APPR');
+    l_mine             number := freeze('FLOW_MINE');
+    l_turn             number;
+    l_reason           varchar2(20 char);
+    l_msg_id           number;
+    l_failed           boolean;
+  begin
+    update uc_ai_tool_approvals set acting_user = 'BOB' where id = l_foreign_user;
+    update uc_ai_tool_approvals set approver = 'other_app' where id = l_foreign_approver;
+    l_turn := chat_user_row(gc_plain_code, p_status => 'done');
+    commit;
+
+    <<id_loop>>
+    for rec in (select l_foreign_user as id, 'another user' as label from dual
+                union all
+                select l_foreign_approver, 'another approver' from dual) loop
+      uc_ai_chat.resume_after_decision(
+        p_session_id        => gc_session
+      , p_approval_text     => to_char(rec.id)
+      , p_user              => gc_user
+      , p_approve           => true
+      , p_cfg_agent_code    => gc_plain_code
+      , p_cfg_agent_version => null
+      , p_client_tools      => null
+      , po_reason           => l_reason
+      , po_user_msg_id      => l_msg_id
+      , po_submit_failed    => l_failed
+      );
+      ut.expect(l_reason, 'request of ' || rec.label).to_equal('not_found');
+      ut.expect(l_msg_id, 'no resume turn for ' || rec.label).to_be_null();
+      ut.expect(row_status(rec.id), 'still pending: ' || rec.label).to_equal('pending');
+    end loop id_loop;
+
+    -- a turn that runs blocks the decision of an own request
+    update uc_ai_chat_messages set turn_status = 'processing' where id = l_turn;
+    commit;
+    uc_ai_chat.resume_after_decision(gc_session, to_char(l_mine), gc_user, true, gc_plain_code, null, null, l_reason, l_msg_id, l_failed);
+    ut.expect(l_reason, 'turn runs').to_equal('turn_running');
+    ut.expect(row_status(l_mine), 'own request stays pending').to_equal('pending');
+  end test_resume_flow_ignores_foreign_requests;
 
 end test_uc_ai_tool_approval;
 /

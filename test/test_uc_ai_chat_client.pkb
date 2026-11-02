@@ -2499,5 +2499,429 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(policy_count(gc_custom_tool), 'revoked').to_equal(1);
   end test_allow_tool_custom_value;
 
+
+  -- ==========================================================================
+  -- Tool approval: the resume turn and the browser
+  -- ==========================================================================
+
+  -- One request row (no commit). The status and the execution that resumed it are
+  -- parameters; the result is the output of a client tool that queued its action.
+  function add_approval(
+    p_tool      in varchar2
+  , p_status    in varchar2
+  , p_args      in clob
+  , p_result    in clob     default null
+  , p_resume    in number   default null
+  , p_call_id   in varchar2 default null
+  , p_session   in varchar2 default gc_session
+  , p_user      in varchar2 default gc_user
+  , p_approver  in varchar2 default uc_ai_chat_client.c_approver
+  ) return number
+  as
+    l_id   number;
+    l_exec number;
+  begin
+    l_exec := make_exec(p_session);
+    insert into uc_ai_tool_approvals (
+      session_id, execution_id, tool_code, tool_updated_at, arguments, tool_call_id,
+      acting_user, approver, status, expires_at, resume_execution_id, result
+    ) values (
+      p_session, l_exec, p_tool, systimestamp, p_args, p_call_id,
+      p_user, p_approver, p_status, cast(systimestamp as timestamp) + numtodsinterval(60, 'minute'), -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+      p_resume, p_result
+    )
+    returning id into l_id;
+    return l_id;
+  end add_approval;
+
+  function approval_status(
+    p_id in number
+  ) return varchar2
+  as
+    l_status uc_ai_tool_approvals.status%type;
+  begin
+    select a.status into l_status from uc_ai_tool_approvals a where a.id = p_id;
+    return l_status;
+  end approval_status;
+
+  procedure test_build_includes_resumed_client_call
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    ensure_builtins;
+    -- the shape of uc_ai_tool_approval.executed_calls: a call that ran as the resume
+    -- of an approval, first in the list because it ran before the model call
+    add_call(l_calls, mk_call('apex_set_item', args_item('p1_name', 'x'), gc_queued, 'call_resumed'));
+    add_call(l_calls, mk_call('apex_show_message', args_s('text', 'Done')));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'the resumed call is an action, in call order').to_equal('apex_set_item,apex_show_message');
+    ut.expect(act(l_list, 0).get_string('toolCallId')).to_equal('call_resumed');
+
+    -- the queued filter still applies to a resumed call
+    l_calls := json_array_t();
+    add_call(l_calls, mk_call('apex_set_item', args_item('p1_name', 'x'), gc_rejected, 'call_resumed'));
+    add_call(l_calls, mk_call('apex_show_message', args_s('text', 'Done')));
+    l_list := build(l_calls);
+    ut.expect(names(l_list), 'a resumed call that was rejected gives no action').to_equal('apex_show_message');
+  end test_build_includes_resumed_client_call;
+
+  procedure test_store_actions_includes_resumed_call
+  as
+    l_exec    number;
+    l_turn    number;
+    l_other   number;
+    l_id      number;
+    l_codes   varchar2(500 char);
+    l_ids     varchar2(500 char);
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec  := make_exec(gc_session);
+    l_other := make_exec(gc_session);
+    l_turn  := make_turn(gc_session, 'processing', gc_policy_all);
+
+    -- the call of the message log of the turn
+    add_tool_pair(l_exec, 1, 'apex_show_message', '{"text":"Done"}', gc_queued, 'call_log');
+    -- calls that an approval resumed in THIS turn: the one that counts, and three that must not
+    l_id := add_approval('apex_set_item', 'executed', '{"item":"p1_name","value":"x"}', gc_queued, l_exec, 'call_resumed');
+    l_id := add_approval('apex_refresh_region', 'failed', '{"region":"orders"}', gc_queued, l_exec, 'call_failed');
+    l_id := add_approval('apex_refresh_region', 'executed', '{"region":"orders"}', gc_queued, l_other, 'call_other_turn');
+    l_id := add_approval('apex_show_message', 'executed', '{"text":"Rejected"}', gc_rejected, l_exec, 'call_rejected');
+
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_all, gc_user);
+
+    select listagg(a.tool_code, ',') within group (order by a.seq),
+           listagg(a.tool_call_id, ',') within group (order by a.seq)
+      into l_codes, l_ids
+      from uc_ai_chat_client_actions a
+     where a.user_msg_id = l_turn;
+
+    ut.expect(l_codes, 'the resumed call comes first, then the call of the log').to_equal('apex_set_item,apex_show_message');
+    ut.expect(l_ids, 'tool call ids').to_equal('call_resumed,call_log');
+  end test_store_actions_includes_resumed_call;
+
+  procedure test_store_actions_resume_needs_policy
+  as
+    l_exec number;
+    l_turn number;
+    l_id   number;
+  begin
+    ensure_builtins;
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    l_turn := make_turn(gc_session, 'processing', gc_policy_nav);
+    l_id   := add_approval('apex_set_item', 'executed', '{"item":"p1_name","value":"x"}', gc_queued, l_exec, 'call_resumed');
+
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, gc_policy_nav, gc_user);
+    ut.expect(action_count(l_turn), 'the policy of the turn does not allow the item').to_equal(0);
+  end test_store_actions_resume_needs_policy;
+
+  -- What write_approvals writes into the open object, as the browser would read it
+  function written_approvals(
+    p_session in varchar2,
+    p_user    in varchar2 default gc_user
+  ) return json_object_t
+  as
+    l_out clob;
+  begin
+    apex_json.initialize_clob_output;
+    apex_json.open_object;
+    uc_ai_chat_client.write_approvals(p_session, p_user);
+    apex_json.close_object;
+    l_out := apex_json.get_clob_output;
+    apex_json.free_output;
+    return treat(json_element_t.parse(l_out) as json_object_t);
+  exception
+    when others then
+      apex_json.free_output;
+      raise;
+  end written_approvals;
+
+  procedure test_write_approvals_shape
+  as
+    l_id1   number;
+    l_id2   number;
+    l_other number;
+    l_big   clob;
+    l_got   json_object_t;
+    l_arr   json_array_t;
+    l_item  json_object_t;
+  begin
+    -- arguments over 32 KB, with quotes and markup: complete and as text
+    l_big := '{"note":"' || rpad('x', 20000, 'x') || rpad('y', 20000, 'y') || ' \"quoted\" <b>bold</b>"}';
+    l_id1   := add_approval(gc_custom_tool, 'pending', l_big);
+    l_id2   := add_approval(gc_custom_tool, 'pending', '{"a":1}');
+    l_other := add_approval(gc_custom_tool, 'pending', '{"a":2}', p_user => gc_other_user);
+    l_other := add_approval(gc_custom_tool, 'pending', '{"a":3}', p_session => gc_other_session);
+    l_other := add_approval(gc_custom_tool, 'pending', '{"a":4}', p_approver => 'other_app');
+    l_other := add_approval(gc_custom_tool, 'approved', '{"a":5}');
+
+    l_got := written_approvals(gc_session);
+    ut.expect(l_got.has('approvals'), 'top level member').to_be_true();
+    l_arr := l_got.get_array('approvals');
+    ut.expect(l_arr.get_size, 'two requests of this user and session').to_equal(2);
+    l_item := treat(l_arr.get(0) as json_object_t);
+    ut.expect(l_item.get_number('approvalId')).to_equal(l_id1);
+    ut.expect(l_item.get_string('toolCode')).to_equal(gc_custom_tool);
+    ut.expect(l_item.get('arguments').is_string, 'arguments are a string').to_be_true();
+    ut.expect(length(l_item.get_clob('arguments')), 'long arguments are complete').to_equal(length(l_big));
+    ut.expect(l_item.get_clob('arguments') = l_big, 'arguments are the stored text').to_be_true();
+    ut.expect(treat(l_arr.get(1) as json_object_t).get_string('arguments')).to_equal('{"a":1}');
+    ut.expect(treat(l_arr.get(1) as json_object_t).get_number('approvalId')).to_equal(l_id2);
+  end test_write_approvals_shape;
+
+  procedure test_write_approvals_absent_when_none
+  as
+    l_id   number;
+    l_got  json_object_t;
+    l_keys json_key_list;
+  begin
+    ut.expect(written_approvals(gc_session).has('approvals'), 'no request: no member').to_be_false();
+
+    l_id := add_approval(gc_custom_tool, 'denied', '{}');
+    l_id := add_approval(gc_custom_tool, 'pending', '{}', p_user => gc_other_user);
+    l_got := written_approvals(gc_session);
+    ut.expect(l_got.has('approvals'), 'only decided or foreign requests: no member').to_be_false();
+    l_keys := l_got.get_keys;
+    ut.expect(l_keys.count, 'an empty object').to_equal(0);
+  end test_write_approvals_absent_when_none;
+
+  procedure test_parse_approval_id
+  as
+  begin
+    ut.expect(uc_ai_chat.parse_approval_id('17')).to_equal(17);
+    ut.expect(uc_ai_chat.parse_approval_id('0')).to_equal(0);
+    ut.expect(uc_ai_chat.parse_approval_id('123456789012345678'), '18 digits').to_equal(123456789012345678);
+    ut.expect(uc_ai_chat.parse_approval_id('1234567890123456789'), '19 digits').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id(null), 'null').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('-1'), 'sign').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('1.5'), 'decimal').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('1e3'), 'exponent').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id(' 17'), 'blank').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('17' || chr(10)), 'line break after the digits').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('17 or 1=1'), 'sql').to_be_null();
+    ut.expect(uc_ai_chat.parse_approval_id('abc'), 'letters').to_be_null();
+  end test_parse_approval_id;
+
+  procedure test_resume_message_texts
+  as
+  begin
+    ut.expect(uc_ai_chat.resume_message(true, 17, 'send_invoice'), 'approve')
+      .to_equal('I approved call #17 of tool send_invoice. Its real result is now in that call''s tool result. Continue.');
+    ut.expect(uc_ai_chat.resume_message(false, 17, 'send_invoice'), 'deny')
+      .to_equal('I declined call #17 of tool send_invoice. Do not run it again unless I ask.');
+    ut.expect(uc_ai_chat.resume_message(null, 1234567, 'x'), 'no clear yes is a denial')
+      .to_equal('I declined call #1234567 of tool x. Do not run it again unless I ask.');
+  end test_resume_message_texts;
+
+  -- A user row with every value that a resume turn copies
+  function make_source_turn(
+    p_session in varchar2,
+    p_status  in varchar2,
+    p_user    in varchar2 default gc_user,
+    p_code    in varchar2 default 'TEST_CT_RESUME_AGENT',
+    p_ctx     in varchar2 default '{"a":"b","n":1}'
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_chat_messages (
+      session_id, role, content, agent_code, agent_version, agent_request_params,
+      session_init_code, run_context, widgets, client_tools, turn_status, created_by
+    ) values (
+      p_session, 'user', 'a question', p_code, 3, '{"message":"a question"}',
+      'null;', p_ctx, 'stat_card:chart', gc_policy_nav, p_status, p_user
+    )
+    returning id into l_id;
+    return l_id;
+  end make_source_turn;
+
+  procedure test_read_resume_source_copies_newest_row
+  as
+    l_old    number;
+    l_new    number;
+    l_source uc_ai_chat.t_resume_source;
+    l_reason varchar2(20 char);
+  begin
+    l_old := make_source_turn(gc_session, 'done', p_ctx => '{"old":"x"}');
+    l_new := make_source_turn(gc_session, 'done', p_ctx => '{"a":"b","n":1}');
+    l_old := make_source_turn(gc_other_session, 'done', p_ctx => '{"other":"session"}');
+
+    uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+    ut.expect(l_reason, 'a finished turn lets the resume start').to_be_null();
+    ut.expect(l_source.user_msg_id, 'the newest row of the session').to_equal(l_new);
+    ut.expect(l_source.agent_code).to_equal('TEST_CT_RESUME_AGENT');
+    ut.expect(l_source.agent_version).to_equal(3);
+    ut.expect(to_char(l_source.input_params)).to_equal('{"message":"a question"}');
+    ut.expect(to_char(l_source.session_init_code)).to_equal('null;');
+    ut.expect(to_char(l_source.run_context), 'byte for byte the run context of that turn, so the drift check does not fire')
+      .to_equal('{"a":"b","n":1}');
+    ut.expect(l_source.widgets).to_equal('stat_card:chart');
+  end test_read_resume_source_copies_newest_row;
+
+  procedure test_read_resume_source_turn_running
+  as
+    l_id     number;
+    l_source uc_ai_chat.t_resume_source;
+    l_reason varchar2(20 char);
+  begin
+    l_id := make_source_turn(gc_session, 'done');
+    <<status_loop>>
+    for rec in (
+      select column_value as status from table(sys.odcivarchar2list('pending', 'processing', 'done', 'error', 'cancelled'))
+    ) loop
+      update uc_ai_chat_messages set turn_status = rec.status where id = l_id;
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'status ' || rec.status)
+        .to_equal(case when rec.status in ('pending', 'processing') then 'turn_running' end);
+      ut.expect(l_source.user_msg_id is null, 'no values when refused, status ' || rec.status)
+        .to_equal(rec.status in ('pending', 'processing'));
+    end loop status_loop;
+
+    -- a legacy row without a status is a finished turn
+    update uc_ai_chat_messages set turn_status = null where id = l_id;
+    uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+    ut.expect(l_reason, 'legacy row').to_be_null();
+
+    -- only the NEWEST row counts: an older turn that still runs does not block
+    update uc_ai_chat_messages set turn_status = 'processing' where id = l_id;
+    l_id := make_source_turn(gc_session, 'done');
+    uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+    ut.expect(l_reason, 'older row is not the newest').to_be_null();
+    ut.expect(l_source.user_msg_id).to_equal(l_id);
+  end test_read_resume_source_turn_running;
+
+  procedure test_read_resume_source_not_found
+  as
+    l_id     number;
+    l_source uc_ai_chat.t_resume_source;
+    l_reason varchar2(20 char);
+  begin
+    uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+    ut.expect(l_reason, 'a session without rows').to_equal('not_found');
+
+    l_id := make_source_turn(gc_session, 'done', p_user => gc_other_user);
+    uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+    ut.expect(l_reason, 'the newest row is of another user').to_equal('not_found');
+    ut.expect(to_char(l_source.run_context), 'nothing is copied').to_be_null();
+
+    uc_ai_chat.read_resume_source(gc_session, null, l_source, l_reason);
+    ut.expect(l_reason, 'no user').to_equal('not_found');
+  end test_read_resume_source_not_found;
+
+  -- The call of the flow with the values of a region that runs TEST_CT_RESUME_AGENT
+  procedure resume(
+    p_text     in  varchar2,
+    p_user     in  varchar2 default gc_user,
+    p_session  in  varchar2 default gc_session,
+    p_code     in  varchar2 default 'TEST_CT_RESUME_AGENT',
+    p_version  in  number   default 3,
+    po_reason  out varchar2,
+    po_msg_id  out number,
+    po_failed  out boolean
+  )
+  as
+  begin
+    uc_ai_chat.resume_after_decision(
+      p_session_id        => p_session,
+      p_approval_text     => p_text,
+      p_user              => p_user,
+      p_approve           => true,
+      p_cfg_agent_code    => p_code,
+      p_cfg_agent_version => p_version,
+      p_client_tools      => null,
+      po_reason           => po_reason,
+      po_user_msg_id      => po_msg_id,
+      po_submit_failed    => po_failed
+    );
+  end resume;
+
+  function user_rows(
+    p_session in varchar2 default gc_session
+  ) return pls_integer
+  as
+    l_count pls_integer;
+  begin
+    select count(*) into l_count from uc_ai_chat_messages m where m.session_id = p_session and m.role = 'user';
+    return l_count;
+  end user_rows;
+
+  procedure test_resume_refuses_and_changes_nothing
+  as
+    l_turn   number;
+    l_mine   number;
+    l_theirs number;
+    l_other  number;
+    l_reason varchar2(20 char);
+    l_msg_id number;
+    l_failed boolean;
+    l_code   pls_integer;
+  begin
+    l_turn   := make_source_turn(gc_session, 'done');
+    l_mine   := add_approval(gc_custom_tool, 'pending', '{}');
+    l_theirs := add_approval(gc_custom_tool, 'pending', '{}', p_user => gc_other_user);
+    l_other  := add_approval(gc_custom_tool, 'pending', '{}', p_approver => 'other_app');
+
+    -- no number
+    resume('17 or 1=1', po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'no number').to_equal('not_found');
+    resume(null, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'no id').to_equal('not_found');
+
+    -- the request of another user, of another approver, an unknown id, a request of another session
+    resume(to_char(l_theirs), po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'request of another user').to_equal('not_found');
+    resume(to_char(l_other), po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'request of another approver').to_equal('not_found');
+    resume(to_char(l_mine + 1000000), po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'unknown id').to_equal('not_found');
+    resume(to_char(l_mine), p_session => gc_other_session, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'a session without rows').to_equal('not_found');
+    resume(to_char(l_mine), p_user => gc_other_user, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'the newest turn is not of this user').to_equal('not_found');
+
+    -- the turn runs: the request stays pending
+    update uc_ai_chat_messages set turn_status = 'processing' where id = l_turn;
+    resume(to_char(l_mine), po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'turn still runs').to_equal('turn_running');
+    update uc_ai_chat_messages set turn_status = 'pending' where id = l_turn;
+    resume(to_char(l_mine), po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'turn is pending').to_equal('turn_running');
+    update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
+
+    -- another agent than the one of the session: the error of AI_SEND_MESSAGE
+    begin
+      resume(to_char(l_mine), p_code => 'TEST_CT_OTHER_AGENT', po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+      l_code := 0;
+    exception
+      when others then
+        l_code := sqlcode;
+    end;
+    ut.expect(l_code, 'other agent').to_equal(-20005);
+    begin
+      resume(to_char(l_mine), p_version => 4, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+      l_code := 0;
+    exception
+      when others then
+        l_code := sqlcode;
+    end;
+    ut.expect(l_code, 'other version').to_equal(-20005);
+    begin
+      resume(to_char(l_mine), p_code => null, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+      l_code := 0;
+    exception
+      when others then
+        l_code := sqlcode;
+    end;
+    ut.expect(l_code, 'a region without an agent').to_equal(-20005);
+
+    -- nothing changed: all requests pending, no new user row
+    ut.expect(approval_status(l_mine), 'own request stays pending').to_equal('pending');
+    ut.expect(approval_status(l_theirs), 'foreign request stays pending').to_equal('pending');
+    ut.expect(approval_status(l_other), 'request of another approver stays pending').to_equal('pending');
+    ut.expect(user_rows, 'no resume turn was queued').to_equal(1);
+  end test_resume_refuses_and_changes_nothing;
+
 end test_uc_ai_chat_client;
 /

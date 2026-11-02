@@ -233,5 +233,41 @@ create or replace package test_uc_ai_chat_client as
   --%test(a value of a custom client tool must be the code of an active tool)
   procedure test_allow_tool_custom_value;
 
+
+  -- ---- tool approval: resume turn and browser ---------------------------------
+
+  --%test(a client call that an approval resumed in this turn is an action in call order, the queued filter still applies)
+  procedure test_build_includes_resumed_client_call;
+
+  --%test(store_actions stores the actions of a call that the resume of an approval ran in this turn)
+  procedure test_store_actions_includes_resumed_call;
+
+  --%test(a resumed client call is checked against the policy of the turn)
+  procedure test_store_actions_resume_needs_policy;
+
+  --%test(write_approvals writes the pending requests of the user and the session as the browser contract says)
+  procedure test_write_approvals_shape;
+
+  --%test(write_approvals writes nothing when no request of the user waits)
+  procedure test_write_approvals_absent_when_none;
+
+  --%test(parse_approval_id takes only a whole number of 1 to 18 digits)
+  procedure test_parse_approval_id;
+
+  --%test(the text of the resume message is fixed)
+  procedure test_resume_message_texts;
+
+  --%test(a resume turn copies the values of the newest user row of the session)
+  procedure test_read_resume_source_copies_newest_row;
+
+  --%test(a turn that is pending or processing blocks the resume, only the newest user row counts)
+  procedure test_read_resume_source_turn_running;
+
+  --%test(a session without user rows and a newest row of another user are not found)
+  procedure test_read_resume_source_not_found;
+
+  --%test(the decision flow refuses a bad id, a foreign request, a running turn and another agent, and changes nothing)
+  procedure test_resume_refuses_and_changes_nothing;
+
 end test_uc_ai_chat_client;
 /

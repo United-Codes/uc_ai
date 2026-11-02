@@ -244,5 +244,33 @@ create or replace package test_uc_ai_tool_approval as
   --%test(generate_text without a session in the context does not apply decisions)
   procedure test_dispatch_hook_needs_session;
 
+
+  --%test(pending_approvals lists only pending, unexpired requests of this user, session and approver, with the contract shape)
+  procedure test_pending_approvals_only_owner_unexpired;
+
+  --%test(pending_approvals no longer lists a request after the decision)
+  procedure test_pending_approvals_leaves_decided_rows;
+
+
+  --%test(the chat job runs the agent with the user of the user row and the approver of the chat)
+  procedure test_chat_job_passes_user_and_approver;
+
+  --%test(the chat job closes the approved request of a resume turn that nothing ran, and only that one)
+  procedure test_chat_job_closes_unresumed_approval;
+
+  --%test(the error path of the chat job closes the request of the resume turn)
+  procedure test_chat_job_error_closes_approval;
+
+
+  --%test(a chat turn freezes the call, the approval starts a resume turn that runs it once and hands the real result to the model)
+  procedure test_chat_resume_runs_approved_call_once;
+
+  --%test(a denied call never runs and the model gets no placeholder)
+  procedure test_chat_resume_denied_does_not_run;
+
+
+  --%test(the decision flow of the chat never decides a request of another user or another approver)
+  procedure test_resume_flow_ignores_foreign_requests;
+
 end test_uc_ai_tool_approval;
 /

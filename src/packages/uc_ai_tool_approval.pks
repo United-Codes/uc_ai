@@ -35,12 +35,33 @@ as
    * reach, may hold these grants. Only the code that asks the user (for the chat: the
    * plug-in backend) may call them.
    *
+   * BROWSER CONTRACT (chat plug-in; the full text is in uc_ai_chat_client)
+   * The browser gets the requests that wait (pending_approvals) in the top level
+   * member "approvals" of AI_FETCH_MESSAGES, on the initial load and on the polls
+   * for newer rows. It sends the decision with AI_APPROVE or AI_DENY (x02 = session
+   * id, x03 = approval id) and gets {"decided":true,"decision":"approved"|"denied",
+   * "userMessageId":n,"turnStatus":"pending"} or {"decided":false,"reason":
+   * "not_found"|"already_decided"|"expired"|"turn_running"}. The ajax method calls
+   * decide, which commits, and only then starts the resume turn: a user row with a
+   * fixed text and approval_id, run by uc_ai_chat.execute_agent_job with the acting
+   * user and the approver "uc_ai_chat". Rules for the browser: show toolCode,
+   * toolDescription and the RAW arguments text, never text of the model; send only
+   * the two ids; disable the buttons while a turn runs.
+   *
    * KNOWN LIMITATIONS
    *  - The run context is not frozen. The resume uses the run context (_ctx) of the
    *    resume turn, not the one of the request.
    *  - The check "the tool changed after the request" compares uc_ai_tools.updated_at.
    *    A change of uc_ai_tool_parameters does not change that column, so such a change
    *    is not found.
+   *  - The chat starts the resume turn with the agent, run context, session init code
+   *    and widget types of the newest user row of the session. The session init code
+   *    holds the page item values of that turn, not the values of the moment of the
+   *    decision. The client tools are the policy of the page that sends the decision.
+   *  - The check "no turn runs" and the start of the resume turn are not one atomic
+   *    step. Two decisions that arrive at the same moment can start two turns of one
+   *    session (AI_SEND_MESSAGE has the same gap). Both requests are decided and
+   *    each call runs at most once; client tools are hidden while two turns run.
    *  - first_use_per_session is scoped to the session, the tool and the user. It does
    *    not look at the arguments of the earlier call.
    *  - A tool handler that commits inside a turn that fails later leaves its changes
@@ -240,6 +261,39 @@ as
    */
   function executed_calls(
     p_execution_id in number
+  ) return json_array_t;
+
+  /*
+   * The requests that wait for the decision of a user, for the browser (the chat
+   * plug-in shows them as cards). Read only. A row is returned when ALL hold: its
+   * status is "pending", it is not expired, its session is p_session_id, its
+   * acting user is p_user, and (when p_approver is not null) its approver is
+   * p_approver. Rows of other users, of other sessions, of other approvers and rows
+   * that are decided or expired are never returned. Oldest request first.
+   *
+   * Element (members in this order; the member toolDescription is left out when the
+   * tool has no description or does not exist any more):
+   *   {"approvalId":17,
+   *    "toolCode":"send_invoice",
+   *    "toolDescription":"<uc_ai_tools.description at the time of the read>",
+   *    "arguments":"{\"invoice_id\":42}",
+   *    "createdAt":"2026-11-02T10:15:00+00:00",
+   *    "expiresAt":"2026-11-02T11:15:00+00:00"}
+   * "arguments" is the frozen text exactly as stored (a string, not an object). The
+   * two times are ISO 8601 with the UTC offset of the database host, as the member
+   * messageDate of the message list: the stored timestamps carry no zone.
+   *
+   * Returns an empty array when nothing waits. Never raises: an error is logged and
+   * gives an empty array (no card is the safe answer).
+   *
+   * @param p_session_id  Chat session
+   * @param p_user        The acting user (APP_USER of the request)
+   * @param p_approver    Only rows of this approver; null for every approver
+   */
+  function pending_approvals(
+    p_session_id in varchar2
+  , p_user       in varchar2
+  , p_approver   in varchar2 default null
   ) return json_array_t;
 
 end uc_ai_tool_approval;
