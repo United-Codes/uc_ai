@@ -990,7 +990,7 @@ end;]';
   end release_v26_5;
 
   -- ==========================================================================
-  -- v26.6: server condition on tools, client tools
+  -- v26.6: server condition on tools, client tools, tool approval
   -- ==========================================================================
 
   procedure release_v26_6 is
@@ -1042,6 +1042,42 @@ end;]';
   constraint uc_ai_chat_cact_msg_fk foreign key (user_msg_id) references uc_ai_chat_messages(id) on delete cascade,
   constraint uc_ai_chat_cact_payload_ck check (payload is json)
 )]');
+
+    step('v26.6: tool approval');
+
+    ensure_column('uc_ai_tools', 'approval_mode', q'[varchar2(30 char) default on null 'never' not null]');
+    ensure_column('uc_ai_tools', 'approval_condition', 'clob');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_appr_ck', q'[check (approval_mode in ('never','always','first_use_per_session'))]');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_appr_cma_ck', q'[check (approval_mode = 'never' or code_mode_access = 'direct')]');
+
+    ensure_column('uc_ai_chat_messages', 'approval_id', 'number');
+
+    ensure_sequence('uc_ai_tool_approvals_seq');
+    ensure_table('uc_ai_tool_approvals', q'[create table uc_ai_tool_approvals (
+  id                   number default on null uc_ai_tool_approvals_seq.nextval not null,
+  session_id           varchar2(255 char) not null,
+  execution_id         number not null,
+  tool_code            varchar2(255 char) not null,
+  tool_updated_at      timestamp not null,
+  arguments            clob not null,
+  tool_call_id         varchar2(255 char),
+  acting_user          varchar2(255 char) not null,
+  approver             varchar2(30 char) not null,
+  status               varchar2(20 char) default on null 'pending' not null,
+  expires_at           timestamp not null,
+  decided_by           varchar2(255 char),
+  decided_at           timestamp,
+  resume_execution_id  number,
+  result               clob,
+  created_at           timestamp default on null systimestamp not null,
+  constraint uc_ai_tool_appr_pk primary key (id),
+  constraint uc_ai_tool_appr_exec_fk foreign key (execution_id) references uc_ai_agent_executions(id) on delete cascade,
+  constraint uc_ai_tool_appr_status_ck check (status in ('pending','approved','denied','expired','running','executed','failed')),
+  constraint uc_ai_tool_appr_args_ck check (arguments is json)
+)]');
+    ensure_index('uc_ai_tool_appr_sess_idx', 'create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status)');
+    ensure_index('uc_ai_tool_appr_exec_idx', 'create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id)');
+    ensure_index('uc_ai_tool_appr_resume_idx', 'create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id)');
   end release_v26_6;
 begin
   say('Upgrading the UC AI schema objects...');

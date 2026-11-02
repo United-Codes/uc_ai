@@ -12,6 +12,8 @@ create table uc_ai_tools(
   server_condition     clob,                              -- PL/SQL function body returning boolean; the tool is offered only when it returns true
   code_mode_access     varchar2(10 char) default on null 'both' not null,
   execution_target     varchar2(10 char) default on null 'server' not null,  -- server = the body runs in the database; client = the body only checks the arguments and the browser runs the action after the turn
+  approval_mode        varchar2(30 char) default on null 'never' not null,  -- never | always | first_use_per_session: whether a call waits for the approval of the user
+  approval_condition   clob,                              -- PL/SQL function body returning boolean (TRUE = approval required); used when approval_mode is not never
   created_by           varchar2(255 char) not null,
   created_at           timestamp not null,
   updated_by           varchar2(255 char) not null,
@@ -24,7 +26,10 @@ create table uc_ai_tools(
   constraint uc_ai_tools_cma_ck check (code_mode_access in ('direct','code','both')),
   constraint uc_ai_tools_target_ck check (execution_target in ('server','client')),
   -- A client tool is never callable from a code mode program
-  constraint uc_ai_tools_client_cma_ck check (execution_target = 'server' or code_mode_access = 'direct')
+  constraint uc_ai_tools_client_cma_ck check (execution_target = 'server' or code_mode_access = 'direct'),
+  constraint uc_ai_tools_appr_ck check (approval_mode in ('never','always','first_use_per_session')),
+  -- A tool that needs approval is never callable from a code mode program
+  constraint uc_ai_tools_appr_cma_ck check (approval_mode = 'never' or code_mode_access = 'direct')
 );
 
 create sequence uc_ai_tool_parameters_seq;
@@ -743,6 +748,9 @@ create table uc_ai_chat_messages (
   -- tracked only on the 'user' row. Resolved from uc_ai_chat_client_policy in
   -- AI_SEND_MESSAGE, never from the client; null = client tools off.
   client_tools          clob,
+  -- Approval that this turn resumes (uc_ai_tool_approvals.id), tracked only on the
+  -- 'user' row of a resume turn. Set by AI_APPROVE / AI_DENY; null for a normal turn.
+  approval_id           number,
   -- Widget snapshot of the answer (JSON array of parts), tracked only on the
   -- 'assistant' row. Rendered once by execute_agent_job and stored only when the
   -- answer holds a widget or a rejected one; null for a plain answer.
@@ -824,6 +832,39 @@ create table uc_ai_chat_client_actions (
   constraint uc_ai_chat_cact_payload_ck check (payload is json)
 );
 
+-- Tool calls that wait for the approval of a user. The call is stored frozen: the
+-- arguments are the ones the model sent. The turn ends with a placeholder result. An
+-- approval starts a new turn that runs the frozen call. See uc_ai_tool_approval.
+-- No foreign key on resume_execution_id: the resume turn may be deleted on its own.
+create sequence uc_ai_tool_approvals_seq;
+
+create table uc_ai_tool_approvals (
+  id                   number default on null uc_ai_tool_approvals_seq.nextval not null,
+  session_id           varchar2(255 char) not null,
+  execution_id         number not null,                -- execution that froze the call
+  tool_code            varchar2(255 char) not null,
+  tool_updated_at      timestamp not null,             -- uc_ai_tools.updated_at when the call was frozen
+  arguments            clob not null,                  -- as the model sent them, never _ctx
+  tool_call_id         varchar2(255 char),             -- audit only; ids repeat across turns with some providers
+  acting_user          varchar2(255 char) not null,
+  approver             varchar2(30 char) not null,     -- who may decide, for example uc_ai_chat
+  status               varchar2(20 char) default on null 'pending' not null,
+  expires_at           timestamp not null,
+  decided_by           varchar2(255 char),
+  decided_at           timestamp,
+  resume_execution_id  number,                         -- execution that ran the call after the approval
+  result               clob,
+  created_at           timestamp default on null systimestamp not null,
+  constraint uc_ai_tool_appr_pk primary key (id),
+  constraint uc_ai_tool_appr_exec_fk foreign key (execution_id) references uc_ai_agent_executions(id) on delete cascade,
+  constraint uc_ai_tool_appr_status_ck check (status in ('pending','approved','denied','expired','running','executed','failed')),
+  constraint uc_ai_tool_appr_args_ck check (arguments is json)
+);
+
+create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status);
+create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id);
+create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id);
+
 comment on table  uc_ai_chat_messages is 'Messages of the AI mode of the UC AI Chat plug-in: one row per user message, answer, tool call and tool result';
 comment on column uc_ai_chat_messages.session_id is 'Chat session. Equals uc_ai_agent_sessions.session_id';
 comment on column uc_ai_chat_messages.execution_id is 'Agent execution (uc_ai_agent_executions.id) that produced the row';
@@ -834,3 +875,7 @@ comment on column uc_ai_tools.execution_target is 'server | client. A client too
 comment on column uc_ai_chat_messages.client_tools is 'Client tool policy of the turn (JSON object), user row only';
 comment on table  uc_ai_chat_client_policy is 'Client tools that the chat of an app or page may use, with the values each one may use';
 comment on table  uc_ai_chat_client_actions is 'Browser actions queued by the client tool calls of a finished chat turn. The browser claims each one once';
+comment on column uc_ai_tools.approval_mode is 'never | always | first_use_per_session. A call that needs approval is frozen and runs only after the user approves it';
+comment on column uc_ai_tools.approval_condition is 'PL/SQL function body returning boolean (TRUE = approval required). Binds :ARGS, :USER and :CTX';
+comment on column uc_ai_chat_messages.approval_id is 'Approval (uc_ai_tool_approvals.id) that this resume turn runs, user row only';
+comment on table  uc_ai_tool_approvals is 'Tool calls that wait for the approval of a user. The call is stored frozen and runs in a new turn after the approval';
