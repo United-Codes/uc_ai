@@ -17,6 +17,7 @@ create or replace package body test_uc_ai_tool_approval as
   gc_fixture_agent constant varchar2(50 char)  := 'TEST_APPR_FIXTURE';
   gc_session       constant varchar2(255 char) := 'TEST_APPR_SESSION';
   gc_other_session constant varchar2(255 char) := 'TEST_APPR_OTHER_SESSION';
+  gc_write_session constant varchar2(255 char) := 'TEST_APPR_WRITE_SESSION';
   gc_test_user     constant varchar2(255 char) := 'TEST_USER';
   gc_user          constant varchar2(255 char) := 'ALICE';
   gc_approver      constant varchar2(30 char)  := 'uc_ai_chat';
@@ -46,6 +47,16 @@ create or replace package body test_uc_ai_tool_approval as
   g_runs    pls_integer := 0;
   -- @dblinter ignore(g-9105): same reason
   g_exec_id number;
+
+  -- What the spy tools saw (see record_spy)
+  -- @dblinter ignore(g-9105): package-level test state keeps the g_ prefix like every other package variable
+  g_spy_calls        pls_integer := 0;
+  -- @dblinter ignore(g-9105): same reason
+  g_spy_approver     varchar2(30 char);
+  -- @dblinter ignore(g-9105): same reason
+  g_spy_set_approver varchar2(30 char);
+  -- @dblinter ignore(g-9105): same reason
+  g_spy_user         varchar2(255 char);
 
 
   function make_exec(p_session in varchar2) return number
@@ -94,6 +105,71 @@ create or replace package body test_uc_ai_tool_approval as
   end boom;
 
 
+  function ran_write(p_label in varchar2) return varchar2
+  as
+  begin
+    g_runs := g_runs + 1;
+    insert into uc_ai_chat_messages (session_id, role, content, turn_status, created_by)
+    values (gc_write_session, 'user', p_label, 'done', gc_test_user);
+    return '{"ran":"' || p_label || '"}';
+  end ran_write;
+
+
+  procedure record_spy
+  as
+    l_ctx uc_ai.t_exec_context := uc_ai.get_exec_context;
+    l_set uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+  begin
+    g_runs              := g_runs + 1;
+    g_spy_calls         := g_spy_calls + 1;
+    g_spy_approver      := l_ctx.approver;
+    g_spy_set_approver  := l_set.ctx_approver;
+    g_spy_user          := l_ctx.acting_user;
+  end record_spy;
+
+  function spy(p_label in varchar2) return varchar2
+  as
+  begin
+    record_spy;
+    return '{"ran":"' || p_label || '"}';
+  end spy;
+
+  function spy_boom(p_label in varchar2) return varchar2
+  as
+  begin
+    record_spy;
+    raise_application_error(-20124, 'spy failure of ' || p_label);
+  end spy_boom;
+
+  function spy_validator(p_label in varchar2) return varchar2
+  as
+  begin
+    record_spy;
+    return null; -- a valid call
+  end spy_validator;
+
+  function ran_error(p_label in varchar2) return varchar2
+  as
+  begin
+    g_runs := g_runs + 1;
+    return '{"error":"nothing found for ' || p_label || '"}';
+  end ran_error;
+
+  function ran_refused(p_label in varchar2) return varchar2
+  as
+  begin
+    g_runs := g_runs + 1;
+    return '{"status":"refused"}';
+  end ran_refused;
+
+  function reject_validator(p_label in varchar2) return varchar2
+  as
+  begin
+    g_runs := g_runs + 1;
+    return 'The call is not valid.'; -- a reason: the validator rejects the call
+  end reject_validator;
+
+
   function probe(p_label in varchar2) return varchar2
   as
     l_ctx uc_ai.t_exec_context := uc_ai.get_exec_context;
@@ -123,6 +199,10 @@ create or replace package body test_uc_ai_tool_approval as
   as
   begin
     g_seen.delete;
+    g_spy_calls        := 0;
+    g_spy_approver     := null;
+    g_spy_set_approver := null;
+    g_spy_user         := null;
     g_runs    := 0;
     g_exec_id := make_exec(gc_session);
   end reset_probe;
@@ -144,13 +224,26 @@ create or replace package body test_uc_ai_tool_approval as
   end delete_tool;
 
 
-  -- the tools of the approval tests (their parameters and tags go with them)
+  -- The tools of the approval tests. Their parameters and tags go with them: both
+  -- tables reference uc_ai_tools with on delete cascade, and nothing else does. The
+  -- underscores of the prefix are escaped: they are no wildcards here.
   procedure delete_approval_tools
   as
   begin
-    delete from uc_ai_tools where code like gc_tool_prefix || '%';
+    delete from uc_ai_tools where code like replace(gc_tool_prefix, '_', '\_') || '%' escape '\';
     commit;
   end delete_approval_tools;
+
+  -- The agents of this suite, by their exact codes (a pattern of the helper has no escape)
+  procedure delete_fixture_agents
+  as
+  begin
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_plain_code);
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_parent_code);
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_child_code);
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_direct_code);
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_fixture_agent);
+  end delete_fixture_agents;
 
 
   procedure create_workflow(
@@ -182,7 +275,7 @@ create or replace package body test_uc_ai_tool_approval as
     -- executions commit autonomously and survive rollback, so purge by pattern
     delete_tool(gc_tool_child);
     delete_approval_tools;
-    uc_ai_test_agent_utils.delete_agents_cascade('TEST_APPR%');
+    delete_fixture_agents;
     commit;
 
     -- Child: only records what it sees
@@ -264,8 +357,8 @@ create or replace package body test_uc_ai_tool_approval as
     rollback;
     delete_tool(gc_tool_child);
     delete_approval_tools;
-    uc_ai_test_agent_utils.delete_agents_cascade('TEST_APPR%');
-    delete from uc_ai_tool_approvals where session_id like 'TEST_APPR%';
+    delete_fixture_agents;
+    delete from uc_ai_tool_approvals where session_id like 'TEST\_APPR%' escape '\';
     commit;
   end teardown;
 
@@ -461,13 +554,12 @@ create or replace package body test_uc_ai_tool_approval as
   procedure purge_committed
   as
   begin
-    delete from uc_ai_chat_messages where session_id like 'TEST_APPR%';
-    delete from uc_ai_tool_approvals where session_id like 'TEST_APPR%';
+    delete from uc_ai_chat_messages where session_id like 'TEST\_APPR%' escape '\';
+    delete from uc_ai_tool_approvals where session_id like 'TEST\_APPR%' escape '\';
     delete from uc_ai_agent_executions e
-     where e.session_id like 'TEST_APPR%'
+     where e.session_id like 'TEST\_APPR%' escape '\'
        and e.agent_id in (select a.id from uc_ai_agents a where a.code = gc_fixture_agent);
-    delete from uc_ai_tools where code like gc_tool_prefix || '%';
-    commit;
+    delete_approval_tools;
   end purge_committed;
 
   procedure rollback_each
@@ -956,9 +1048,25 @@ create or replace package body test_uc_ai_tool_approval as
     insert_approval('ALWAYS_USED', 'executed');
     ut.expect(status_of(call_alice('ALWAYS_USED')), 'always').to_equal('approval_pending');
 
-    -- a prior use lets the call run even where nobody can approve
-    ut.expect(json_value(call_tool('FIRST', '{}', run_settings(p_approver => null)), '$.ran'), 'prior use, no approver')
-      .to_equal('FIRST');
+    -- a prior use does not let the call run where nobody can approve: the refusal
+    ut.expect(status_of(call_tool('FIRST', '{}', run_settings(p_approver => null))), 'prior use, no approver')
+      .to_equal('refused');
+    ut.expect(g_runs).to_equal(1);
+
+    -- with a condition the condition alone decides: it says "approval" (true), a
+    -- prior use does not override it
+    l_id := register_tool('FIRST_COND', 'first_use_per_session', 'return true;');
+    insert_approval('FIRST_COND', 'executed');
+    ut.expect(status_of(call_alice('FIRST_COND')), 'condition true, prior use').to_equal('approval_pending');
+    ut.expect(status_of(call_tool('FIRST_COND', '{}', run_settings(p_approver => null))), 'condition true, no approver')
+      .to_equal('refused');
+    -- a condition that returns false lets the call run, with or without a prior use
+    l_id := register_tool('FIRST_COND_F', 'first_use_per_session', 'return false;');
+    ut.expect(json_value(call_alice('FIRST_COND_F'), '$.ran'), 'condition false, no prior use').to_equal('FIRST_COND_F');
+    -- a condition that fails needs approval, a prior use does not change that
+    l_id := register_tool('FIRST_COND_E', 'first_use_per_session', 'raise_application_error(-20001, ''x''); return false;');
+    insert_approval('FIRST_COND_E', 'executed');
+    ut.expect(status_of(call_alice('FIRST_COND_E')), 'condition fails, prior use').to_equal('approval_pending');
     ut.expect(g_runs).to_equal(2);
   end test_first_use_skips_after_executed;
 
@@ -1581,11 +1689,12 @@ create or replace package body test_uc_ai_tool_approval as
   end freeze;
 
   function frozen_and_approved(
-    p_suffix in varchar2
-  , p_args   in clob default '{}'
+    p_suffix   in varchar2
+  , p_args     in clob    default '{}'
+  , p_register in boolean default true
   ) return number
   as
-    l_id number := freeze(p_suffix, p_args);
+    l_id number := freeze(p_suffix, p_args, p_register);
   begin
     ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true), 'approve').to_be_null();
     return l_id;
@@ -2086,7 +2195,7 @@ create or replace package body test_uc_ai_tool_approval as
     commit;
 
     apply(l_msgs1);
-    ut.expect(json_value(nth_result(l_msgs1), '$.message'), 'run is over').to_equal('The approved call did not finish.');
+    ut.expect(json_value(nth_result(l_msgs1), '$.message'), 'run is over').to_equal('The approved call did not complete. It may not have run. Ask for it again.');
     ut.expect(row_status(l_id1)).to_equal('failed');
 
     apply(l_msgs2);
@@ -2187,7 +2296,7 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(row_status(l_executed), 'executed stays').to_equal('executed');
     ut.expect(json_value(row_result(l_executed), '$.ran'), 'result stays').to_equal('E');
     ut.expect(row_status(l_running), 'running under this execution').to_equal('failed');
-    ut.expect(json_value(row_result(l_running), '$.message')).to_equal('The approved call did not finish.');
+    ut.expect(json_value(row_result(l_running), '$.message')).to_equal('The approved call did not complete. It may not have run. Ask for it again.');
     ut.expect(row_status(l_other), 'running under another execution stays').to_equal('running');
 
     -- an unknown id is no error
@@ -2318,6 +2427,401 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(l_req like '%approval_pending%', 'the placeholder goes to the provider as it is').to_be_true();
     ut.expect(row_status(l_id)).to_equal('approved');
   end test_dispatch_hook_needs_session;
+
+
+  -- ==========================================================================
+  -- Follow-up of the review
+  -- ==========================================================================
+
+  -- a tool with its own body: p_function is the name of a fixture function
+  function register_custom(
+    p_suffix   in varchar2
+  , p_function in varchar2
+  , p_mode     in varchar2 default 'always'
+  , p_target   in varchar2 default 'server'
+  ) return uc_ai_tools.id%type
+  as
+  begin
+    return uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code          => gc_tool_prefix || p_suffix
+    , p_description        => 'Tool approval test tool'
+    , p_function_call      => 'return test_uc_ai_tool_approval.' || p_function || '(''' || p_suffix || ''');'
+    , p_json_schema        => json_object_t.parse(gc_empty_schema)
+    , p_created_by         => gc_test_user
+    , p_tags               => apex_t_varchar2(gc_tool_tag)
+    , p_execution_target   => p_target
+    , p_approval_mode      => p_mode
+    );
+  end register_custom;
+
+  -- the context of the run as the code of a tool would read it
+  function ctx_approver return varchar2
+  as
+    l_ctx uc_ai.t_exec_context := uc_ai.get_exec_context;
+  begin
+    return l_ctx.approver;
+  end ctx_approver;
+
+  function ctx_user return varchar2
+  as
+    l_ctx uc_ai.t_exec_context := uc_ai.get_exec_context;
+  begin
+    return l_ctx.acting_user;
+  end ctx_user;
+
+  function settings_approver return varchar2
+  as
+    l_set uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+  begin
+    return l_set.ctx_approver;
+  end settings_approver;
+
+  function write_rows return pls_integer
+  as
+    l_cnt pls_integer;
+  begin
+    select count(*) into l_cnt from uc_ai_chat_messages where session_id = gc_write_session;
+    return l_cnt;
+  end write_rows;
+
+  -- An execution that carries the resume turn: committed, so that other
+  -- transactions see it
+  function committed_exec return number
+  as
+    l_id number := make_exec(gc_session);
+  begin
+    commit;
+    return l_id;
+  end committed_exec;
+
+  procedure end_exec(p_exec_id in number)
+  as
+  begin
+    update uc_ai_agent_executions set status = 'failed', completed_at = systimestamp where id = p_exec_id;
+    commit;
+  end end_exec;
+
+
+  procedure test_turn_rollback_not_executed
+  as
+    l_tool   uc_ai_tools.id%type;
+    l_id     number;
+    l_resume number;
+    l_msgs   json_array_t;
+  begin
+    l_tool   := register_custom('TURN_RB', 'ran_write');
+    l_id     := freeze('TURN_RB', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true)).to_be_null();
+    l_resume := committed_exec;
+
+    -- the resume turn: the tool runs and writes, the row says executed
+    savepoint turn_start;
+    l_msgs := history('TURN_RB', l_id);
+    apply(l_msgs, run_settings(p_exec_id => l_resume));
+    ut.expect(g_runs, 'the tool ran').to_equal(1);
+    ut.expect(write_rows, 'the tool wrote').to_equal(1);
+    ut.expect(row_status(l_id), 'inside the turn').to_equal('executed');
+    ut.expect(json_value(nth_result(l_msgs), '$.ran'), 'the model gets the result').to_equal('TURN_RB');
+
+    -- the turn fails and is rolled back
+    rollback to savepoint turn_start;
+    ut.expect(write_rows, 'the write is gone').to_equal(0);
+    ut.expect(row_status(l_id), 'the row is NOT executed').to_equal('running');
+    ut.expect(uc_ai_tool_approval.has_prior_use(gc_session, gc_tool_prefix || 'TURN_RB', gc_user), 'no prior use').to_be_false();
+    ut.expect(row_result(l_id), 'no result is stored').to_be_null();
+
+    -- while the claiming execution still runs, nothing is decided about the row
+    l_msgs := history('TURN_RB', l_id);
+    apply(l_msgs, run_settings(p_exec_id => g_exec_id));
+    ut.expect(json_value(nth_result(l_msgs), '$.status'), 'claimer still runs').to_equal('approval_pending');
+    ut.expect(row_status(l_id)).to_equal('running');
+
+    -- the execution of the failed turn is over: the next turn fails the row
+    end_exec(l_resume);
+    l_msgs := history('TURN_RB', l_id);
+    apply(l_msgs, run_settings(p_exec_id => g_exec_id));
+    ut.expect(json_value(nth_result(l_msgs), '$.message'), 'did not complete')
+      .to_equal('The approved call did not complete. It may not have run. Ask for it again.');
+    ut.expect(row_status(l_id)).to_equal('failed');
+    ut.expect(g_runs, 'the tool did not run again').to_equal(1);
+    ut.expect(write_rows).to_equal(0);
+  end test_turn_rollback_not_executed;
+
+
+  procedure test_turn_commit_keeps_executed
+  as
+    l_tool   uc_ai_tools.id%type;
+    l_id     number;
+    l_resume number;
+    l_msgs   json_array_t;
+  begin
+    l_tool := register_custom('TURN_OK', 'ran_write');
+    l_id := freeze('TURN_OK', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true)).to_be_null();
+    l_resume := committed_exec;
+
+    l_msgs := history('TURN_OK', l_id);
+    apply(l_msgs, run_settings(p_exec_id => l_resume));
+    commit;
+
+    ut.expect(row_status(l_id)).to_equal('executed');
+    ut.expect(write_rows).to_equal(1);
+    ut.expect(uc_ai_tool_approval.has_prior_use(gc_session, gc_tool_prefix || 'TURN_OK', gc_user), 'prior use').to_be_true();
+
+    -- the committed result is replayed, never run again
+    l_msgs := history('TURN_OK', l_id);
+    apply(l_msgs, run_settings(p_exec_id => l_resume));
+    ut.expect(g_runs).to_equal(1);
+    ut.expect(json_value(nth_result(l_msgs), '$.ran')).to_equal('TURN_OK');
+  end test_turn_commit_keeps_executed;
+
+
+  procedure test_open_turn_row_is_not_waited_for
+  as
+    l_tool   uc_ai_tools.id%type;
+    l_id     number;
+    l_resume number;
+    l_msgs   json_array_t;
+  begin
+    l_tool := register_custom('TURN_LOCK', 'ran_write');
+    l_id := freeze('TURN_LOCK', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, true)).to_be_null();
+    l_resume := committed_exec;
+
+    -- the turn changed the row and did not commit: it holds the row lock
+    l_msgs := history('TURN_LOCK', l_id);
+    apply(l_msgs, run_settings(p_exec_id => l_resume));
+    ut.expect(row_status(l_id), 'changed in this transaction').to_equal('executed');
+
+    -- the autonomous transactions must not wait for this transaction (a deadlock)
+    uc_ai_tool_approval.close_unresumed(l_id, l_resume);
+    ut.expect(row_status(l_id), 'close_unresumed skipped the locked row').to_equal('executed');
+    ut.expect(uc_ai_tool_approval.decide(l_id, gc_session, gc_user, false), 'decide on it').to_equal('already_decided');
+
+    -- the turn is rolled back: the row is "running" and the closing fails it
+    rollback;
+    ut.expect(row_status(l_id)).to_equal('running');
+    uc_ai_tool_approval.close_unresumed(l_id, l_resume);
+    ut.expect(row_status(l_id), 'closed after the rollback').to_equal('failed');
+    ut.expect(json_value(row_result(l_id), '$.message'))
+      .to_equal('The approved call did not complete. It may not have run. Ask for it again.');
+  end test_open_turn_row_is_not_waited_for;
+
+
+  procedure test_tool_body_has_no_approver
+  as
+    l_tool  uc_ai_tools.id%type;
+    l_id    number;
+    l_msgs  json_array_t;
+    l_error pls_integer := 0;
+    l_res   clob;
+  begin
+    l_tool := register_custom('SPY', 'spy', 'never');
+    l_tool := register_custom('SPY_BOOM', 'spy_boom', 'never');
+    l_tool := register_custom('SPY_APPROVED', 'spy', 'always');
+    l_tool := register_custom('SPY_CLIENT', 'spy_validator', 'never', 'client');
+    open_chat_turn('SPY_CLIENT');
+
+    -- control: the run has the approver and the user
+    ut.expect(ctx_approver, 'before').to_equal(gc_approver);
+
+    -- a server tool
+    l_res := call_alice('SPY');
+    ut.expect(json_value(l_res, '$.ran'), 'result').to_equal('SPY');
+    ut.expect(g_spy_calls).to_equal(1);
+    ut.expect(g_spy_approver, 'context in the body').to_be_null();
+    ut.expect(g_spy_set_approver, 'build_from_globals in the body').to_be_null();
+    ut.expect(g_spy_user, 'acting user stays').to_equal(gc_user);
+    ut.expect(ctx_approver, 'restored after the body').to_equal(gc_approver);
+    ut.expect(ctx_user, 'user after the body').to_equal(gc_user);
+    ut.expect(settings_approver, 'settings after the body').to_equal(gc_approver);
+
+    -- a client tool (the validator)
+    l_res := call_alice('SPY_CLIENT');
+    ut.expect(json_value(l_res, '$.status'), 'validator result').to_equal('queued');
+    ut.expect(g_spy_calls).to_equal(2);
+    ut.expect(g_spy_approver, 'validator').to_be_null();
+    ut.expect(ctx_approver, 'restored after the validator').to_equal(gc_approver);
+
+    -- a body that raises: the context is back as well
+    begin
+      l_res := call_alice('SPY_BOOM');
+      ut.fail('the body must raise');
+    exception
+      when others then
+        l_error := sqlcode;
+    end;
+    ut.expect(l_error, 'the body raised').to_equal(-20124);
+    ut.expect(g_spy_calls).to_equal(3);
+    ut.expect(g_spy_approver, 'body that raises').to_be_null();
+    ut.expect(ctx_approver, 'restored after an error').to_equal(gc_approver);
+
+    -- the resume of an approved call runs the body without the approver as well
+    g_spy_approver := 'unset';
+    l_id := frozen_and_approved('SPY_APPROVED', p_register => false);
+    l_msgs := history('SPY_APPROVED', l_id);
+    apply(l_msgs);
+    ut.expect(g_spy_calls, 'the resume ran the body').to_equal(4);
+    ut.expect(g_spy_approver, 'resume').to_be_null();
+    ut.expect(ctx_approver, 'restored after the resume').to_equal(gc_approver);
+  end test_tool_body_has_no_approver;
+
+
+  procedure test_resume_needs_same_arguments
+  as
+    l_id   number := freeze('SAME_ARGS', '{"a":1,"b":{"c":2}}');
+
+    function resume_with(p_args in clob, p_id in number) return clob is
+    begin
+      return uc_ai_tools_api.execute_agent_tool(
+        p_tool_code   => gc_tool_prefix || 'SAME_ARGS'
+      , p_arguments   => json_object_t.parse(p_args)
+      , p_settings    => run_settings
+      , p_approval_id => p_id
+      );
+    end resume_with;
+  begin
+    update uc_ai_tool_approvals set status = 'running', resume_execution_id = g_exec_id where id = l_id;
+
+    ut.expect(is_unavailable(resume_with('{"a":2,"b":{"c":2}}', l_id)), 'other value').to_be_true();
+    ut.expect(is_unavailable(resume_with('{"a":1,"b":{"c":3}}', l_id)), 'other nested value').to_be_true();
+    ut.expect(is_unavailable(resume_with('{"a":1}', l_id)), 'missing argument').to_be_true();
+    ut.expect(is_unavailable(resume_with('{"a":1,"b":{"c":2},"d":3}', l_id)), 'extra argument').to_be_true();
+    ut.expect(is_unavailable(resume_with('{}', l_id)), 'no arguments').to_be_true();
+    ut.expect(g_runs, 'the tool body did not run').to_equal(0);
+
+    -- the same arguments: the order of keys does not matter, the run context is not an argument
+    ut.expect(json_value(resume_with('{"b":{"c":2},"a":1}', l_id), '$.ran'), 'other key order').to_equal('SAME_ARGS');
+    ut.expect(
+      json_value(resume_with('{"a":1,"b":{"c":2},"' || uc_ai.c_run_context_key || '":{"x":"y"}}', l_id), '$.ran')
+    , 'with the run context').to_equal('SAME_ARGS');
+    ut.expect(g_runs).to_equal(2);
+
+    -- is_resuming directly: no arguments are the empty object
+    ut.expect(uc_ai_tool_approval.is_resuming(l_id, gc_tool_prefix || 'SAME_ARGS', g_exec_id, '{"a":1,"b":{"c":2}}')).to_be_true();
+    ut.expect(uc_ai_tool_approval.is_resuming(l_id, gc_tool_prefix || 'SAME_ARGS', g_exec_id, '{"a":1}')).to_be_false();
+    ut.expect(uc_ai_tool_approval.is_resuming(l_id, gc_tool_prefix || 'SAME_ARGS', g_exec_id, null)).to_be_false();
+    ut.expect(uc_ai_tool_approval.is_resuming(l_id, gc_tool_prefix || 'SAME_ARGS', g_exec_id, 'no json')).to_be_false();
+  end test_resume_needs_same_arguments;
+
+
+  procedure test_failure_result_marks_failed
+  as
+    l_tool  uc_ai_tools.id%type;
+    l_id1   number;
+    l_id2   number;
+    l_id3   number;
+    l_msgs1 json_array_t;
+    l_msgs2 json_array_t;
+    l_msgs3 json_array_t;
+    l_msgs4 json_array_t;
+    l_again json_array_t;
+  begin
+    l_tool := register_custom('FAIL_ERR', 'ran_error');
+    l_tool := register_custom('FAIL_REF', 'ran_refused');
+    l_tool := register_custom('FAIL_CLIENT', 'reject_validator', 'always', 'client');
+    -- a tool with first_use_per_session: a failed call must not unlock it
+    l_tool := register_custom('FAIL_FIRST', 'ran_error', 'first_use_per_session');
+    open_chat_turn('FAIL_CLIENT');
+
+    l_id1 := frozen_and_approved('FAIL_ERR', p_register => false);
+    l_id2 := freeze('FAIL_REF', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id2, gc_session, gc_user, true)).to_be_null();
+    l_id3 := freeze('FAIL_CLIENT', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id3, gc_session, gc_user, true)).to_be_null();
+
+    l_msgs1 := history('FAIL_ERR', l_id1);
+    l_msgs2 := history('FAIL_REF', l_id2);
+    l_msgs3 := history('FAIL_CLIENT', l_id3);
+    apply(l_msgs1);
+    apply(l_msgs2);
+    apply(l_msgs3);
+
+    -- the model gets the real result of the tool
+    ut.expect(json_value(nth_result(l_msgs1), '$.error'), 'error result').to_equal('nothing found for FAIL_ERR');
+    ut.expect(json_value(nth_result(l_msgs2), '$.status'), 'refused result').to_equal('refused');
+    ut.expect(json_value(nth_result(l_msgs3), '$.status'), 'rejected by the validator').to_equal('rejected');
+    ut.expect(json_value(nth_result(l_msgs3), '$.reason')).to_equal('The call is not valid.');
+    ut.expect(g_runs, 'the tools ran').to_equal(3);
+
+    -- the rows are failed, with the result as it was
+    ut.expect(row_status(l_id1)).to_equal('failed');
+    ut.expect(row_status(l_id2)).to_equal('failed');
+    ut.expect(row_status(l_id3)).to_equal('failed');
+    ut.expect(json_value(row_result(l_id3), '$.status')).to_equal('rejected');
+    ut.expect(uc_ai_tool_approval.executed_calls(g_exec_id).get_size, 'executed_calls lists no failure').to_equal(0);
+
+    -- a failed call is no success for the replay: the stored result comes back, no second run
+    l_again := history('FAIL_ERR', l_id1);
+    apply(l_again);
+    ut.expect(json_value(nth_result(l_again), '$.error')).to_equal('nothing found for FAIL_ERR');
+    ut.expect(g_runs, 'no second run').to_equal(3);
+
+    -- and it unlocks no first use
+    l_id1 := freeze('FAIL_FIRST', p_register => false);
+    ut.expect(uc_ai_tool_approval.decide(l_id1, gc_session, gc_user, true)).to_be_null();
+    l_msgs4 := history('FAIL_FIRST', l_id1);
+    apply(l_msgs4);
+    ut.expect(row_status(l_id1)).to_equal('failed');
+    ut.expect(uc_ai_tool_approval.has_prior_use(gc_session, gc_tool_prefix || 'FAIL_FIRST', gc_user), 'no prior use').to_be_false();
+    ut.expect(status_of(call_alice('FAIL_FIRST', '{"again":true}')), 'the next call needs approval again').to_equal('approval_pending');
+  end test_failure_result_marks_failed;
+
+
+  procedure test_apply_needs_same_approver
+  as
+    l_id   number := frozen_and_approved('APPROVER');
+    l_msgs json_array_t := history('APPROVER', l_id);
+    l_text clob := l_msgs.to_clob;
+  begin
+    apply(l_msgs, run_settings(p_approver => null));
+    ut.expect(l_msgs.to_clob, 'no approver').to_equal(l_text);
+    apply(l_msgs, run_settings(p_approver => 'another_approver'));
+    ut.expect(l_msgs.to_clob, 'another approver').to_equal(l_text);
+    ut.expect(g_runs).to_equal(0);
+    ut.expect(row_status(l_id), 'the row is not claimed').to_equal('approved');
+
+    -- the run of the approver of the request
+    apply(l_msgs);
+    ut.expect(json_value(nth_result(l_msgs), '$.ran'), 'control').to_equal('APPROVER');
+    ut.expect(g_runs).to_equal(1);
+  end test_apply_needs_same_approver;
+
+
+  procedure test_decide_refreshes_deadline
+  as
+    l_id1   number := freeze('DEADLINE');
+    l_id2   number := freeze('DEADLINE', p_register => false, p_args => '{"n":2}');
+    l_msgs  json_array_t;
+    l_old   timestamp;
+    l_after timestamp;
+    l_now   timestamp;
+  begin
+    -- the request is old and its time is almost over
+    update uc_ai_tool_approvals
+       -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+       set expires_at = cast(systimestamp as timestamp) + numtodsinterval(5, 'second')
+         , created_at = created_at - numtodsinterval(uc_ai_tool_approval.c_ttl_minutes + 1, 'minute')
+     where id in (l_id1, l_id2);
+    commit;
+
+    select expires_at into l_old from uc_ai_tool_approvals where id = l_id2;
+
+    ut.expect(uc_ai_tool_approval.decide(l_id1, gc_session, gc_user, true), 'approve').to_be_null();
+    ut.expect(uc_ai_tool_approval.decide(l_id2, gc_session, gc_user, false), 'deny').to_be_null();
+
+    l_now := cast(systimestamp as timestamp); -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+    select expires_at into l_after from uc_ai_tool_approvals where id = l_id1;
+    ut.expect(l_after > l_now + numtodsinterval(uc_ai_tool_approval.c_ttl_minutes - 1, 'minute'), 'fresh deadline').to_be_true();
+    select expires_at into l_after from uc_ai_tool_approvals where id = l_id2;
+    ut.expect(l_after, 'a denial keeps the old deadline').to_equal(l_old);
+
+    -- the approval of an old request still runs: the new deadline counts
+    l_msgs := history('DEADLINE', l_id1);
+    apply(l_msgs);
+    ut.expect(json_value(nth_result(l_msgs), '$.ran'), 'runs').to_equal('DEADLINE');
+    ut.expect(row_status(l_id1)).to_equal('executed');
+  end test_decide_refreshes_deadline;
 
 end test_uc_ai_tool_approval;
 /

@@ -37,6 +37,16 @@ create or replace package test_uc_ai_tool_approval as
   function ran_validator(p_label in varchar2) return varchar2;
   -- Fixture: the body of a tool that fails with an error that holds a secret
   function boom(p_label in varchar2) return varchar2;
+  -- Fixtures: a tool that writes a row (the write belongs to the transaction of the
+  -- caller), tools that record the approver they see, a tool that returns an error
+  -- result, one that returns a status of no success, and a validator that rejects
+  function ran_write(p_label in varchar2) return varchar2;
+  function spy(p_label in varchar2) return varchar2;
+  function spy_boom(p_label in varchar2) return varchar2;
+  function spy_validator(p_label in varchar2) return varchar2;
+  function ran_error(p_label in varchar2) return varchar2;
+  function ran_refused(p_label in varchar2) return varchar2;
+  function reject_validator(p_label in varchar2) return varchar2;
 
   --%test(A top-level run without p_acting_user acts as the creator of the run)
   procedure test_acting_user_defaults_to_created_by;
@@ -201,6 +211,32 @@ create or replace package test_uc_ai_tool_approval as
 
   --%test(A client tool approved and run in the resume turn returns queued and executed_calls shows it)
   procedure test_apply_client_tool_queued;
+
+  -- ---- follow-up of the review ------------------------------------------------------
+
+  --%test(A turn that is rolled back leaves the row running, the next apply fails it and the tool does not run again)
+  procedure test_turn_rollback_not_executed;
+
+  --%test(A turn that is committed keeps the row executed)
+  procedure test_turn_commit_keeps_executed;
+
+  --%test(close_unresumed and decide do not wait for the row that the open turn changed)
+  procedure test_open_turn_row_is_not_waited_for;
+
+  --%test(A tool body sees no approver, the acting user stays, the context is back after the body, also after an error)
+  procedure test_tool_body_has_no_approver;
+
+  --%test(A resume with other arguments gets the unavailable result, the order of keys and the run context do not matter)
+  procedure test_resume_needs_same_arguments;
+
+  --%test(An error result, a refused status and a rejection by a validator make the row failed, not executed)
+  procedure test_failure_result_marks_failed;
+
+  --%test(A run without the approver of the request does not run the call)
+  procedure test_apply_needs_same_approver;
+
+  --%test(An approval gets a fresh deadline for the claim, a denial keeps the old one)
+  procedure test_decide_refreshes_deadline;
 
   --%test(generate_text applies the decision before the provider gets the history)
   procedure test_dispatch_hook_integration;

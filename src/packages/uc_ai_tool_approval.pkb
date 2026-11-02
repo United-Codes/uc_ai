@@ -152,11 +152,18 @@ exception
     pragma autonomous_transaction;
     l_now     timestamp := now_ts;
     l_new     uc_ai_tool_approvals.status%type;
+    l_deadline timestamp;
     l_status  uc_ai_tool_approvals.status%type;
     l_expires uc_ai_tool_approvals.expires_at%type;
   begin
     -- a decision that is not a clear yes is a no
     l_new := case when coalesce(p_approve, false) then 'approved' else 'denied' end;
+
+    -- An approval gets a fresh deadline for the claim of the call: a slow job queue
+    -- must not let a decision expire. A denial keeps the old one.
+    if l_new = 'approved' then
+      l_deadline := l_now + numtodsinterval(c_ttl_minutes, 'minute');
+    end if;
 
     -- the whole decision is this one statement: the first one wins, a second one
     -- finds no pending row
@@ -164,6 +171,7 @@ exception
        set a.status     = l_new
          , a.decided_by = p_user
          , a.decided_at = l_now
+         , a.expires_at = coalesce(l_deadline, a.expires_at)
      where a.id          = p_approval_id
        and a.session_id  = p_session_id
        and a.acting_user = p_user
@@ -207,13 +215,18 @@ exception
     p_approval_id in number
   , p_tool_code   in varchar2
   , p_exec_id     in number
+  , p_arguments   in clob
   ) return boolean
   as
-    l_found number;
+    l_found     number;
+    l_arguments clob;
   begin
     if p_approval_id is null or p_tool_code is null or p_exec_id is null then
       return false;
     end if;
+
+    -- no arguments are the empty object, as for a request
+    l_arguments := coalesce(p_arguments, to_clob('{}'));
 
     select 1
       into l_found
@@ -222,6 +235,8 @@ exception
        and a.status              = 'running'
        and lower(a.tool_code)    = lower(p_tool_code)
        and a.resume_execution_id = p_exec_id
+       -- the call that runs is the call that was approved (the order of keys does not matter)
+       and json_equal(a.arguments, l_arguments)
        and exists (
              select 1
                from uc_ai_agent_executions e
@@ -281,7 +296,7 @@ exception
   function unfinished_result return clob
   as
   begin
-    return status_result('failed', 'The approved call did not finish.');
+    return status_result('failed', 'The approved call did not complete. It may not have run. Ask for it again.');
   end unfinished_result;
 
   function not_available_result return clob
@@ -413,6 +428,51 @@ exception
     end if;
   end finish_row;
 
+  -- The end of a call that RAN, in the transaction of the turn (no autonomous
+  -- transaction): the row changes together with what the tool wrote. When the turn
+  -- is rolled back, the row stays "running" and the next apply_decisions or
+  -- close_unresumed fails it, so a result that does not exist any more is never
+  -- replayed and does not count as a prior use.
+  procedure settle_row(
+    p_id     in number
+  , p_to     in varchar2
+  , p_result in clob
+  )
+  as
+  begin
+    update uc_ai_tool_approvals a
+       set a.status = p_to
+         , a.result = p_result
+     where a.id     = p_id
+       and a.status = 'running';
+    if sql%rowcount = 0 then
+      uc_ai_logger.log_warn('Approval changed while the resume was running', gc_scope_prefix || 'settle_row', 'Approval: ' || p_id || ', to ' || p_to);
+    end if;
+  end settle_row;
+
+  -- True when the result of a tool is no success: an error member, or a status that
+  -- says the call did not run. The one place for that list.
+  function is_failure_result(
+    p_result in clob
+  ) return boolean
+  as
+    l_obj    json_object_t;
+    l_status varchar2(100 char);
+  begin
+    if p_result is null then
+      return false;
+    end if;
+    l_obj := json_object_t.parse(p_result);
+    if l_obj.has('error') then
+      return true;
+    end if;
+    l_status := l_obj.get_string('status');
+    return l_status in ('rejected', 'unavailable', 'refused', 'approval_pending');
+  exception
+    when others then -- @dblinter ignore(G-5040): a result that is no JSON object is the result of a tool, not a failure
+      return false;
+  end is_failure_result;
+
   -- The row of a placeholder: the id, the session and the acting user of the run
   function read_row(
     p_id       in  number
@@ -533,7 +593,7 @@ exception
         , sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace
         );
         l_text := failed_result;
-        finish_row(p_row.id, 'running', 'failed', l_text, p_settings.ctx_exec_id, p_tool_call_id);
+        settle_row(p_row.id, 'failed', l_text);
         patch(p_item, l_text);
         return;
     end;
@@ -541,8 +601,13 @@ exception
     -- a tool that returns nothing gives an empty object, so a stored result is
     -- never null: the replay needs the result as it was
     l_result := coalesce(l_result, to_clob('{}'));
+
+    -- "executed" means the tool ran and did not fail. A rejection (a client validator),
+    -- an error result or a gate that closed give the model the result as it is, and
+    -- the row is "failed": it unlocks no first use and is not replayed as a success.
+    -- Both changes belong to the transaction of the turn, see settle_row.
     begin
-      finish_row(p_row.id, 'running', 'executed', l_result, p_settings.ctx_exec_id, p_tool_call_id);
+      settle_row(p_row.id, case when is_failure_result(l_result) then 'failed' else 'executed' end, l_result);
     exception
       when others then -- @dblinter ignore(G-5040): the call ran; the model must get the result even when the row could not be stored
         uc_ai_logger.log_error(
@@ -628,6 +693,12 @@ exception
           -- the run of a resume is an execution: without one the call cannot be claimed
           if p_settings.ctx_exec_id is null then
             uc_ai_logger.log_warn('Approved call not run, the run has no execution', l_scope, 'Approval: ' || p_approval_id);
+            return;
+          end if;
+
+          -- the run must be one that could have asked: the approver of the request
+          if p_settings.ctx_approver is null or p_settings.ctx_approver <> l_row.approver then
+            uc_ai_logger.log_warn('Approved call not run, the run is not one that could have asked', l_scope, 'Approval: ' || p_approval_id);
             return;
           end if;
 
@@ -748,21 +819,38 @@ exception
     l_not_found  := status_result('failed', 'The approved call was not found in the conversation. It did not run.');
     l_unfinished := unfinished_result;
 
-    -- approved, but no run claimed it: the placeholder was not in the history
-    update uc_ai_tool_approvals a
-       set a.status              = 'failed'
-         , a.result              = l_not_found
-         , a.resume_execution_id = coalesce(a.resume_execution_id, p_execution_id)
-     where a.id     = p_approval_id
-       and a.status = 'approved';
-
-    -- claimed by this run, and the run ended without a result
-    update uc_ai_tool_approvals a
-       set a.status = 'failed'
-         , a.result = l_unfinished
-     where a.id                  = p_approval_id
-       and a.status              = 'running'
-       and a.resume_execution_id = p_execution_id;
+    -- SKIP LOCKED: a row that the turn of the caller changed and did not commit yet is
+    -- locked by that transaction. Waiting for it would wait for the caller itself
+    -- (a deadlock of the transaction with its own autonomous transaction). Such a row
+    -- is not unfinished: the turn settled it, and its fate is the fate of the turn.
+    <<row_loop>>
+    for rec in (
+      select a.id, a.status
+        from uc_ai_tool_approvals a
+       where a.id = p_approval_id
+         and (
+               a.status = 'approved'
+            or (a.status = 'running' and a.resume_execution_id = p_execution_id)
+             )
+         for update skip locked
+    ) loop
+      if rec.status = 'approved' then
+        -- approved, but no run claimed it: the placeholder was not in the history
+        -- @dblinter ignore(G-3210): the loop holds the one row of the request, found by its primary key
+        update uc_ai_tool_approvals a
+           set a.status              = 'failed'
+             , a.result              = l_not_found
+             , a.resume_execution_id = coalesce(a.resume_execution_id, p_execution_id)
+         where a.id = rec.id;
+      else
+        -- claimed by this run, and the run ended without a result
+        -- @dblinter ignore(G-3210): the loop holds the one row of the request, found by its primary key
+        update uc_ai_tool_approvals a
+           set a.status = 'failed'
+             , a.result = l_unfinished
+         where a.id = rec.id;
+      end if;
+    end loop row_loop;
 
     commit; -- @dblinter ignore(G-6040): commits on its own, the closing must survive a rollback of the turn
   end close_unresumed;

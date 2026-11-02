@@ -1646,6 +1646,9 @@ create or replace package body uc_ai_tools_api as
     l_fc_code clob;
     l_target  uc_ai_tools.execution_target%type;
     l_args    json_object_t;
+    l_prev    uc_ai.t_exec_context;
+    l_inner   uc_ai.t_exec_context;
+    l_result  clob;
   begin
     begin
       select function_call, execution_target
@@ -1680,21 +1683,39 @@ create or replace package body uc_ai_tools_api as
 
     l_args.put(uc_ai.c_run_context_key, run_context_object(p_run_context));
 
-    -- A client tool only validates here. The browser runs the action after the
-    -- turn, from the model's own arguments (never from this copy, which holds the
-    -- run context).
-    if l_target = 'client' then
-      return execute_client_tool(
-               p_tool_code => p_tool_code
-             , p_validator => l_fc_code
-             , p_arguments => l_args
-             );
-    end if;
+    -- The code of the tool is not the code of the run: it can start a run of its own
+    -- (uc_ai.generate_text). That run must not inherit the approver, or it could
+    -- approve calls nobody asked the user about. The acting user stays. The
+    -- context of the caller is back after the body, also when the body raises.
+    l_prev  := uc_ai.get_exec_context;
+    l_inner := l_prev;
+    l_inner.approver := null;
+    uc_ai.set_exec_context(l_inner);
 
-    return exec_function_call(
-      p_function_call => l_fc_code
-    , p_arguments     => l_args
-    );
+    begin
+      -- A client tool only validates here. The browser runs the action after the
+      -- turn, from the model's own arguments (never from this copy, which holds the
+      -- run context).
+      if l_target = 'client' then
+        l_result := execute_client_tool(
+                      p_tool_code => p_tool_code
+                    , p_validator => l_fc_code
+                    , p_arguments => l_args
+                    );
+      else
+        l_result := exec_function_call(
+                      p_function_call => l_fc_code
+                    , p_arguments     => l_args
+                    );
+      end if;
+    exception
+      when others then
+        uc_ai.set_exec_context(l_prev);
+        raise;
+    end;
+    uc_ai.set_exec_context(l_prev);
+
+    return l_result;
   exception
     when others then
       uc_ai_logger.log_error('Error in execute_tool: %s', l_scope, sqlerrm || ' ' || sys.dbms_utility.format_error_backtrace);
@@ -1940,7 +1961,10 @@ create or replace package body uc_ai_tools_api as
    * The tool needs approval when its mode is not 'never' and its condition is null,
    * returns true, returns null or fails. A condition that returns false lets the call
    * run. With the mode 'first_use_per_session', a call also runs when a call of the
-   * same user in the same session already ran.
+   * same user in the same session already ran, but ONLY for a tool without a
+   * condition and in a run that has an approver (the run could have asked). With a
+   * condition, the condition alone decides: false runs the call, anything else needs
+   * approval each time, whatever ran before.
    *
    * The condition sees the arguments in the shape the tool handler reads
    * (unwrap_object_parameter) without the run context. The stored request holds
@@ -1997,7 +2021,12 @@ create or replace package body uc_ai_tools_api as
       end if;
     end if;
 
+    -- the prior use skips the approval only for a tool without a condition (a condition
+    -- that says "approval" is not overridden by an earlier call) and only in a run
+    -- that has an approver (a run that could not have asked gets no skip)
     if l_mode = 'first_use_per_session'
+       and (l_condition is null or sys.dbms_lob.getlength(l_condition) = 0)
+       and p_settings.ctx_approver is not null
        and uc_ai_tool_approval.has_prior_use(
              p_session_id  => p_settings.ctx_session_id
            , p_tool_code   => p_tool_code
@@ -2035,6 +2064,27 @@ create or replace package body uc_ai_tools_api as
   end approval_gate;
 
 
+  /*
+   * The arguments of a call as the model sent them: never with the run context. This
+   * is the form that a request stores and that the resume compares.
+   */
+  function frozen_arguments(
+    p_arguments in json_object_t
+  ) return clob
+  as
+    l_frozen json_object_t;
+  begin
+    if p_arguments is null then
+      return to_clob('{}');
+    end if;
+    l_frozen := json_object_t.parse(p_arguments.to_clob);
+    if l_frozen.has(uc_ai.c_run_context_key) then
+      l_frozen.remove(uc_ai.c_run_context_key);
+    end if;
+    return l_frozen.to_clob;
+  end frozen_arguments;
+
+
   function execute_agent_tool(
     p_tool_code   in uc_ai_tools.code%type
   , p_arguments   in json_object_t
@@ -2065,6 +2115,7 @@ create or replace package body uc_ai_tools_api as
                  p_approval_id => p_approval_id
                , p_tool_code   => p_tool_code
                , p_exec_id     => p_settings.ctx_exec_id
+               , p_arguments   => frozen_arguments(p_arguments)
                )
     then
       uc_ai_logger.log_warn('Tool call refused, the approval id does not name a call that this run resumes', l_scope, p_tool_code);

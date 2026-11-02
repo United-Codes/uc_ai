@@ -117,8 +117,9 @@ as
    * @param p_approval_id  approval (uc_ai_tool_approvals.id) that this call runs.
    *                     Used by the resume of a frozen call (tool approval): the call
    *                     skips the approval gate only when uc_ai_tool_approval.is_resuming
-   *                     is true for the id, the tool and the execution of the settings
-   *                     (a row that this run claimed). Any other call with an approval
+   *                     is true for the id, the tool, the arguments and the execution
+   *                     of the settings (a row that this run claimed, with the
+   *                     arguments that were approved). Any other call with an approval
    *                     id gets the result of an unavailable tool. All other gates
    *                     (offered, client turn, scheme, condition) apply as for any call.
    * @return the tool's (or the program's) CLOB result
@@ -274,7 +275,10 @@ as
    * @param p_approval_mode      When a call of the tool needs the approval of the user:
    *                             'never' (default), 'always' or 'first_use_per_session'
    *                             (once a call of the user ran in the session, later calls
-   *                             of that user in that session need no approval). The values
+   *                             of that user in that session need no approval; this holds
+   *                             only for a tool without p_approval_condition and in a run
+   *                             that has an approver. With a condition, the condition alone
+   *                             decides each time). The values
    *                             are exact: any other value raises c_err_invalid_config.
    *                             A call that needs approval does not run. It is stored
    *                             frozen, and the user decides in a later turn. A tool with
@@ -358,7 +362,10 @@ as
    * @param p_approval_mode      When a call of the tool needs the approval of the user:
    *                             'never', 'always' or 'first_use_per_session'
    *                             (once a call of the user ran in the session, later calls
-   *                             of that user in that session need no approval). The values
+   *                             of that user in that session need no approval; this holds
+   *                             only for a tool without p_approval_condition and in a run
+   *                             that has an approver. With a condition, the condition alone
+   *                             decides each time). The values
    *                             are exact: any other value raises c_err_invalid_config.
    *                             A call that needs approval does not run. It is stored
    *                             frozen, and the user decides in a later turn. A tool with
@@ -412,6 +419,8 @@ as
    *
    * @param p_tool_code          Code of the tool
    * @param p_approval_mode      'never', 'always' or 'first_use_per_session'
+   *                             (the prior use of first_use_per_session counts only for a
+   *                             tool without a condition and in a run that has an approver)
    * @param p_approval_condition Body of a PL/SQL function that returns boolean
    *                             (see create_tool_from_schema)
    */

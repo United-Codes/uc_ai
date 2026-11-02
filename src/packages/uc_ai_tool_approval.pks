@@ -19,6 +19,34 @@ as
    * The package has no package state. The policy of a tool (approval_mode,
    * approval_condition on uc_ai_tools) is read and applied by the gate in
    * uc_ai_tools_api.execute_agent_tool. This package stores the request.
+   *
+   * Policy first_use_per_session: a call needs no approval when a call of the same
+   * user in the same session already ran (see has_prior_use), but ONLY for a tool
+   * without a condition and in a run that has an approver. A tool with a condition
+   * is decided by the condition alone each time: false runs the call, anything else
+   * (true, null, an error) needs approval, whatever ran before.
+   *
+   * TRUST BOUNDARY
+   * The grants are the security of this feature. EXECUTE on uc_ai_tool_approval, on
+   * uc_ai_agents_api.execute_agent (the parameters p_acting_user and p_approver) and
+   * on uc_ai.set_exec_context lets the caller approve and run the call of anybody:
+   * decide does not check the approver column, and an execution context can name any
+   * user and any approver. No application code, and no code that a tool or a model can
+   * reach, may hold these grants. Only the code that asks the user (for the chat: the
+   * plug-in backend) may call them.
+   *
+   * KNOWN LIMITATIONS
+   *  - The run context is not frozen. The resume uses the run context (_ctx) of the
+   *    resume turn, not the one of the request.
+   *  - The check "the tool changed after the request" compares uc_ai_tools.updated_at.
+   *    A change of uc_ai_tool_parameters does not change that column, so such a change
+   *    is not found.
+   *  - first_use_per_session is scoped to the session, the tool and the user. It does
+   *    not look at the arguments of the earlier call.
+   *  - A tool handler that commits inside a turn that fails later leaves its changes
+   *    and a request that is "running" or still "pending" behind. The rows fail closed:
+   *    close_unresumed and apply_decisions turn a "running" row of an ended execution
+   *    into "failed", and a pending row expires.
    */
 
   -- Minutes a request waits for a decision. After that time the row is expired.
@@ -87,6 +115,9 @@ as
    * The decision is accepted for a row of THIS session and THIS user (acting_user)
    * that is pending and not expired. It sets the status "approved" or "denied" and
    * decided_by and decided_at. The first decision wins: a second one changes nothing.
+   * An approval also sets a new expires_at (now plus c_ttl_minutes), the time that
+   * the resume has to claim the call: a slow job queue does not expire a decision.
+   * A denial keeps the old expires_at.
    *
    * A row that is not found for the session and the user is "not_found", also when
    * the row belongs to somebody else: the answer never shows the rows of other users.
@@ -108,18 +139,23 @@ as
   /*
    * True when the run is the resume of this call: the row exists, its status is
    * "running" (apply_decisions claimed it for this run), the tool is the same (case
-   * is ignored), the row was claimed by the execution p_exec_id, and the session of
-   * the row is the session of that execution. uc_ai_tools_api.execute_agent_tool
-   * asks this before it skips the approval gate for a call with an approval id.
+   * is ignored), the row was claimed by the execution p_exec_id, the session of the
+   * row is the session of that execution, and the arguments are the arguments that
+   * were approved (JSON equal: the order of keys does not matter).
+   * uc_ai_tools_api.execute_agent_tool asks this before it skips the approval gate
+   * for a call with an approval id.
    *
    * @param p_approval_id  Id of the request
    * @param p_tool_code    Tool that is called
    * @param p_exec_id      Execution of the run (ctx_exec_id of the settings)
+   * @param p_arguments    Arguments of the call as the model sent them, without the
+   *                       run context (null is the empty object)
    */
   function is_resuming(
     p_approval_id in number
   , p_tool_code   in varchar2
   , p_exec_id     in number
+  , p_arguments   in clob
   ) return boolean;
 
   /*
@@ -136,21 +172,32 @@ as
    *  - pending, not expired: the placeholder stays.
    *  - pending, expired: the row becomes "expired", the result says so.
    *  - denied or expired: the result says that the call did not run.
-   *  - approved: the frozen call runs exactly once. apply_decisions claims the row
-   *    with one autonomous update (approved to running), checks that the tool did
+   *  - approved: the frozen call runs exactly once, in a run that has the approver
+   *    of the request (ctx_approver = approver; else the placeholder stays).
+   *    apply_decisions claims the row with one autonomous update (approved to
+   *    running, with resume_execution_id and tool_call_id), checks that the tool did
    *    not change after the request and that the run offers it now, calls the
    *    before_tool_call hook and calls execute_agent_tool with the approval id, so
-   *    the gates of the tool (scheme, condition, client turn) apply. The result is
-   *    stored (status "executed", resume_execution_id, tool_call_id) and replaces
-   *    the placeholder. A veto of the hook, a tool error or a closed gate make the
-   *    row "failed" and the result {"status":"failed","message":...}; the error text
-   *    of a tool is logged and never given to the model. A veto stops this call only:
-   *    the run goes on.
+   *    the gates of the tool (scheme, condition, client turn) apply. The final
+   *    update of the row (status and result) is NOT autonomous: it belongs to the
+   *    transaction of the turn and commits or rolls back with what the tool wrote.
+   *    When the turn is rolled back the row stays "running", and the next
+   *    apply_decisions or close_unresumed fails it when the claiming execution is
+   *    over ("The approved call did not complete. It may not have run. Ask for it
+   *    again."): the user can ask again, which makes a new request. The result
+   *    replaces the placeholder. The status is "executed" only when the tool ran
+   *    and did not fail. A result with an "error" member, or with the status
+   *    rejected, unavailable, refused or approval_pending, makes the row "failed"
+   *    (the model still gets that result). A veto of the hook (the tool did not run)
+   *    and a closed gate make the row "failed" on their own transaction, with
+   *    {"status":"failed","message":...}; a tool error also gives "failed" with a
+   *    fixed message. The error text of a tool is logged and never given to the
+   *    model. A veto stops this call only: the run goes on.
    *  - an approved row is not run after expires_at: it becomes "expired".
    *  - executed or failed: the stored result replaces the placeholder. The call
    *    never runs a second time.
    *  - running: when the execution that claimed the row is over, the row becomes
-   *    "failed"; else the placeholder stays.
+   *    "failed" (the text above); else the placeholder stays.
    *  - no row for the id, the session, the user and the tool: {"status":"not_available"}.
    *
    * Items are processed in message order. The procedure never raises: an
@@ -170,6 +217,8 @@ as
    * was trimmed or the agent type does not use a history). Autonomous transaction.
    * A row that is "approved", or "running" under p_execution_id (the run ended
    * without a result), becomes "failed" with a result text. Any other row stays.
+   * A row that the calling transaction changed and did not commit is locked and is
+   * skipped (SKIP LOCKED): the autonomous transaction must not wait for its caller.
    * The chat job calls this after the run of the resume turn.
    *
    * @param p_approval_id   Id of the request
