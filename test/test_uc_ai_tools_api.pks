@@ -65,7 +65,7 @@ create or replace package test_uc_ai_tools_api as
   --%test(execute_agent_tool runs a tool that was offered)
   procedure test_execute_offered_tool;
 
-  --%test(execute_agent_tool refuses a tool that was not offered)
+  --%test(execute_agent_tool returns an error result for a tool that was not offered)
   procedure test_execute_refuses_unoffered_tool;
 
   --%test(A server condition with a bind variable other than :CTX is rejected)
@@ -74,11 +74,14 @@ create or replace package test_uc_ai_tools_api as
   --%test(Colons in literals and comments of a server condition are not binds)
   procedure test_condition_allows_colons_in_literals;
 
-  --%test(execute_agent_tool refuses the code-mode meta-tool when the run did not offer it)
+  --%test(execute_agent_tool returns an error result for the code-mode meta-tool when the run did not offer it)
   procedure test_execute_refuses_meta_tool;
 
-  --%test(execute_agent_tool refuses a null tool code)
+  --%test(execute_agent_tool returns an error result for a null tool code)
   procedure test_execute_refuses_null_tool_code;
+
+  --%test(before_tool_call does not fire the hook for a tool that was not offered)
+  procedure test_hook_skips_unoffered_tool;
 
 end test_uc_ai_tools_api;
 /

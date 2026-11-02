@@ -970,35 +970,42 @@ create or replace package body test_uc_ai_tools_api as
     ut.expect(sys.dbms_lob.substr(l_result, 100, 1)).to_equal('{"ran":"yes"}');
   end test_execute_offered_tool;
 
+  -- the model gets an error result that names the tool, and no exception
+  procedure expect_unavailable(
+    p_tool_code in varchar2
+  , p_settings  in uc_ai_settings.t_settings
+  , p_label     in varchar2
+  )
+  as
+    l_result clob;
+  begin
+    l_result := uc_ai_tools_api.execute_agent_tool(
+      p_tool_code => p_tool_code
+    , p_arguments => json_object_t()
+    , p_settings  => p_settings
+    );
+    ut.expect(json_object_t.parse(l_result).get_string('error'), p_label)
+      .to_be_like('The tool % is not available anymore.%');
+  end expect_unavailable;
+
   procedure test_execute_refuses_unoffered_tool as
     l_id uc_ai_tools.id%type;
-
-    procedure expect_refused(p_suffix in varchar2, p_settings in uc_ai_settings.t_settings) is
-      l_result clob;
-    begin
-      l_result := uc_ai_tools_api.execute_agent_tool(
-        p_tool_code => gc_test_prefix || p_suffix
-      , p_arguments => json_object_t()
-      , p_settings  => p_settings
-      );
-      ut.fail(p_suffix || ' must be refused');
-    exception
-      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-        ut.expect(sqlcode, p_suffix).to_equal(uc_ai_error.c_err_tool_not_found);
-    end expect_refused;
   begin
     l_id := register_gated_tool('EXEC_COND', p_condition => 'return false;');
-    expect_refused('EXEC_COND', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_COND', gate_settings, 'condition');
 
     l_id := register_gated_tool('EXEC_INACTIVE', p_active => 0);
-    expect_refused('EXEC_INACTIVE', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_INACTIVE', gate_settings, 'inactive');
 
     -- the tool carries another tag than the run offers
     l_id := register_gated_tool('EXEC_TAG', p_tag => 'test_gate_other');
-    expect_refused('EXEC_TAG', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_TAG', gate_settings, 'tag');
 
     l_id := register_gated_tool('EXEC_SCHEME', p_scheme => 'SOME_SCHEME');
-    expect_refused('EXEC_SCHEME', gate_settings);
+    expect_unavailable(gc_test_prefix || 'EXEC_SCHEME', gate_settings, 'scheme');
+
+    -- a tool that does not exist
+    expect_unavailable(gc_test_prefix || 'NO_SUCH_TOOL', gate_settings, 'unknown');
 
     -- a tool that only code mode may call is not a direct tool of a code-mode run
     l_id := register_gated_tool('EXEC_CODE_ONLY', p_access => 'code');
@@ -1006,7 +1013,7 @@ create or replace package body test_uc_ai_tools_api as
       l_settings uc_ai_settings.t_settings := gate_settings;
     begin
       l_settings.enable_programmatic_tools := true;
-      expect_refused('EXEC_CODE_ONLY', l_settings);
+      expect_unavailable(gc_test_prefix || 'EXEC_CODE_ONLY', l_settings, 'code only');
     end;
 
     -- tools are switched off for the run
@@ -1015,7 +1022,7 @@ create or replace package body test_uc_ai_tools_api as
       l_settings uc_ai_settings.t_settings := gate_settings;
     begin
       l_settings.enable_tools := false;
-      expect_refused('EXEC_DISABLED', l_settings);
+      expect_unavailable(gc_test_prefix || 'EXEC_DISABLED', l_settings, 'tools off');
     end;
   end test_execute_refuses_unoffered_tool;
 
@@ -1051,22 +1058,11 @@ create or replace package body test_uc_ai_tools_api as
   end test_condition_allows_colons_in_literals;
 
   procedure test_execute_refuses_meta_tool as
-    l_result   clob;
     l_settings uc_ai_settings.t_settings := gate_settings;
   begin
     -- tools are on, code mode is off: the meta-tool was never offered
     l_settings.enable_programmatic_tools := false;
-    begin
-      l_result := uc_ai_tools_api.execute_agent_tool(
-        p_tool_code => uc_ai_tools_api.c_code_mode_tool_code
-      , p_arguments => json_object_t('{"code": "result = 1"}')
-      , p_settings  => l_settings
-      );
-      ut.fail('The meta-tool must be refused when code mode is off');
-    exception
-      when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-        ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
-    end;
+    expect_unavailable(uc_ai_tools_api.c_code_mode_tool_code, l_settings, 'meta-tool');
   end test_execute_refuses_meta_tool;
 
   procedure test_execute_refuses_null_tool_code as
@@ -1077,11 +1073,31 @@ create or replace package body test_uc_ai_tools_api as
     , p_arguments => json_object_t()
     , p_settings  => gate_settings
     );
-    ut.fail('A null tool code must be refused');
-  exception
-    when others then -- @dblinter ignore(G-5040): the test asserts on the error code of the expected error
-      ut.expect(sqlcode).to_equal(uc_ai_error.c_err_tool_not_found);
+    ut.expect(json_object_t.parse(l_result).get_string('error')).to_be_like('The tool (no name) is not available anymore.%');
   end test_execute_refuses_null_tool_code;
+
+  procedure test_hook_skips_unoffered_tool as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_gated_tool('HOOK_OFFERED');
+    l_id := register_gated_tool('HOOK_HIDDEN', p_condition => 'return false;');
+
+    test_uc_ai_hook_stub.reset;
+    uc_ai_agents_api.set_execution_hook('TEST_UC_AI_HOOK_STUB');
+
+    uc_ai_tools_api.before_tool_call(gc_test_prefix || 'HOOK_HIDDEN', gate_settings);
+    ut.expect(nvl(test_uc_ai_hook_stub.g_tool_count, 0), 'hidden tool').to_equal(0);
+
+    uc_ai_tools_api.before_tool_call(gc_test_prefix || 'HOOK_OFFERED', gate_settings);
+    ut.expect(test_uc_ai_hook_stub.g_tool_count, 'offered tool').to_equal(1);
+    ut.expect(test_uc_ai_hook_stub.g_last_tool_code).to_equal(gc_test_prefix || 'HOOK_OFFERED');
+
+    uc_ai_agents_api.set_execution_hook(null);
+  exception
+    when others then -- @dblinter ignore(G-5040): the hook must be unset when the test fails, then the error goes on
+      uc_ai_agents_api.set_execution_hook(null);
+      raise;
+  end test_hook_skips_unoffered_tool;
 
 end test_uc_ai_tools_api;
 /

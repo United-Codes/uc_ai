@@ -150,8 +150,8 @@ create or replace package test_uc_ai_wire_2 as
   --%test(Google sends a raising tool handler's error text back as the tool result)
   procedure google_tool_error_returned_to_model;
 
-  --%test(OpenAI Chat Completions raises -20504 when the model calls an unknown tool)
-  procedure openai_chat_unknown_tool_raises;
+  --%test(OpenAI Chat Completions returns an error result when the model calls an unknown tool)
+  procedure openai_chat_unknown_tool_returns_error_result;
 
   --%test(OpenAI Chat Completions declares tool schemas under parameters)
   procedure openai_chat_tool_schema_key;

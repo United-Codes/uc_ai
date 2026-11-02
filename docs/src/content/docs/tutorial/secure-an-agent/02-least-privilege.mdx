@@ -177,8 +177,8 @@ execute_tool called directly: {"probe":"ran"}
 ```
 
 The first line shows that the scheme removes the tool from the list that the model
-receives. A tool call that a model requests for a tool that was not offered is
-also refused.
+receives. If a model calls a tool that was not offered, UC AI does not run the
+tool. The model receives an error result that says the tool is not available.
 
 <Aside type="caution" title="Direct calls are not checked">
 `execute_tool` is the PL/SQL API for your own code. It runs the tool without a

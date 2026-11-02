@@ -1096,6 +1096,102 @@ create or replace package body uc_ai_tools_api as
 
 
   /*
+   * True when the tool belongs to the set this run offered to the model: tools
+   * enabled, tool active, tag filter, code mode access, and the authorization
+   * scheme and server condition. A model can name a tool it was never offered, or
+   * one that a gate has hidden since (a time window that closed, a name from an
+   * earlier turn); the tool list alone is not a permission.
+   *
+   * The code-mode meta-tool is offered only to a run with tools and code mode on.
+   *
+   * The providers always pass the per-call settings of the run. A caller that
+   * passes none (or a record that is not initialized) does not tell which tools
+   * the run offered, so only the gates of the tool itself apply: active, scheme
+   * and condition. The condition still sees the run context of the record.
+   */
+  function is_tool_offered(
+    p_tool_code in uc_ai_tools.code%type
+  , p_settings  in uc_ai_settings.t_settings
+  ) return boolean
+  as
+    l_known_run    boolean;
+    l_tool_tags    apex_t_varchar2; -- @dbLinter ignore(G-2410) used in SQL
+    l_tag_filter   number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
+    l_scheme       uc_ai_tools.authorization_schema%type;
+    l_condition    uc_ai_tools.server_condition%type;
+  begin
+    l_known_run := nvl(p_settings.initialized, false);
+
+    if p_tool_code = c_code_mode_tool_code then
+      -- the meta-tool is not a row; a run that did not turn code mode on never offered it
+      return not l_known_run
+             or (nvl(p_settings.enable_tools, false) and nvl(p_settings.enable_programmatic_tools, false));
+    end if;
+
+    if l_known_run and not nvl(p_settings.enable_tools, false) then
+      return false; -- tools are switched off for the run: nothing was offered
+    end if;
+
+    if l_known_run then
+      l_tool_tags := p_settings.tool_tags;
+      if l_tool_tags is not null and l_tool_tags.count > 0 then
+        l_tag_filter := 1;
+      end if;
+      if nvl(p_settings.enable_programmatic_tools, false) then
+        l_programmatic := 1;
+      end if;
+    end if;
+
+    begin
+      select t.authorization_schema, t.server_condition
+        into l_scheme, l_condition
+        from uc_ai_tools t
+       where t.code = p_tool_code
+         and t.active = 1
+         -- with code mode on, a 'code' tool is reachable only through callTool
+         and (l_programmatic = 0 or t.code_mode_access in ('direct', 'both'))
+         and (
+              l_tag_filter = 0
+               or t.id in (
+                 select tt.tool_id
+                   from uc_ai_tool_tags tt
+                  where tt.tag_name member of l_tool_tags
+               )
+             );
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): no row means the tool was not offered, which is the answer
+        return false;
+    end;
+
+    return passes_gates(
+             p_tool_code   => p_tool_code
+           , p_scheme      => l_scheme
+           , p_condition   => l_condition
+           , p_run_context => p_settings.ctx_run_context
+           );
+  end is_tool_offered;
+
+  /*
+   * The result the model gets for a call to a tool that is not available. It names
+   * the tool and nothing else: the reason (a scheme, a condition) is not for the model.
+   */
+  function tool_unavailable_result(
+    p_tool_code in varchar2
+  ) return clob
+  as
+    l_result json_object_t := json_object_t();
+  begin
+    l_result.put(
+      'error'
+    , 'The tool ' || coalesce(substr(p_tool_code, 1, 255), '(no name)')
+      || ' is not available anymore. Do not call it again.'
+    );
+    return l_result.to_clob;
+  end tool_unavailable_result;
+
+
+  /*
    * Executes a tool by calling its stored PL/SQL function with JSON arguments
    * 
    * Critical workflow for AI tool execution:
@@ -1109,11 +1205,24 @@ create or replace package body uc_ai_tools_api as
    * The PL/SQL function should parse the JSON and extract needed values
    */
   procedure before_tool_call(
-    p_tool_code in uc_ai_tools.code%type
-  , p_settings  in uc_ai_settings.t_settings default null
+    p_tool_code           in uc_ai_tools.code%type
+  , p_settings            in uc_ai_settings.t_settings default null
+  , p_skip_offered_check  in boolean default false
   )
   as
   begin
+    -- The hook sees only a call that will run. A tool the run did not offer gets an
+    -- error result from execute_agent_tool, so the hook must not count, audit or
+    -- rate-limit it. A record that is not initialized does not describe a run
+    -- (it is what a test passes to drive the hook), so the check needs an
+    -- initialized one.
+    if not p_skip_offered_check
+       and nvl(p_settings.initialized, false)
+       and not is_tool_offered(p_tool_code, p_settings)
+    then
+      return;
+    end if;
+
     uc_ai_agents_api.fire_before_tool_hook(
       p_tool_code   => p_tool_code
     , p_agent_id    => p_settings.ctx_agent_id
@@ -1405,7 +1514,7 @@ create or replace package body uc_ai_tools_api as
     -- re-raises it after the run, so a veto still aborts the request rather than
     -- being swallowed into an error result the model may retry.
     begin
-      before_tool_call(p_tool_code => p_tool_code, p_settings => g_ptc_settings);
+      before_tool_call(p_tool_code => p_tool_code, p_settings => g_ptc_settings, p_skip_offered_check => true);
     exception
       -- @dblinter ignore(G-5040): the veto is re-raised immediately; it is only recorded on the way out
       -- @dblinter ignore(G-5080): the hook's own error is re-raised unchanged; adding a backtrace here would hide the veto message the caller asserts on
@@ -1483,85 +1592,6 @@ create or replace package body uc_ai_tools_api as
     return l_result;
   end run_in_sandbox;
 
-  /*
-   * Raises tool-not-found unless the tool belongs to the set this run offered to
-   * the model: tools enabled, tool active, tag filter, code mode access, and the
-   * authorization scheme and server condition. A model can name a tool it was
-   * never offered (a hallucination, or a name from an earlier turn); the tool
-   * list alone is not a permission.
-   *
-   * The providers always pass the per-call settings of the run. A caller that
-   * passes none (or a record that is not initialized) does not tell which tools
-   * the run offered, so only the gates of the tool itself apply: active, scheme
-   * and condition. The condition still sees the run context of the record.
-   */
-  procedure assert_tool_offered(
-    p_tool_code in uc_ai_tools.code%type
-  , p_settings  in uc_ai_settings.t_settings
-  )
-  as
-    l_scope        uc_ai_logger.scope := gc_scope_prefix || 'assert_tool_offered';
-    l_known_run    boolean;
-    l_tool_tags    apex_t_varchar2; -- @dbLinter ignore(G-2410) used in SQL
-    l_tag_filter   number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
-    l_programmatic number(1) := 0;  -- @dbLinter ignore(G-2410) used in SQL
-    l_scheme       uc_ai_tools.authorization_schema%type;
-    l_condition    uc_ai_tools.server_condition%type;
-    l_offered      boolean := false;
-  begin
-    l_known_run := nvl(p_settings.initialized, false);
-
-    if l_known_run and not nvl(p_settings.enable_tools, false) then
-      null; -- tools are switched off for the run: nothing was offered
-    else
-      if l_known_run then
-        l_tool_tags := p_settings.tool_tags;
-        if l_tool_tags is not null and l_tool_tags.count > 0 then
-          l_tag_filter := 1;
-        end if;
-        if nvl(p_settings.enable_programmatic_tools, false) then
-          l_programmatic := 1;
-        end if;
-      end if;
-
-      begin
-        select t.authorization_schema, t.server_condition
-          into l_scheme, l_condition
-          from uc_ai_tools t
-         where t.code = p_tool_code
-           and t.active = 1
-           -- with code mode on, a 'code' tool is reachable only through callTool
-           and (l_programmatic = 0 or t.code_mode_access in ('direct', 'both'))
-           and (
-                l_tag_filter = 0
-                 or t.id in (
-                   select tt.tool_id
-                     from uc_ai_tool_tags tt
-                    where tt.tag_name member of l_tool_tags
-                 )
-               );
-        l_offered := passes_gates(
-                       p_tool_code   => p_tool_code
-                     , p_scheme      => l_scheme
-                     , p_condition   => l_condition
-                     , p_run_context => p_settings.ctx_run_context
-                     );
-      exception
-        when no_data_found then -- @dblinter ignore(G-5040): "not offered" is the answer, raised as tool-not-found below
-          l_offered := false;
-      end;
-    end if;
-
-    if not l_offered then
-      uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
-      uc_ai_error.raise_error(
-        p_error_code => uc_ai_error.c_err_tool_not_found
-      , p_scope      => l_scope
-      , p0           => p_tool_code
-      );
-    end if;
-  end assert_tool_offered;
-
   function execute_agent_tool(
     p_tool_code in uc_ai_tools.code%type
   , p_arguments in json_object_t
@@ -1574,29 +1604,20 @@ create or replace package body uc_ai_tools_api as
     l_outer  t_ptc_ctx;
     l_veto   varchar2(4000 char);
   begin
-    -- Normal tool: only a tool this run offered to the model may run. A null
-    -- code is a normal (unknown) tool, never the meta-tool.
-    if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
-      assert_tool_offered(p_tool_code => p_tool_code, p_settings => p_settings);
+    -- Only a tool this run offered to the model may run. The model gets an error
+    -- result for any other, and the run goes on: the model can answer without the
+    -- tool. A null code is never the meta-tool.
+    if not is_tool_offered(p_tool_code, p_settings) then
+      uc_ai_logger.log_warn('Tool call refused, the tool was not offered to the model', l_scope, p_tool_code);
+      return tool_unavailable_result(p_tool_code);
+    end if;
 
+    if coalesce(p_tool_code, chr(0)) <> c_code_mode_tool_code then
       return execute_tool(
                p_tool_code   => p_tool_code
              , p_arguments   => p_arguments
              , p_run_context => p_settings.ctx_run_context
              );
-    end if;
-
-    -- The meta-tool exists only for a run that offered it. A model can name it
-    -- anyway; without this check it would get up to gc_ptc_max_inner_calls tool
-    -- calls on top of the run's own p_max_tool_calls.
-    if nvl(p_settings.initialized, false)
-       and not (nvl(p_settings.enable_tools, false) and nvl(p_settings.enable_programmatic_tools, false))
-    then
-      uc_ai_error.raise_error(
-        p_error_code => uc_ai_error.c_err_tool_not_found
-      , p_scope      => l_scope
-      , p0           => p_tool_code
-      );
     end if;
 
     -- Code mode is mandatory-sandboxed: run the model-authored program in the

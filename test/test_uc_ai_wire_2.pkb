@@ -1226,30 +1226,30 @@ create or replace package body test_uc_ai_wire_2 as
   end google_tool_error_returned_to_model;
 
 
-  procedure openai_chat_unknown_tool_raises
+  procedure openai_chat_unknown_tool_returns_error_result
   as
-    l_result json_object_t;
-    l_code   pls_integer;
+    l_result   json_object_t;
+    l_messages json_array_t;
+    l_last     json_object_t;
   begin
     register_users_tool;
     enqueue(chat_tool_call('call_wire_x', 'TT_NO_SUCH_TOOL'));
+    enqueue(chat_completion('ok'));
 
-    begin
-      l_result := uc_ai.generate_text(
-        p_user_prompt => c_users_prompt
-      , p_provider    => uc_ai.c_provider_openai
-      , p_model       => 'gpt-4o-mini'
-      , p_config      => config('{"g_enable_tools":true,"g_tool_tags":["wire_test"],"openai":{"g_use_responses_api":false}}')
-      );
-      ut.fail('expected -20504');
-    exception
-      when e_tool_not_found then
-        l_code := sqlcode;
-    end;
+    -- the run goes on: the model gets an error result for the unknown tool
+    l_result := uc_ai.generate_text(
+      p_user_prompt => c_users_prompt
+    , p_provider    => uc_ai.c_provider_openai
+    , p_model       => 'gpt-4o-mini'
+    , p_config      => config('{"g_enable_tools":true,"g_tool_tags":["wire_test"],"openai":{"g_use_responses_api":false}}')
+    );
 
-    expect_error_code(l_code, uc_ai_error.c_err_tool_not_found, 'unknown tool');
-    expect_all_consumed(1);
-  end openai_chat_unknown_tool_raises;
+    l_messages := request_json(2).get_array('messages');
+    l_last     := item(l_messages, l_messages.get_size - 1);
+    ut.expect(l_last.get_string('role')).to_equal('tool');
+    ut.expect(l_last.get_string('content')).to_be_like('%TT_NO_SUCH_TOOL is not available anymore%');
+    expect_all_consumed(2);
+  end openai_chat_unknown_tool_returns_error_result;
 
 
   procedure openai_chat_tool_schema_key
