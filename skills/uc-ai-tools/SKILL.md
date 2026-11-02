@@ -1,6 +1,6 @@
 ---
 name: uc-ai-tools
-description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, reading a caller-bound value from the reserved run-context argument _ctx, or letting the model start a fixed browser action in an APEX Chat region with a client tool (p_execution_target => 'client', uc_ai_chat_client.allow_tool).
+description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, reading a caller-bound value from the reserved run-context argument _ctx, letting the model start a fixed browser action in an APEX Chat region with a client tool (p_execution_target => 'client', uc_ai_chat_client.allow_tool), or making a tool wait for the approval of the user before it runs (p_approval_mode, p_approval_condition, set_tool_approval).
 ---
 
 # UC AI Tools — Let the AI Call Your PL/SQL
@@ -34,7 +34,9 @@ function create_tool_from_schema(
   p_tags                  in apex_t_varchar2 default apex_t_varchar2(),
   p_code_mode_access      in uc_ai_tools.code_mode_access%type default 'both',
   p_server_condition      in uc_ai_tools.server_condition%type default null,
-  p_execution_target      in uc_ai_tools.execution_target%type default 'server'
+  p_execution_target      in uc_ai_tools.execution_target%type default 'server',
+  p_approval_mode         in varchar2 default 'never',
+  p_approval_condition    in clob default null
 ) return uc_ai_tools.id%type;
 ```
 
@@ -275,6 +277,34 @@ end;
 
 Name the allowed values in the agent prompt. A generic browser handler that reads an item name from the action lets the model write to every item. Full guide: https://www.united-codes.com/products/uc-ai/docs/guides/chat-client-tools/
 
+## Tool approval
+
+A tool can wait for the approval of the user before it runs. Needs UC AI 26.6 or later. Only the APEX Chat plug-in can ask the user.
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code     => 'SEND_INVOICE',
+  p_description   => 'Sends the invoice of an order by mail',
+  p_function_call => 'return invoice_pkg.send_invoice(:parameters);',
+  p_json_schema   => l_schema,
+  p_approval_mode => 'always'
+);
+uc_ai_tools_api.set_tool_approval('SEND_INVOICE', 'first_use_per_session');  -- change an existing tool, no commit
+```
+
+- **Flow.** The model calls the tool. UC AI does not run it. It stores the call frozen in `uc_ai_tool_approvals` and gives the model `{"status":"approval_pending","approval_id":N,...}`. The turn ends. The chat shows a card (tool code, tool description, raw arguments). An approval starts a new turn that runs the stored call, and the real result replaces the placeholder in the history. A denial gives `{"status":"denied",...}`. A call runs at most once.
+- **Modes.** `never` (default), `always`, `first_use_per_session`. Any other value raises `ORA-20503`. `merge_tool_from_schema` with a null mode keeps the stored mode and condition.
+- **Condition.** `p_approval_condition` is the body of a PL/SQL function that returns `BOOLEAN`. Binds: `:ARGS` (arguments without `_ctx`), `:USER` (acting user), `:CTX` (run context). `TRUE`, `NULL` and an error all need approval. Only `FALSE` lets the call run. With a condition, the condition alone decides each time. It runs with the privileges of the UC AI schema, so a package of another schema needs an `EXECUTE` grant to it. Use `:USER` for a role bypass. The condition does not run again when the approved call runs.
+- **first_use_per_session** skips the approval only for a tool without a condition, in a run that has an approver, after a call of the same user in the same session ran after an approval. It ignores the arguments.
+- **Runs that cannot ask** (`uc_ai.generate_text` from PL/SQL, `execute_agent` without `p_approver`, A2A, jobs, every nested run) get `{"status":"refused",...}`. The tool does not run, nothing is stored, and nothing is raised. A condition that returns `FALSE` still runs the call there.
+- **Code mode never gets the tool.** `p_code_mode_access` `both` becomes `direct`. `code` raises `ORA-20503`. A client tool can have an approval mode.
+- **Expiry.** A request expires after 60 minutes (`uc_ai_tool_approval.c_ttl_minutes`). An approval sets a new 60 minutes for the run of the call.
+- **Failures.** A changed tool (`uc_ai_tools.updated_at` newer than at the request, also after `merge_tool_from_schema`), a tool that the resume turn does not offer, a hook veto, and a tool error give a `failed` result. A turn that fails after the call ran rolls back the writes of the tool and the request ends `failed` ("did not complete").
+- **Hooks.** `before_tool_call` fires when the model calls the tool, also when the call only freezes, and again in the resume turn. A veto in the resume turn blocks only that call.
+- **Trust boundary.** `EXECUTE` on `uc_ai_tool_approval`, on `uc_ai.set_exec_context`, and the parameters `p_acting_user` and `p_approver` of `uc_ai_agents_api.execute_agent` let a caller approve and run the call of any user. Do not give them to application code, and never pass `p_approver` from input that a user or a model controls.
+
+Full guide: https://www.united-codes.com/products/uc-ai/docs/guides/tool-approval/
+
 ## Provider (server-side) tools
 
 Some providers run their own tools server-side (web search, for example). Append their raw, provider-native definitions — UC AI sends them verbatim and does not execute them:
@@ -367,6 +397,7 @@ For larger result sets, TOON encoding cuts token usage substantially compared to
 - Tools guide: https://www.united-codes.com/products/uc-ai/docs/guides/tools/
 - The run context: https://www.united-codes.com/products/uc-ai/docs/guides/tools/#the-run-context
 - Client tools in the APEX Chat plug-in: https://www.united-codes.com/products/uc-ai/docs/guides/chat-client-tools/
+- Tool approval: https://www.united-codes.com/products/uc-ai/docs/guides/tool-approval/
 - Programmatic tool calling (code mode): https://www.united-codes.com/products/uc-ai/docs/guides/programmatic-tool-calling/
 - Interactive JSON schema builder: https://www.united-codes.com/products/uc-ai/docs/other/json-schema/
 - Reasoning (better tool planning): https://www.united-codes.com/products/uc-ai/docs/guides/reasoning/

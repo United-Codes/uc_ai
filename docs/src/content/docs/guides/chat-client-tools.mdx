@@ -431,6 +431,34 @@ The server serves only the actions of the newest user message of a session. When
 the user sends a new message, the actions of the older turns are no longer served
 and cannot be claimed.
 
+## Require approval for a client tool
+
+A client tool can need the approval of the user, like any other tool. Pass
+`p_approval_mode`, and optionally `p_approval_condition`, when you register the
+tool. See [Tool Approval](/products/uc-ai/docs/guides/tool-approval/). The
+approval does not change the policy: the policy rows still decide which client
+tools a page can use.
+
+The call goes through two turns:
+
+1. The model calls the tool. UC AI does not run the validator and stores no
+   action. The model gets the result `approval_pending`, and the chat shows a card.
+2. The user approves. The resume turn runs the stored call. The validator checks the
+   arguments against the snapshot of the resume turn. If the call is valid, the model
+   gets `queued`, and the plug-in stores the action for the resume turn.
+3. After the status of the resume turn is `done`, the browser fetches and claims the
+   action. The [rules for the browser code](#rules-for-the-browser-code) apply to
+   this action in the same way.
+
+The snapshot of the resume turn comes from the page that sends the decision, not
+from the page of the first turn. If this page does not enable the tool, the call
+fails, and the model gets the result of a tool that is not available. The same
+happens when two tabs decide at the same moment. See [Known limitations](/products/uc-ai/docs/guides/tool-approval/#known-limitations).
+
+A rejection also ends the request. If the validator returns a reason, the request
+gets the status `failed`. The model reads the reason and can call the tool again.
+The new call goes through the approval gate again.
+
 ## Security model
 
 ### What the server checks

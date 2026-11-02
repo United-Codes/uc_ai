@@ -91,6 +91,7 @@ export default defineConfig({
 							label: "Core Features",
 							items: [
 								"guides/tools",
+								"guides/tool-approval",
 								"guides/programmatic-tool-calling",
 								"guides/file_analysis",
 								"guides/reasoning",

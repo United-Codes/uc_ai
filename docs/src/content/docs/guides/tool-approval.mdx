@@ -1,0 +1,644 @@
+---
+title: Tool Approval
+description: Make a tool wait for the approval of the user before it runs. UC AI stores the call, the user decides in the chat, and a new turn runs the call.
+sidebar:
+  order: 31
+---
+
+import { Aside, LinkCard } from "@astrojs/starlight/components";
+
+A tool can require the approval of the user before it runs. The model calls the
+tool, but UC AI does not run it. UC AI stores the call and tells the model that
+the call waits. The user approves or denies the call in the chat. A new turn then
+runs the stored call, and the model continues with the real result.
+
+Use approval for a tool that changes data, sends a message, or starts a payment.
+The approval is a property of the tool, not of the agent. Only a run that can ask
+the user stops for approval. See [Runs that can ask for approval](#runs-that-can-ask-for-approval).
+
+<Aside type="note" title="Release and browser side">
+Tool approval needs UC AI 26.6 or later. The APEX Chat plug-in is the only
+component that can ask the user in this release. This page describes the server
+side: the policy of a tool, the stored requests, and the data that the browser
+gets. The section [Contract for the plug-in](#contract-for-the-plug-in) lists the
+JSON that the server sends and the two calls that decide a request. The
+JavaScript that shows the card is in the documentation of the plug-in.
+</Aside>
+
+## What happens in a turn
+
+The first turn freezes the call. A second turn runs it. These steps describe a
+tool `send_invoice` with the approval mode `always`:
+
+1. The user sends a message. The model calls `send_invoice`.
+2. UC AI does not run the tool. It stores the call in `UC_AI_TOOL_APPROVALS` with
+   the status `pending`. The arguments are stored exactly as the model sent them.
+3. The model gets this placeholder in place of the result of the tool:
+
+   ```json
+   {"status":"approval_pending","approval_id":17,"message":"This call needs the user's approval. It did not run. Do not call it again. Tell the user it waits for approval and end your answer."}
+   ```
+
+4. The model writes its answer, and the turn ends. If the model made several
+   calls at the same time, each call gets its own result.
+5. The chat shows a card for request 17 with the tool, its description, and the
+   arguments. The card has an approve button and a deny button.
+6. The user decides. The plug-in stores the decision and starts a new turn with a
+   fixed user message. After an approval, the message is "I approved call #17 of
+   tool send_invoice. Its real result is now in that call's tool result.
+   Continue." After a denial, it is "I declined call #17 of tool send_invoice. Do
+   not run it again unless I ask."
+7. Before the model call of the new turn, UC AI replaces the placeholder in the
+   conversation history. After an approval, UC AI runs the stored call, and the
+   real result replaces the placeholder. After a denial, the new result says that
+   the user declined the call.
+8. The model reads the history and continues.
+
+The message of the model that holds the tool call stays as it was. Only the result
+changes. The changed result stays in the history of the conversation, so later
+turns see the real result and not the placeholder.
+
+If the model calls the same tool again with the same arguments while the request
+waits, UC AI does not store a second request. The placeholder holds the id of the
+first request. Two calls count as the same when they have the same session, tool,
+user, and arguments.
+
+## Require approval for a tool
+
+Pass `p_approval_mode` to `create_tool_from_schema` or `merge_tool_from_schema`.
+This tool always needs approval:
+
+```sql
+declare
+  l_schema  json_object_t;
+  l_tool_id uc_ai_tools.id%type;
+begin
+  l_schema := json_object_t.parse('{
+    "type": "object",
+    "properties": {
+      "invoice_id": { "type": "number", "description": "ID of the invoice to send" }
+    },
+    "required": ["invoice_id"]
+  }');
+
+  l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+    p_tool_code     => 'SEND_INVOICE',
+    p_description   => 'Sends the invoice of an order by mail',
+    p_function_call => 'return invoice_pkg.send_invoice(:parameters);',
+    p_json_schema   => l_schema,
+    p_tags          => apex_t_varchar2('billing'),
+    p_approval_mode => 'always'
+  );
+  commit;
+end;
+/
+```
+
+The two parameters are:
+
+- `p_approval_mode`: `never`, `always`, or `first_use_per_session`. The values are
+  exact. Any other value raises `ORA-20503`. The default of `create_tool_from_schema`
+  is `never`. For `merge_tool_from_schema`, the default is null, which keeps the
+  stored mode of an existing tool and uses `never` for a new tool.
+- `p_approval_condition`: optional. The body of a PL/SQL function that returns a
+  `BOOLEAN`. See [Write an approval condition](#write-an-approval-condition).
+  A condition with the mode `never` raises `ORA-20503`.
+
+For `merge_tool_from_schema`, a null mode together with a null condition keeps both
+stored values. If you pass a mode, the condition becomes the value that you pass.
+A null condition then deletes the stored condition.
+
+To change the policy of an existing tool, call `set_tool_approval`. The procedure
+does not commit. A null mode raises `ORA-20503`. A tool that does not exist raises
+`ORA-20504`.
+
+```sql
+begin
+  uc_ai_tools_api.set_tool_approval(
+    p_tool_code          => 'SEND_INVOICE',
+    p_approval_mode      => 'first_use_per_session'
+  );
+  commit;
+end;
+/
+```
+
+A tool with an approval mode is never part of [code mode](#code-mode-and-client-tools).
+Registration changes the value `both` of `p_code_mode_access` to `direct`. The
+value `code` raises `ORA-20503`.
+
+Each change of a tool sets `uc_ai_tools.updated_at`. This includes
+`set_tool_approval` and every call of `merge_tool_from_schema`. UC AI compares this
+value with the value at the time of the request. See [What the model gets when a
+call does not run](#what-the-model-gets-when-a-call-does-not-run).
+
+<Aside type="caution">
+Only users who can write to `uc_ai_tools` can change the approval mode or the
+condition. A user with this right can also set the mode `never`. Do not give this
+right to application users.
+</Aside>
+
+## Modes of approval
+
+| Mode | A call needs approval |
+| --- | --- |
+| `never` | Never. This is the default. |
+| `always` | Every call. |
+| `first_use_per_session` | Until a call of the user ran in the chat session. Later calls of the same user in the same session run without approval. |
+
+The mode `first_use_per_session` skips the approval only when all of these are
+true:
+
+- The tool has no approval condition.
+- The run has an approver. See [Runs that can ask for approval](#runs-that-can-ask-for-approval).
+- A call of the same tool by the same user in the same session ran after an
+  approval. UC AI counts only requests with the status `executed`.
+
+The mode does not compare the arguments. An approval for one invoice also covers a
+later call for another invoice in the same session. A call that runs without
+approval is not stored.
+
+### How the mode and the condition work together
+
+A tool with a condition does not use the history of the session. The condition
+alone decides each time:
+
+| Condition result | What happens |
+| --- | --- |
+| `FALSE` | The call runs without approval. This is also true in a run that cannot ask. |
+| `TRUE` | The call needs approval. |
+| `NULL` | The call needs approval. UC AI writes a warning to the log. |
+| An error | The call needs approval. UC AI writes the error to the log. |
+
+With a condition, the modes `always` and `first_use_per_session` behave in the same
+way. Earlier calls count for nothing, because the condition returned `TRUE`,
+`NULL`, or an error.
+
+## Write an approval condition
+
+A condition lets you ask for approval only for some calls, for example for a large
+amount. The condition is the body of a function that returns a `BOOLEAN`. `TRUE`
+means that the call needs approval. UC AI runs the condition when the model calls
+the tool. These bind variables are available:
+
+| Bind variable | Content |
+| --- | --- |
+| `:ARGS` | The arguments of the call as JSON text, in the form that the function of the tool reads. It does not hold the run context. |
+| `:USER` | The user for whom the run acts. In the chat, this is the `APP_USER` of the user who sent the message. |
+| `:CTX` | The [run context](/products/uc-ai/docs/guides/tools/#the-run-context) as JSON text. It is `{}` when the run has no context. |
+
+Registration checks the syntax of the condition. A bind variable other than these
+three raises `ORA-20503`. The check does not resolve names. A condition that calls
+a function that does not exist registers, and the call then fails at each
+evaluation. Because an error means approval, such a tool always asks.
+
+This tool asks for approval for each refund of more than 500. A user in the role
+`FINANCE_MANAGER` can refund without approval:
+
+```sql
+declare
+  l_schema  json_object_t;
+  l_tool_id uc_ai_tools.id%type;
+begin
+  l_schema := json_object_t.parse('{
+    "type": "object",
+    "properties": {
+      "invoice_id": { "type": "number" },
+      "amount":     { "type": "number", "description": "Amount to refund" }
+    },
+    "required": ["invoice_id", "amount"]
+  }');
+
+  l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+    p_tool_code          => 'REFUND_INVOICE',
+    p_description        => 'Refunds an amount of an invoice to the customer',
+    p_function_call      => 'return invoice_pkg.refund(:parameters);',
+    p_json_schema        => l_schema,
+    p_tags               => apex_t_varchar2('billing'),
+    p_approval_mode      => 'always',
+    p_approval_condition => q'[
+      if acme_auth.has_role(:user, 'FINANCE_MANAGER') then
+        return false;
+      end if;
+      return json_value(:args, '$.amount' returning number) > 500;
+    ]'
+  );
+  commit;
+end;
+/
+```
+
+The example uses the rules for the result:
+
+- A call without `amount` returns `NULL` and needs approval.
+- A value that is not a number raises an error and needs approval.
+- The role check returns `false` only for a user with the role. Every other user
+  goes on to the amount check.
+
+The condition runs with the privileges of the UC AI schema. A package of another
+schema that the condition calls, such as `acme_auth` in the example, needs an
+`EXECUTE` grant to the UC AI schema.
+
+In the chat, the background job has no APEX session of the user, unless the
+**Session Init Code** attaches one. Read the user from `:USER`. `:USER` does not
+depend on the session.
+
+UC AI runs the condition once for each call of the model. It does not run the
+condition again when the approved call runs. The other gates run again: the tags,
+the authorization scheme, the server condition, and for a client tool the chat
+turn. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
+
+## Runs that can ask for approval
+
+A run can ask for approval only when its caller passes an approver. The chat
+plug-in passes the approver `uc_ai_chat` and the user of the chat as the acting
+user. For every other run, the approver is null.
+
+| Run | Can ask for approval |
+| --- | --- |
+| The agent of an APEX Chat region | Yes |
+| `uc_ai.generate_text` from PL/SQL | No |
+| `uc_ai_agents_api.execute_agent` without `p_approver`, for example from a job, the A2A server, or your code | No |
+| A nested run: agent as tool, handoff, orchestrator delegate, workflow step | No. A nested run never inherits the approver. |
+
+A call that needs approval in a run that cannot ask does not run. UC AI stores
+nothing, and nobody can approve the call later. The model gets this result:
+
+```json
+{"status":"refused","message":"This tool needs user approval, which this run cannot ask for. It did not run."}
+```
+
+UC AI never raises an error for a refusal. The model reads the text and can tell
+the user. The mode `first_use_per_session` does not help in these runs, because it
+needs an approver. A condition that returns `FALSE` runs the call.
+
+### Start a run that can ask
+
+`execute_agent` has two parameters for this purpose. Both overloads have them:
+
+| Parameter | Content |
+| --- | --- |
+| `p_acting_user` | The user for whom the run acts. The default is the APEX user, or the database user when the call has no APEX session. A nested run inherits the acting user and ignores the parameter. |
+| `p_approver` | The name of the component that can answer a request of this run. The chat passes `uc_ai_chat`. The default is null, which means that nobody can. A nested run ignores the parameter. |
+
+Only the code that asks the user can pass `p_approver`. Read [Security
+model](#security-model) first.
+
+## Code mode and client tools
+
+A tool with an approval mode is never part of [code mode](/products/uc-ai/docs/guides/programmatic-tool-calling/).
+The database enforces this with a check constraint: `approval_mode` other than
+`never` needs `code_mode_access = 'direct'`. A program cannot call the tool,
+because the tool is not in the catalog of the program. Approval and code mode are
+two different ways to call a tool, and they do not mix.
+
+A [client tool](/products/uc-ai/docs/guides/chat-client-tools/) can have an approval
+mode. The first turn stores the call, and the validator does not run. In the
+resume turn, UC AI runs the stored call, and the validator checks the arguments
+against the policy of that turn. The browser then gets the action of the resume
+turn. If the policy of the page that sends the decision does not enable the tool,
+the call fails. The model gets the result of a tool that is not available.
+
+## What the user sees
+
+The chat shows a card for each pending request. The card shows three things:
+
+- The code of the tool.
+- The description of the tool. This is `uc_ai_tools.description` at the time of the
+  read, the text that you wrote. It is the same text that the model reads, so write
+  it for both readers. The card has no description when the tool has none.
+- The arguments of the call as raw text, exactly as the model sent them.
+
+The card never shows text of the model. The text can be wrong, and a prompt
+injection can control it. The user decides on the arguments, not on a summary.
+
+## How long a request waits
+
+| Event | What happens |
+| --- | --- |
+| A request is stored | It expires 60 minutes later. |
+| The user approves | The approval sets a new expiry time, 60 minutes from the approval. This is the time that the resume turn has to run the call. A slow job queue does not expire an approved request. |
+| The user denies | The expiry time does not change. |
+| The time ends | The card disappears from the next fetch, and the decision calls return `expired`. UC AI sets the status of the row to `expired` when a later turn reads the placeholder. |
+| An approved request is not run in time | The status becomes `expired` and the model gets the result `expired`. |
+
+The 60 minutes are the constant `uc_ai_tool_approval.c_ttl_minutes`. You cannot
+change them with a configuration.
+
+The user can cancel a turn in the chat. The cancel of the turn that stored a request
+does not delete the request: the turn keeps its results, and the card stays. If the
+user cancels a resume turn before its job claims the call, the call does not run
+later. The request gets the status `failed` with the text "The turn was cancelled.
+The call did not run. Ask for it again." A call that already runs or ran is not
+changed. A turn that fails is rolled back, and the requests that it stored are
+deleted with it.
+
+## What the model gets when a call does not run
+
+An approved call does not always run. The row in `UC_AI_TOOL_APPROVALS` records
+what happened, and the model gets a result that replaces the placeholder. The
+`status` of the result is `denied`, `expired`, or `failed`:
+
+| Situation | `message` of the result |
+| --- | --- |
+| The user denied the call. | The user declined this call. It did not run. |
+| The request expired. | The approval request expired. The call did not run. |
+| The tool changed after the request. | The tool changed after the request. The call did not run. |
+| The resume turn does not offer the tool. A gate closed, the tool is inactive, or the tags do not match. | The tool is not available. The call did not run. |
+| The `before_tool_call` hook vetoed the call. | The call was blocked. It did not run. Reason: the first line of the error of the hook. |
+| The tool raised an error. | The approved call failed. |
+| The run ended before the result was stored. | The approved call did not complete. It may not have run. Ask for it again. |
+| The turn was cancelled before the call was claimed. | The turn was cancelled. The call did not run. Ask for it again. |
+
+Four more rules apply:
+
+- **A call runs at most once.** One update claims the request, from `approved` to
+  `running`. A second run that tries to claim it finds no row to change. A request
+  with the status `executed` never runs again. A later turn replaces the
+  placeholder with the stored result.
+- **A rolled-back resume turn can leave the call unfinished.** UC AI stores the
+  result of the call in the transaction of the turn. If the turn fails, the writes
+  of the tool roll back, and the request stays `running`. The next turn, or the
+  end of the failed job, sets it to `failed` with the text "did not complete". The
+  user can ask for the action again, and this creates a new request. A tool that
+  commits on its own, or that changes another system, is not undone by the
+  rollback. The text says "It may not have run" for this reason.
+- **A result that shows a failure fails the request.** If the result of the tool
+  has an `error` member, the row gets the status `failed`. The same is true for the
+  statuses `rejected`, `unavailable`, `refused`, and `approval_pending`. The model
+  still gets the result of the tool. A request with the status `failed` does not
+  unlock `first_use_per_session`.
+- **The error text of a tool stays in the log.** The model gets the fixed text of
+  the table and never the text of the error. The text of a hook veto is the
+  exception.
+
+A placeholder that has no request for its id, session, user, and tool gets
+`{"status":"not_available","message":"The approval request is not available. The call did not run."}`.
+A forged placeholder in a history therefore does nothing.
+
+If the placeholder is not in the history of the resume turn, UC AI cannot run the
+call. This happens when the history no longer holds the message, or when the agent
+type does not use a history. The end of the resume turn then sets the request to
+`failed`.
+
+## Hooks and approval
+
+The `before_tool_call` hook of the [execution hooks](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional)
+runs at two times for a tool with approval:
+
+- When the model calls the tool. The hook runs before UC AI stores the call, so it
+  runs also for a call that only freezes. A veto stops the run, as for any tool
+  call, and UC AI stores no request.
+- In the resume turn, directly before UC AI runs the approved call. A veto stops
+  this call only. The call does not run, the request gets the status `failed`, and
+  the run goes on.
+
+A hook that counts tool calls counts an approved call two times.
+
+## Review requests in the database
+
+`UC_AI_TOOL_APPROVALS` holds one row for each request. It records who asked, who
+decided, and what happened. The query lists the newest requests:
+
+```sql
+select id, tool_code, acting_user, status, decided_by, decided_at, created_at
+  from uc_ai_tool_approvals
+ order by id desc
+ fetch first 20 rows only;
+```
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | The request waits for a decision. |
+| `approved` | The user approved the call. No run has claimed it yet. |
+| `denied` | The user denied the call. |
+| `expired` | The time ended before the decision, or before the run of an approved call. |
+| `running` | A resume turn claimed the call. |
+| `executed` | The call ran and did not fail. The column `result` holds the result. |
+| `failed` | The call did not run, or it failed. The column `result` holds the text for the model. |
+
+The column `arguments` holds the arguments in clear text. Limit read access to the
+table in the same way as for the data that the tool changes. The foreign key to
+`UC_AI_AGENT_EXECUTIONS` deletes a request when its execution is deleted.
+
+## Contract for the plug-in
+
+This section is for the developers of the plug-in. It describes what the server
+sends and accepts. The full text is in the specification of `uc_ai_chat_client`,
+in the section "The browser contract for approvals". A plug-in version that does
+not implement this contract shows no card. The request then expires after 60
+minutes.
+
+### The requests that wait
+
+`AI_FETCH_MESSAGES` adds the member `approvals` at the top level of the response,
+next to `turn`. The server writes it on the initial load and on each poll with the
+direction `newer`. A page of older history never has it. The member lists the
+requests that are `pending`, not expired, of this session, of this user, and of
+the approver `uc_ai_chat`, oldest first. If there is none, the member is absent. It
+is never an empty array.
+
+```json
+"approvals": [
+  { "approvalId": 17,
+    "toolCode": "send_invoice",
+    "toolDescription": "Sends the invoice of an order by mail.",
+    "arguments": "{\"invoice_id\":42}",
+    "createdAt": "2026-11-02T10:15:00+00:00",
+    "expiresAt": "2026-11-02T11:15:00+00:00" }
+]
+```
+
+| Member | Content |
+| --- | --- |
+| `approvalId` | The id of the request |
+| `toolCode` | The code of the tool |
+| `toolDescription` | `uc_ai_tools.description` at the time of the fetch. Absent when the tool has no description |
+| `arguments` | A string, not an object: the frozen arguments exactly as the model sent them |
+| `createdAt`, `expiresAt` | ISO 8601 with the UTC offset of the database host, as the member `messageDate` |
+
+The user row of a resume turn has the member `approvalId` in the message list. The
+member is absent on every other row.
+
+### The decision
+
+The browser calls the AJAX callback `AI_APPROVE` or `AI_DENY`. The parameter `x02`
+holds the session id, and `x03` holds the approval id. The browser sends nothing
+else. The server takes the user from `APP_USER`.
+
+```json
+{"decided":true,"decision":"approved","userMessageId":4712,"turnStatus":"pending"}
+{"decided":true,"decision":"denied","userMessageId":4712,"turnStatus":"pending"}
+{"decided":true,"decision":"approved","turnStatus":"error"}
+{"decided":false,"reason":"already_decided"}
+```
+
+| Reply | Meaning |
+| --- | --- |
+| `decided` is `true` with `userMessageId` | The server stored the decision and queued the resume turn. The browser polls for this turn, as after `AI_SEND_MESSAGE`. |
+| `decided` is `true`, `turnStatus` is `error`, no `userMessageId` | The server stored the decision, but it could not queue the resume turn. The next turn of the session applies the decision, and the call runs in that turn if it was approved. The browser must tell the user to send a message. |
+| `decided` is `false` | Nothing changed. The member `reason` has the cause. |
+
+| Reason | Meaning |
+| --- | --- |
+| `not_found` | No request of this user in this session has the id. This includes a request of another user, an id that is not a number, and a session without messages. |
+| `already_decided` | A decision exists. The first decision wins. |
+| `expired` | The request is older than 60 minutes. |
+| `turn_running` | The newest turn of the session is `pending` or `processing`. The request stays pending, and the user can decide when the turn is done. |
+
+A user who does not own the session gets the error `-20002`. A region that is
+configured for another agent than the agent of the session gets `-20005`, the same
+check as `AI_SEND_MESSAGE`.
+
+The server does these steps in order:
+
+1. Check the owner of the session.
+2. Read the id.
+3. Check that no turn runs.
+4. Check the agent of the region.
+5. Find the request of this user.
+6. Store the decision.
+7. Queue the resume turn.
+
+The decision commits before the job exists, so the job cannot see the status
+`pending`. The resume turn copies the agent, the run context, the Session Init
+Code, and the widget types from the newest user row of the session. The client
+tools come from the page that sends the decision.
+
+### Rules for the browser
+
+The server cannot enforce these rules. The plug-in must obey them:
+
+- Show the card from `toolCode`, `toolDescription`, and the raw text of `arguments`,
+  as plain text. Never use HTML, and never convert the arguments to friendly words.
+- Never show text of the model in the card.
+- Send only the session id and the approval id.
+- Disable the approve and deny buttons while a turn runs, with the status `pending`
+  or `processing`. The server returns `turn_running` anyway.
+- Remove a card that the next fetch does not return.
+- After a reply with `userMessageId`, poll for that turn. The
+  [client actions](/products/uc-ai/docs/guides/chat-client-tools/#the-browser-contract)
+  of the resume turn belong to that user message.
+
+## Security model
+
+### Trust boundary
+
+The grants are the security of this feature. These three grants let the caller
+approve and run the call of any user:
+
+- `EXECUTE` on `uc_ai_tool_approval`. The procedure `decide` does not check the
+  approver of the request. A caller with the grant can approve the request of any
+  user.
+- `EXECUTE` on `uc_ai_agents_api.execute_agent`, together with the parameters
+  `p_acting_user` and `p_approver`. A caller who passes them names the user and the
+  approver of the run.
+- `EXECUTE` on `uc_ai.set_exec_context`. An execution context can name any user and
+  any approver.
+
+No application code may hold these grants. This includes any code that a tool or a
+model can reach. A tool function with the grant can approve its own request. Only
+the code that asks the user can call these subprograms. For the chat, this is the
+backend of the plug-in.
+
+An application schema that calls `execute_agent` holds the grant on this
+procedure. Such code must not take `p_acting_user` or `p_approver` from input that
+a user or a model controls.
+
+A second protection limits some subprograms with `ACCESSIBLE BY`, so that a grant
+alone does not open them: `uc_ai_chat.resume_after_decision`,
+`uc_ai_chat.read_resume_source`, `uc_ai_chat_client.write_approvals`,
+`uc_ai_tool_approval.pending_approvals`, and `uc_ai_tool_approval.cancel_approval`.
+The subprograms `decide` and `close_unresumed` have no such limit.
+
+### What the server does
+
+- **The gate fails closed.** A condition that returns `NULL` or raises an error
+  needs approval. An unexpected error in the gate refuses the call.
+- **The model cannot approve.** The model gets a placeholder and no way to decide.
+  The decision comes from an AJAX call of the user.
+- **A decision belongs to one user and one session.** `decide` changes only a
+  request of the session and the user that it gets. A request of another user is
+  `not_found`.
+- **The arguments are frozen.** The request holds the arguments as the model sent
+  them. The browser sends only the ids. At the resume, the arguments must be equal
+  to the stored arguments as JSON. The order of the keys does not matter.
+- **A call runs at most once.** One update claims the request.
+- **The approved call passes the gates again.** The tool must be offered in the
+  resume turn: tags, `active`, authorization scheme, server condition, and for a
+  client tool the chat turn.
+- **A changed tool does not run.** The request records `uc_ai_tools.updated_at`. A
+  newer value fails the request.
+- **Only the run that could ask runs the call.** The approver of the resume turn
+  must be the approver of the request.
+- **A run without an approver refuses.** A nested run never inherits the approver.
+- **Code mode never reaches the tool.**
+
+### What you must do
+
+- **Keep the grants away from application code.** See [Trust boundary](#trust-boundary).
+- **Write the condition so that it fails towards approval.** A condition that
+  returns `FALSE` by mistake skips the approval. Use the role checks of the example
+  with `:USER`.
+- **Write a clear description.** The user reads `uc_ai_tools.description` in the
+  card.
+- **Make sure that the handler rejects bad arguments.** The user approves the
+  arguments that the model chose. The handler must still reject a value that it
+  must never act on.
+- **Restrict `UC_AI_TOOLS` and `UC_AI_TOOL_APPROVALS`.** A user who can write to
+  `uc_ai_tools` can turn the approval off. A user who can read the approvals can read
+  the arguments.
+
+## Known limitations
+
+- **The run context is not frozen.** The resume uses the run context of the resume
+  turn, not the context of the request.
+- **A change of the parameters of a tool is not found.** The check "the tool
+  changed after the request" compares `uc_ai_tools.updated_at`. A change of
+  `uc_ai_tool_parameters` does not change this column.
+- **The resume turn copies values from the newest user row.** The chat starts the
+  resume turn with the agent, the run context, the Session Init Code, and the
+  widget types of that row. The Session Init Code holds the page item values of
+  that turn. It does not hold the values of the moment of the decision. The client
+  tools are the policy of the page that sends the decision.
+- **Two decisions at the same moment can start two turns.** The check "no turn
+  runs" and the start of the resume turn are not one step. `AI_SEND_MESSAGE` has
+  the same gap. Both requests are decided, and each call runs at most once. UC AI
+  hides the client tools while two turns run.
+- **Two tabs can cause failures.** If two tabs decide different requests at the
+  same moment, the server starts two resume turns of one session. The client tool
+  gate allows a client tool only while exactly one turn of the session processes.
+  It hides the client tools in both turns, so an approved client call fails: the
+  row is `failed`, and the result says that the tool is not available. The resume
+  of one turn can also run the approved call of the other turn. It matches by the
+  id, the session, and the user, and not by the turn.
+- **A killed resume job leaves requests behind.** After a database restart or a
+  stopped job, the execution and the request stay `running`. No sweeper ends them.
+  The model keeps seeing the placeholder `approval_pending`. No later run closes the
+  request, because the execution still has the status `running`.
+- **The mode `first_use_per_session` ignores the arguments.** It is scoped to the
+  session, the tool, and the user.
+- **A tool that commits can leave changes behind.** If a handler commits in a turn
+  that fails later, the changes stay. The request stays `running` or `pending`.
+  The rows fail closed: the next run or the end of the job sets a `running` request
+  of an ended execution to `failed`, and a pending request expires.
+- **Only the chat can ask.** Every other run gets a refusal. There is no approval
+  in nested runs, and no approval in a workflow step.
+
+<LinkCard
+  title="Tools / Functions"
+  description="Register a tool, restrict it with tags, and offer it only when a condition is true."
+  href="/products/uc-ai/docs/guides/tools/"
+/>
+
+<LinkCard
+  title="Client Tools in the Chat"
+  description="Let the model start a fixed action in the browser of the chat user."
+  href="/products/uc-ai/docs/guides/chat-client-tools/"
+/>
+
+<LinkCard
+  title="APEX Chat Plug-in"
+  description="Put an agent in front of users with an Oracle APEX region plug-in."
+  href="/products/uc-ai/docs/guides/apex-chat-plugin/"
+/>

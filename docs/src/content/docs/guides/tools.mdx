@@ -104,6 +104,8 @@ Parameters:
 - `p_server_condition`: optional. The body of a PL/SQL function that returns a `BOOLEAN`. UC AI offers the tool only when the function returns `true`. See [Offer a tool only when a condition is true](#offer-a-tool-only-when-a-condition-is-true).
 - `p_authorization_schema`: optional. The name of an APEX authorization scheme. UC AI offers the tool only when the scheme grants access.
 - `p_execution_target`: optional. `server` (the default) or `client`. A client tool starts a fixed action in the browser of an APEX Chat user. See [Client tools](#client-tools).
+- `p_approval_mode`: optional. `never` (the default), `always`, or `first_use_per_session`. A call of a tool with another mode waits for the approval of the user. See [Tool approval](#tool-approval).
+- `p_approval_condition`: optional. The body of a PL/SQL function that returns a `BOOLEAN`. `TRUE` means that the call needs approval. The bind variables are `:ARGS`, `:USER` and `:CTX`. See [Write an approval condition](/products/uc-ai/docs/guides/tool-approval/#write-an-approval-condition).
 
 `create_tool_from_schema` is **create-only**. If a tool with the same `p_tool_code` exists, the function raises an error.
 
@@ -308,7 +310,7 @@ To restrict a tool in a run without the real session of the user, use a server c
 The condition runs with the privileges of the UC AI schema, as the function of the tool does. Only users who can write to `uc_ai_tools` can change it. `merge_tool_from_schema` replaces the stored condition and scheme. A merge that omits `p_server_condition` removes the condition.
 
 <Aside type="caution">
-`uc_ai_tools_api.execute_tool` is the PL/SQL API for your own code. It does not check the gates, the tag set, or the `active` flag. Only a tool call that a model requests goes through these checks.
+`uc_ai_tools_api.execute_tool` is the PL/SQL API for your own code. It does not check the gates, the tag set, the `active` flag, or the approval mode. Only a tool call that a model requests goes through these checks.
 </Aside>
 
 ## Client tools
@@ -316,6 +318,22 @@ The condition runs with the privileges of the UC AI schema, as the function of t
 A client tool starts a fixed action in the browser of the user, for example a refresh of an APEX region. Register it with `p_execution_target => 'client'`. The function body of a client tool does not run the action. It is a validator that returns `null` when the call is valid, and a reason for the model when it is not.
 
 The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. UC AI does this check again for each call. If the turn does not enable the tool at the time of the call, the model gets the error result of a tool that was not offered. UC AI never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the four built-in tools, and how to register your own.
+
+## Tool approval
+
+A tool can need the approval of the user before it runs. Register it with `p_approval_mode` set to `always` or `first_use_per_session`. When the model calls the tool, UC AI does not run it. UC AI stores the call, and the model gets the result `approval_pending`. The user approves or denies the call in the chat. A new turn then runs the stored call.
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code     => 'SEND_INVOICE',
+  p_description   => 'Sends the invoice of an order by mail',
+  p_function_call => 'return invoice_pkg.send_invoice(:parameters);',
+  p_json_schema   => l_schema,
+  p_approval_mode => 'always'
+);
+```
+
+Use `uc_ai_tools_api.set_tool_approval` to change the policy of an existing tool. Only a run that can ask the user can stop for approval, and the APEX Chat plug-in is the only such run. In every other run, for example a call of `uc_ai.generate_text` from PL/SQL, the model gets a refusal and the tool does not run. A tool with an approval mode is never part of code mode. The page [Tool Approval](/products/uc-ai/docs/guides/tool-approval/) describes the modes, the condition, the failures, and the security model.
 
 ## Using tools
 
