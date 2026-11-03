@@ -1078,6 +1078,7 @@ end;]';
     ensure_index('uc_ai_tool_appr_sess_idx', 'create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status)');
     ensure_index('uc_ai_tool_appr_exec_idx', 'create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id)');
     ensure_index('uc_ai_tool_appr_resume_idx', 'create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id)');
+    ensure_index('uc_ai_tool_appr_status_idx', 'create index uc_ai_tool_appr_status_idx on uc_ai_tool_approvals(status, expires_at)');
   end release_v26_6;
 begin
   say('Upgrading the UC AI schema objects...');

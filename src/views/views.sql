@@ -25,3 +25,68 @@ select s.store_key,
     on s.id = f.store_id;
 
 comment on table uc_ai_v_memory_files is 'Memory files joined with their store (virtual filesystem) context';
+
+-- Every tool call that needs the approval of a user, pending or decided, with the
+-- run, the session and the tool it belongs to. One object for the approval queue
+-- (filter on effective_status = 'pending'), monitoring and audit. It shows the
+-- frozen arguments, because they are what a person decides on. It never shows
+-- the result of the call, only result_status.
+create or replace view uc_ai_v_tool_approvals as
+select a.id                     as approval_id,
+       a.status,
+       -- the stored status lags: a row only becomes expired when a later run reads it
+       case when a.status in ('pending', 'approved')
+             and a.expires_at <= cast(systimestamp as timestamp) then 'expired' -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp or a date takes no format model
+            else a.status
+       end                      as effective_status,
+       a.approver,
+       a.acting_user,
+       a.tool_code,
+       t.description            as tool_description,
+       t.approval_mode,
+       -- Y when the tool is gone or changed after the request: an approval would fail
+       case when t.id is null then 'Y'
+            when t.updated_at > a.tool_updated_at then 'Y'
+            else 'N'
+       end                      as tool_changed,
+       a.arguments,
+       a.created_at,
+       a.expires_at,
+       round((cast(cast(systimestamp as timestamp) as date) - cast(a.created_at as date)) * 1440, 1) as age_minutes, -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp or a date takes no format model
+       a.decided_by,
+       a.decided_at,
+       -- only of the placeholder results that UC AI writes itself (denied, expired, failed);
+       -- the result of a tool that ran is tool output and stays out of the view
+       case when a.status in ('denied', 'expired', 'failed')
+            then json_value(a.result, '$.status' returning varchar2(30 char) null on error)
+       end                      as result_status,
+       a.session_id,
+       s.title                  as session_title,
+       a.execution_id,
+       e.agent_id,
+       ag.code                  as agent_code,
+       ag.version               as agent_version,
+       e.created_by             as run_created_by,
+       e.apex_app_id,
+       e.apex_page_id,
+       a.resume_execution_id,
+       re.status                as resume_status,
+       a.tool_call_id
+  from uc_ai_tool_approvals a
+  join uc_ai_agent_executions e
+    on e.id = a.execution_id
+  left join uc_ai_agents ag
+    on ag.id = e.agent_id
+  left join uc_ai_agent_sessions s
+    on s.session_id = a.session_id
+  left join uc_ai_tools t
+    on t.code = a.tool_code
+  left join uc_ai_agent_executions re
+    on re.id = a.resume_execution_id;
+
+comment on table uc_ai_v_tool_approvals is 'Tool approval requests (pending and decided) with run, session and tool context. Shows the frozen arguments and the result status, never the result';
+comment on column uc_ai_v_tool_approvals.effective_status is 'status, but expired for a pending or approved request that is past expires_at';
+comment on column uc_ai_v_tool_approvals.tool_changed is 'Y when the tool was changed or deleted after the request. An approval then fails';
+comment on column uc_ai_v_tool_approvals.arguments is 'Frozen tool arguments as the model sent them (JSON)';
+comment on column uc_ai_v_tool_approvals.approver is 'Channel that may decide, for example uc_ai_chat';
+comment on column uc_ai_v_tool_approvals.result_status is 'Status of the placeholder result of a denied, expired or failed request. Null otherwise. The result itself is not part of the view';

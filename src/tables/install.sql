@@ -864,6 +864,7 @@ create table uc_ai_tool_approvals (
 create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status);
 create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id);
 create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id);
+create index uc_ai_tool_appr_status_idx on uc_ai_tool_approvals(status, expires_at);
 
 comment on table  uc_ai_chat_messages is 'Messages of the AI mode of the UC AI Chat plug-in: one row per user message, answer, tool call and tool result';
 comment on column uc_ai_chat_messages.session_id is 'Chat session. Equals uc_ai_agent_sessions.session_id';
