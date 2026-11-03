@@ -22,8 +22,20 @@ create or replace package body uc_ai_tool_approval as
     l_id          uc_ai_tool_approvals.id%type;
     l_arguments   clob;
     l_placeholder json_object_t := json_object_t();
+    l_ttl         pls_integer;
   begin
     l_arguments := coalesce(p_arguments, to_clob('{}'));
+
+    -- the time of the run, else the default
+    l_ttl := coalesce(p_settings.ctx_approval_ttl_minutes, c_ttl_minutes);
+    if l_ttl not between 1 and c_max_ttl_minutes then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'approval_ttl_minutes'
+      , p1           => 'must be between 1 and ' || c_max_ttl_minutes
+      );
+    end if;
 
     if p_settings.ctx_session_id is null
        or p_settings.ctx_exec_id is null
@@ -79,7 +91,7 @@ create or replace package body uc_ai_tool_approval as
       , p_settings.ctx_approver
       , 'pending'
       -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
-      , cast(systimestamp as timestamp) + numtodsinterval(c_ttl_minutes, 'minute')
+      , cast(systimestamp as timestamp) + numtodsinterval(l_ttl, 'minute')
       ) returning id into l_id;
 
       uc_ai_logger.log('Tool call frozen for approval', l_scope, 'Tool: ' || p_tool_code || ', approval: ' || l_id);
@@ -209,6 +221,120 @@ exception
 
     return 'already_decided';
   end decide;
+
+
+  function decide_for_approver(
+    p_approval_id in number
+  , p_approver    in varchar2
+  , p_decided_by  in varchar2
+  , p_approve     in boolean
+  ) return varchar2
+  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval)
+  as
+    -- @dblinter ignore(G-3330): the decision must be visible to the code that resumes the run, whatever the caller's transaction does
+    pragma autonomous_transaction;
+    l_now      timestamp := now_ts;
+    l_new      uc_ai_tool_approvals.status%type;
+    l_deadline timestamp;
+    l_status   uc_ai_tool_approvals.status%type;
+    l_expires  uc_ai_tool_approvals.expires_at%type;
+  begin
+    -- a decision that is not a clear yes is a no
+    l_new := case when coalesce(p_approve, false) then 'approved' else 'denied' end;
+
+    -- an approval gets a fresh deadline for the claim of the call, a denial keeps the old one
+    if l_new = 'approved' then
+      l_deadline := l_now + numtodsinterval(c_ttl_minutes, 'minute');
+    end if;
+
+    -- the whole decision is this one statement: the first one wins, a second one
+    -- finds no pending row
+    update uc_ai_tool_approvals a
+       set a.status     = l_new
+         , a.decided_by = p_decided_by
+         , a.decided_at = l_now
+         , a.expires_at = coalesce(l_deadline, a.expires_at)
+     where a.id        = p_approval_id
+       and a.approver  = p_approver
+       and a.status    = 'pending'
+       and a.expires_at > l_now;
+
+    if sql%rowcount = 1 then
+      commit; -- @dblinter ignore(G-6040): the decision commits on its own, so the code that resumes the run sees it
+      return null;
+    end if;
+
+    rollback; -- @dblinter ignore(G-6040): ends the autonomous transaction, the lookup below only reads
+
+    -- why nothing changed. Only the rows of this approver count: a row of another
+    -- approver is "not_found", the answer never shows it.
+    begin
+      select a.status, a.expires_at
+        into l_status, l_expires
+        from uc_ai_tool_approvals a
+       where a.id       = p_approval_id
+         and a.approver = p_approver;
+    exception
+      when no_data_found then -- @dblinter ignore(G-5040): no row for this approver is the answer
+        return 'not_found';
+    end;
+
+    if l_status = 'expired' or (l_status = 'pending' and l_expires <= l_now) then
+      return 'expired';
+    end if;
+
+    if l_status = 'pending' then
+      return 'not_found'; -- not reachable: the statement above takes a pending row that is not expired
+    end if;
+
+    return 'already_decided';
+  end decide_for_approver;
+
+
+  function resume_message(
+    p_approve     in boolean
+  , p_approval_id in number
+  , p_tool_code   in varchar2
+  ) return varchar2
+  as
+  begin
+    if coalesce(p_approve, false) then
+      return 'I approved call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
+        || '. Its real result is now in that call''s tool result. Continue.';
+    end if;
+    return 'I declined call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
+      || '. Do not run it again unless I ask.';
+  end resume_message;
+
+
+  procedure mark_resumed(
+    p_approval_id  in number
+  , p_execution_id in number
+  )
+  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval)
+  as
+    -- @dblinter ignore(G-3330): the mark must stay when the calling transaction is rolled back, so a second resume finds it
+    pragma autonomous_transaction;
+    l_id uc_ai_tool_approvals.id%type;
+  begin
+    -- a row that another transaction holds is skipped, the autonomous transaction must not wait
+    select a.id
+      into l_id
+      from uc_ai_tool_approvals a
+     where a.id                  = p_approval_id
+       and a.status              in ('denied', 'expired')
+       and a.resume_execution_id is null
+       for update skip locked;
+
+    update uc_ai_tool_approvals a
+       set a.resume_execution_id = p_execution_id
+     where a.id = l_id;
+
+    commit; -- @dblinter ignore(G-6040): the mark commits on its own
+  exception
+    when no_data_found then -- @dblinter ignore(G-5040): no such row, or it is locked: nothing to mark
+      rollback; -- @dblinter ignore(G-6040): ends the autonomous transaction
+  end mark_resumed;
 
 
   function is_resuming(
@@ -1032,6 +1158,45 @@ exception
       );
       return json_array_t();
   end pending_approvals;
+
+
+  function pending_for_execution(
+    p_execution_id in number
+  ) return json_array_t
+  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval)
+  as
+    l_list   json_array_t := json_array_t();
+    l_item   json_object_t;
+    l_now    timestamp := now_ts;
+    l_offset varchar2(10 char);
+  begin
+    if p_execution_id is null then
+      return l_list;
+    end if;
+
+    -- the stored timestamps hold the wall clock of the database host
+    l_offset := to_char(systimestamp, 'TZH:TZM');
+
+    <<row_loop>>
+    for rec in (
+      select a.id
+           , a.tool_code
+           , to_char(a.expires_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_offset as expires_at
+        from uc_ai_tool_approvals a
+       where a.execution_id = p_execution_id
+         and a.status       = 'pending'
+         and a.expires_at   > l_now
+       order by a.id
+    ) loop
+      l_item := json_object_t();
+      l_item.put('approvalId', rec.id);
+      l_item.put('toolCode', rec.tool_code);
+      l_item.put('expiresAt', rec.expires_at);
+      l_list.append(l_item);
+    end loop row_loop;
+
+    return l_list;
+  end pending_for_execution;
 
 end uc_ai_tool_approval;
 /

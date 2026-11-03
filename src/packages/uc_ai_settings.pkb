@@ -21,6 +21,7 @@ as
     l_s.ctx_exec_id                    := null;
     l_s.ctx_acting_user                := null;
     l_s.ctx_approver                   := null;
+    l_s.ctx_approval_ttl_minutes       := null;
     l_s.ctx_run_context                := null;
 
     -- common
@@ -112,6 +113,7 @@ as
     l_s.ctx_exec_id                    := l_ctx.exec_id;
     l_s.ctx_acting_user                := l_ctx.acting_user;
     l_s.ctx_approver                   := l_ctx.approver;
+    l_s.ctx_approval_ttl_minutes       := l_ctx.approval_ttl_minutes;
     -- Inside an agent run the run's own context wins: a p_run_context passed to
     -- a nested generate_text must not widen or re-target the bound run.
     l_s.ctx_run_context                := case
@@ -217,6 +219,7 @@ as
     l_s.ctx_exec_id                    := l_ctx.exec_id;
     l_s.ctx_acting_user                := l_ctx.acting_user;
     l_s.ctx_approver                   := l_ctx.approver;
+    l_s.ctx_approval_ttl_minutes       := l_ctx.approval_ttl_minutes;
     l_s.ctx_run_context                := case
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context

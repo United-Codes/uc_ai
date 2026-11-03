@@ -625,8 +625,19 @@ as
    * @param p_approver          Name of the component that can answer an approval request of a tool in
    *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
    *                            nobody can). Never inherited: a nested run cannot ask for approval.
+   *                            A label has 2 to 30 characters: a lower case letter, then lower case
+   *                            letters, digits and underscores. The prefix uc_ai_ is reserved: only
+   *                            'uc_ai_chat' and 'uc_ai_a2a' are accepted. Any other label raises an error.
+   * @param p_approval_ttl_minutes Minutes that a new approval request of this run waits for a decision,
+   *                            1 to 43200 (default null: 60). Top-level runs only, never inherited.
+   *                            Any other value raises an error. The time that a call has to start after
+   *                            an approval stays 60 minutes.
    *
-   * @return                    JSON result object
+   * @return                    JSON result object. When the run froze tool calls that wait for approval,
+   *                            the member pending_approvals lists them: [{"approvalId","toolCode",
+   *                            "expiresAt"}] (the status stays completed; no member when nothing waits).
+   *                            The requests belong to the transaction of the caller: commit after
+   *                            execute_agent, or a rollback deletes them.
    */
   function execute_agent(
     p_agent_code        in uc_ai_agents.code%type,
@@ -641,7 +652,8 @@ as
     p_run_context       in json_object_t default null,
     p_prompt_addendum   in clob default null,
     p_acting_user       in varchar2 default null,
-    p_approver          in varchar2 default null
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t;
 
 
@@ -677,8 +689,19 @@ as
    * @param p_approver          Name of the component that can answer an approval request of a tool in
    *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
    *                            nobody can). Never inherited: a nested run cannot ask for approval.
+   *                            A label has 2 to 30 characters: a lower case letter, then lower case
+   *                            letters, digits and underscores. The prefix uc_ai_ is reserved: only
+   *                            'uc_ai_chat' and 'uc_ai_a2a' are accepted. Any other label raises an error.
+   * @param p_approval_ttl_minutes Minutes that a new approval request of this run waits for a decision,
+   *                            1 to 43200 (default null: 60). Top-level runs only, never inherited.
+   *                            Any other value raises an error. The time that a call has to start after
+   *                            an approval stays 60 minutes.
    *
-   * @return                    JSON result object
+   * @return                    JSON result object. When the run froze tool calls that wait for approval,
+   *                            the member pending_approvals lists them: [{"approvalId","toolCode",
+   *                            "expiresAt"}] (the status stays completed; no member when nothing waits).
+   *                            The requests belong to the transaction of the caller: commit after
+   *                            execute_agent, or a rollback deletes them.
    */
   function execute_agent(
     p_agent_id          in uc_ai_agents.id%type,
@@ -692,7 +715,8 @@ as
     p_run_context       in json_object_t default null,
     p_prompt_addendum   in clob default null,
     p_acting_user       in varchar2 default null,
-    p_approver          in varchar2 default null
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t;
 
 

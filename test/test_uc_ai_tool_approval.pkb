@@ -28,12 +28,18 @@ create or replace package body test_uc_ai_tool_approval as
   gc_e2e_profile constant varchar2(50 char) := 'TEST_APPR_E2E_PROFILE';
   gc_e2e_cred    constant varchar2(50 char) := 'APPR_TEST_CREDENTIAL';
 
+  -- WP1: a workflow agent that freezes two test tools in its own run
+  gc_freeze_code constant varchar2(50 char) := 'TEST_APPR_FREEZE';
+  gc_wp1_session constant varchar2(255 char) := 'TEST_APPR_WP1_SESSION';
+
   -- What one probe call saw
   type t_seen is record (
     ctx_agent_code   varchar2(255 char)
   , ctx_exec_id      number
   , ctx_acting_user  varchar2(255 char)
   , ctx_approver     varchar2(30 char)
+  , ctx_ttl          pls_integer
+  , set_ttl          pls_integer
   , set_exec_id      number
   , set_acting_user  varchar2(255 char)
   , set_approver     varchar2(30 char)
@@ -207,6 +213,8 @@ create or replace package body test_uc_ai_tool_approval as
     l_row.ctx_exec_id     := l_ctx.exec_id;
     l_row.ctx_acting_user := l_ctx.acting_user;
     l_row.ctx_approver    := l_ctx.approver;
+    l_row.ctx_ttl         := l_ctx.approval_ttl_minutes;
+    l_row.set_ttl         := l_set.ctx_approval_ttl_minutes;
     l_row.set_exec_id     := l_set.ctx_exec_id;
     l_row.set_acting_user := l_set.ctx_acting_user;
     l_row.set_approver    := l_set.ctx_approver;
@@ -265,6 +273,7 @@ create or replace package body test_uc_ai_tool_approval as
     uc_ai_test_agent_utils.delete_agents_cascade(gc_parent_code);
     uc_ai_test_agent_utils.delete_agents_cascade(gc_child_code);
     uc_ai_test_agent_utils.delete_agents_cascade(gc_direct_code);
+    uc_ai_test_agent_utils.delete_agents_cascade(gc_freeze_code);
     uc_ai_test_agent_utils.delete_agents_cascade(gc_fixture_agent);
   end delete_fixture_agents;
 
@@ -358,6 +367,23 @@ create or replace package body test_uc_ai_tool_approval as
     );
     commit;
     ut.expect(l_id).to_be_not_null();
+
+    -- Freezes two test tools (see freeze_in_run)
+    create_workflow(gc_freeze_code, q'#{
+      "workflow_type": "sequential",
+      "steps": [
+        {
+          "step_type": "plsql",
+          "plsql_function_call": "return test_uc_ai_tool_approval.freeze_in_run('WP1_A');",
+          "output_key": "a"
+        },
+        {
+          "step_type": "plsql",
+          "plsql_function_call": "return test_uc_ai_tool_approval.freeze_in_run('WP1_B');",
+          "output_key": "b"
+        }
+      ]
+    }#');
 
     -- Parent: probes, starts the child twice (once with the parameters a caller
     -- could use to impersonate somebody, once as a tool), and probes again to
@@ -3483,6 +3509,430 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(l_reason, 'turn runs').to_equal('turn_running');
     ut.expect(row_status(l_mine), 'own request stays pending').to_equal('pending');
   end test_resume_flow_ignores_foreign_requests;
+
+  -- ==========================================================================
+  -- WP1: approval time, approver label, result member, API helpers
+  -- ==========================================================================
+
+  function freeze_in_run(p_suffix in varchar2) return varchar2
+  as
+    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+  begin
+    l_settings.initialized  := true;
+    l_settings.enable_tools := true;
+    l_settings.tool_tags    := apex_t_varchar2(gc_tool_tag);
+    return status_of(call_tool(p_suffix, '{}', l_settings));
+  end freeze_in_run;
+
+  -- The two tools of the freeze agent
+  procedure register_freeze_tools
+  as
+    l_id uc_ai_tools.id%type;
+  begin
+    l_id := register_tool('WP1_A', 'always');
+    l_id := register_tool('WP1_B', 'always');
+    commit;
+  end register_freeze_tools;
+
+  -- Minutes until a request expires
+  function minutes_left(p_id in number) return number
+  as
+    l_minutes number;
+  begin
+    -- @dblinter ignore(G-9010): a timestamp to a date takes no format model
+    select (cast(a.expires_at as date) - sysdate) * 1440 into l_minutes from uc_ai_tool_approvals a where a.id = p_id;
+    return l_minutes;
+  end minutes_left;
+
+  -- The code of the error of a run: 0 when the run worked
+  function run_code(
+    p_agent_code in varchar2
+  , p_approver   in varchar2 default null
+  , p_ttl        in pls_integer default null
+  ) return pls_integer
+  as
+    l_result json_object_t;
+  begin
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code           => p_agent_code
+    , p_acting_user          => gc_user
+    , p_approver             => p_approver
+    , p_approval_ttl_minutes => p_ttl
+    );
+    return 0;
+  exception
+    when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this helper
+      return sqlcode;
+  end run_code;
+
+  procedure test_ttl_from_run_param
+  as
+    l_result json_object_t;
+    l_pend   json_array_t;
+    l_id     number;
+  begin
+    register_freeze_tools;
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code           => gc_freeze_code
+    , p_session_id           => gc_wp1_session
+    , p_acting_user          => gc_user
+    , p_approver             => 'invoice_queue'
+    , p_approval_ttl_minutes => 500
+    );
+    l_pend := l_result.get_array('pending_approvals');
+    l_id   := treat(l_pend.get(0) as json_object_t).get_number('approvalId');
+    ut.expect(minutes_left(l_id), 'run time').to_be_between(499, 501);
+    commit;
+
+    -- the default is the 60 minutes of the package
+    delete from uc_ai_tool_approvals where session_id = gc_wp1_session;
+    commit;
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code  => gc_freeze_code
+    , p_session_id  => gc_wp1_session
+    , p_acting_user => gc_user
+    , p_approver    => 'invoice_queue'
+    );
+    l_pend := l_result.get_array('pending_approvals');
+    l_id   := treat(l_pend.get(0) as json_object_t).get_number('approvalId');
+    ut.expect(minutes_left(l_id), 'default').to_be_between(59, 61);
+
+    -- the context and the settings carry the value
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code           => gc_plain_code
+    , p_acting_user          => gc_user
+    , p_approver             => 'invoice_queue'
+    , p_approval_ttl_minutes => 7
+    );
+    ut.expect(g_seen('plain').ctx_ttl, 'context').to_equal(7);
+    ut.expect(g_seen('plain').set_ttl, 'settings').to_equal(7);
+  end test_ttl_from_run_param;
+
+
+  procedure test_ttl_bounds_rejected
+  as
+    l_settings uc_ai_settings.t_settings;
+    l_id       uc_ai_tools.id%type;
+    l_code     pls_integer;
+    l_text     clob;
+  begin
+    ut.expect(run_code(gc_plain_code, 'invoice_queue', 0), '0').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'invoice_queue', -5), 'negative').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'invoice_queue', 43201), 'too large').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'invoice_queue', 1), 'lower bound').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'invoice_queue', 43200), 'upper bound').to_equal(0);
+
+    -- request raises as well: a context can come from set_exec_context
+    l_id := register_tool('TTL_BOUNDS', 'always');
+    l_settings := run_settings;
+    l_settings.ctx_approval_ttl_minutes := 43201;
+    begin
+      l_code := 0;
+      l_text := uc_ai_tool_approval.request(gc_tool_prefix || 'TTL_BOUNDS', '{}', l_settings, systimestamp);
+    exception
+      when others then -- @dblinter ignore(G-5040): the sqlcode is the result of this test
+        l_code := sqlcode;
+    end;
+    ut.expect(l_code, 'request').to_equal(-20503);
+    ut.expect(approval_rows('TTL_BOUNDS'), 'no row').to_equal(0);
+  end test_ttl_bounds_rejected;
+
+
+  procedure test_ttl_not_inherited_by_nested
+  as
+    l_result json_object_t;
+  begin
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code           => gc_parent_code
+    , p_acting_user          => 'ALICE'
+    , p_approver             => 'invoice_queue'
+    , p_approval_ttl_minutes => 500
+    );
+    ut.expect(l_result.get_string('status')).to_equal(uc_ai_agents_api.c_exec_completed);
+
+    ut.expect(g_seen('parent').ctx_ttl, 'parent').to_equal(500);
+    ut.expect(g_seen('parent').set_ttl, 'parent settings').to_equal(500);
+    ut.expect(g_seen('child_direct').ctx_ttl, 'direct child').to_be_null();
+    ut.expect(g_seen('child').ctx_ttl, 'tool child').to_be_null();
+    ut.expect(g_seen('child').set_ttl, 'tool child settings').to_be_null();
+    ut.expect(g_seen('after_direct_child').ctx_ttl, 'parent after the child').to_equal(500);
+    ut.expect(g_seen('after_tool_child').ctx_ttl, 'parent after the tool child').to_equal(500);
+    ut.expect(uc_ai.get_exec_context().approval_ttl_minutes, 'cleared after the run').to_be_null();
+  end test_ttl_not_inherited_by_nested;
+
+
+  procedure test_approver_label_validated
+  as
+  begin
+    -- accepted
+    ut.expect(run_code(gc_plain_code, null), 'no approver').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'invoice_queue'), 'plain label').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'ab'), 'two characters').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'a' || rpad('b', 29, '1')), '30 characters').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'queue_2'), 'digit and underscore').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'uc_ai_chat'), 'chat label').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'uc_ai_a2a'), 'a2a label').to_equal(0);
+    ut.expect(run_code(gc_plain_code, 'uc_aix'), 'a name that only looks like the prefix').to_equal(0);
+
+    -- rejected
+    ut.expect(run_code(gc_plain_code, 'a'), 'one character').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'a' || rpad('b', 30, '1')), '31 characters').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'Invoice_Queue'), 'upper case').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'UC_AI_CHAT'), 'upper case chat label').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, '1queue'), 'digit first').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, '_queue'), 'underscore first').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'my queue'), 'blank').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'queue-1'), 'hyphen').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'queue' || chr(10)), 'line break').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'uc_ai_other'), 'reserved prefix').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'uc_ai_'), 'prefix only').to_equal(-20503);
+    ut.expect(run_code(gc_plain_code, 'uc_ai_chat2'), 'chat label with a suffix').to_equal(-20503);
+
+    -- a run with an approver that starts nested runs still works, and no context stays
+    ut.expect(run_code(gc_parent_code, 'invoice_queue'), 'nested runs').to_equal(0);
+    ut.expect(uc_ai.get_exec_context().exec_id, 'no context after the errors').to_be_null();
+  end test_approver_label_validated;
+
+
+  procedure test_result_lists_pending_approvals
+  as
+    l_result json_object_t;
+    l_pend   json_array_t;
+    l_item   json_object_t;
+    l_a      number;
+    l_b      number;
+    l_exec   number;
+  begin
+    register_freeze_tools;
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code  => gc_freeze_code
+    , p_session_id  => gc_wp1_session
+    , p_acting_user => gc_user
+    , p_approver    => 'invoice_queue'
+    );
+
+    ut.expect(l_result.get_string('status'), 'status stays completed').to_equal(uc_ai_agents_api.c_exec_completed);
+    ut.expect(l_result.has('pending_approvals'), 'member').to_be_true();
+    l_pend := l_result.get_array('pending_approvals');
+    l_exec := l_result.get_number('execution_id');
+    ut.expect(l_pend.get_size, 'two requests').to_equal(2);
+
+    select min(a.id), max(a.id)
+      into l_a, l_b
+      from uc_ai_tool_approvals a
+     where a.session_id   = gc_wp1_session
+       and a.execution_id = l_exec;
+
+    l_item := treat(l_pend.get(0) as json_object_t);
+    ut.expect(l_item.get_size, 'members').to_equal(3);
+    ut.expect(l_item.get_number('approvalId'), 'first id').to_equal(l_a);
+    ut.expect(l_item.get_string('toolCode'), 'first tool').to_equal(gc_tool_prefix || 'WP1_A');
+    ut.expect(l_item.get_string('expiresAt'), 'first time').to_match('^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$');
+    l_item := treat(l_pend.get(1) as json_object_t);
+    ut.expect(l_item.get_number('approvalId'), 'second id').to_equal(l_b);
+    ut.expect(l_item.get_string('toolCode'), 'second tool').to_equal(gc_tool_prefix || 'WP1_B');
+
+    -- the same array that pending_for_execution gives
+    ut.expect(uc_ai_tool_approval.pending_for_execution(l_result.get_number('execution_id')).to_clob, 'same as the helper')
+      .to_equal(l_pend.to_clob);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(null).get_size, 'no execution').to_equal(0);
+
+    -- a request that is decided does not wait any more
+    commit;
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_a, 'invoice_queue', 'bob', false), 'decide').to_be_null();
+    ut.expect(uc_ai_tool_approval.pending_for_execution(l_result.get_number('execution_id')).get_size, 'one left').to_equal(1);
+  end test_result_lists_pending_approvals;
+
+
+  procedure test_result_no_member_without_requests
+  as
+    l_result json_object_t;
+  begin
+    register_freeze_tools;
+
+    -- an approver, but no tool call that needs approval
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code  => gc_plain_code
+    , p_acting_user => gc_user
+    , p_approver    => 'invoice_queue'
+    );
+    ut.expect(l_result.get_string('status')).to_equal(uc_ai_agents_api.c_exec_completed);
+    ut.expect(l_result.has('pending_approvals'), 'plain run').to_be_false();
+
+    -- tool calls that need approval, but nobody can answer: refused, nothing stored
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code  => gc_freeze_code
+    , p_session_id  => gc_wp1_session
+    , p_acting_user => gc_user
+    );
+    ut.expect(l_result.has('pending_approvals'), 'run without approver').to_be_false();
+    ut.expect(approval_rows('WP1_A') + approval_rows('WP1_B'), 'no row').to_equal(0);
+  end test_result_no_member_without_requests;
+
+
+  -- A request of any approver, committed (decide_for_approver is autonomous)
+  function insert_request(
+    p_suffix   in varchar2
+  , p_approver in varchar2
+  , p_status   in varchar2  default 'pending'
+  , p_minutes  in number    default 5
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_tool_approvals (
+      session_id, execution_id, tool_code, tool_updated_at, arguments, acting_user, approver, status, expires_at
+    ) values (
+      gc_session, g_exec_id, gc_tool_prefix || p_suffix, systimestamp, '{}', gc_user, p_approver, p_status
+    , systimestamp + numtodsinterval(p_minutes, 'minute')
+    ) returning id into l_id;
+    commit;
+    return l_id;
+  end insert_request;
+
+  function resume_exec_of(p_id in number) return number
+  as
+    l_exec number;
+  begin
+    select a.resume_execution_id into l_exec from uc_ai_tool_approvals a where a.id = p_id;
+    return l_exec;
+  end resume_exec_of;
+
+  procedure test_decide_for_approver_matches_channel
+  as
+    l_yes    number;
+    l_no     number;
+    l_late   number;
+    l_before timestamp;
+    l_row    uc_ai_tool_approvals%rowtype;
+  begin
+    l_yes  := insert_request('DFA_YES', 'invoice_queue');
+    l_no   := insert_request('DFA_NO', 'invoice_queue');
+    l_late := insert_request('DFA_LATE', 'invoice_queue', p_minutes => -5);
+
+    -- an approval: status, decider, time, and a fresh deadline for the claim
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_yes, 'invoice_queue', 'bob', true), 'approve').to_be_null();
+    select a.* into l_row from uc_ai_tool_approvals a where a.id = l_yes;
+    ut.expect(l_row.status).to_equal('approved');
+    ut.expect(l_row.decided_by).to_equal('bob');
+    ut.expect(l_row.decided_at).to_be_not_null();
+    ut.expect(l_row.acting_user, 'acting user is not changed').to_equal(gc_user);
+    ut.expect(minutes_left(l_yes), 'deadline').to_be_between(59, 61);
+
+    -- a denial keeps the old deadline; null is a denial
+    select a.expires_at into l_before from uc_ai_tool_approvals a where a.id = l_no;
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_no, 'invoice_queue', 'carol', null), 'deny').to_be_null();
+    select a.* into l_row from uc_ai_tool_approvals a where a.id = l_no;
+    ut.expect(l_row.status).to_equal('denied');
+    ut.expect(l_row.decided_by).to_equal('carol');
+    ut.expect(l_row.expires_at = l_before, 'old deadline').to_be_true();
+
+    -- the first decision wins
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_yes, 'invoice_queue', 'dave', false), 'second').to_equal('already_decided');
+    ut.expect(row_status(l_yes), 'still approved').to_equal('approved');
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_no, 'invoice_queue', 'dave', true), 'second on denied').to_equal('already_decided');
+
+    -- a request that waited too long, and an id that does not exist
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_late, 'invoice_queue', 'bob', true), 'late').to_equal('expired');
+    ut.expect(row_status(l_late), 'late row not decided').to_equal('pending');
+    ut.expect(uc_ai_tool_approval.decide_for_approver(-1, 'invoice_queue', 'bob', true), 'unknown').to_equal('not_found');
+    ut.expect(uc_ai_tool_approval.decide_for_approver(null, 'invoice_queue', 'bob', true), 'null id').to_equal('not_found');
+  end test_decide_for_approver_matches_channel;
+
+
+  procedure test_decide_for_approver_other_channel_not_found
+  as
+    l_queue number;
+    l_chat  number;
+  begin
+    l_queue := insert_request('DFA_OTHER', 'invoice_queue');
+    l_chat  := insert_request('DFA_CHAT', gc_approver);
+
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_queue, 'other_queue', 'bob', true), 'other approver').to_equal('not_found');
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_queue, null, 'bob', true), 'no approver').to_equal('not_found');
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_queue, gc_approver, 'bob', true), 'chat label on a queue row').to_equal('not_found');
+    ut.expect(row_status(l_queue), 'queue row untouched').to_equal('pending');
+
+    -- the session and the acting user do not decide: only the approver does
+    ut.expect(uc_ai_tool_approval.decide_for_approver(l_chat, 'invoice_queue', gc_user, true), 'queue label on a chat row').to_equal('not_found');
+    ut.expect(row_status(l_chat), 'chat row untouched').to_equal('pending');
+  end test_decide_for_approver_other_channel_not_found;
+
+
+  procedure test_resume_message_text_unchanged
+  as
+  begin
+    ut.expect(uc_ai_tool_approval.resume_message(true, 17, 'send_invoice'), 'approve').to_equal(
+      'I approved call #17 of tool send_invoice. Its real result is now in that call''s tool result. Continue.'
+    );
+    ut.expect(uc_ai_tool_approval.resume_message(false, 17, 'send_invoice'), 'deny').to_equal(
+      'I declined call #17 of tool send_invoice. Do not run it again unless I ask.'
+    );
+    ut.expect(uc_ai_tool_approval.resume_message(null, 1234567, 'x'), 'no clear yes is a denial').to_equal(
+      'I declined call #1234567 of tool x. Do not run it again unless I ask.'
+    );
+    -- the chat gives the same text
+    ut.expect(uc_ai_chat.resume_message(true, 17, 'send_invoice'), 'chat approve')
+      .to_equal(uc_ai_tool_approval.resume_message(true, 17, 'send_invoice'));
+    ut.expect(uc_ai_chat.resume_message(false, 17, 'send_invoice'), 'chat deny')
+      .to_equal(uc_ai_tool_approval.resume_message(false, 17, 'send_invoice'));
+  end test_resume_message_text_unchanged;
+
+
+  procedure test_mark_resumed_only_denied_or_expired
+  as
+    l_exec2   number;
+    l_denied  number;
+    l_expired number;
+    l_set     number;
+    l_pending number;
+    l_appr    number;
+    l_running number;
+    l_done    number;
+    l_failed  number;
+  begin
+    l_exec2   := make_exec(gc_session);
+    l_denied  := insert_request('MR_DENIED', 'invoice_queue', 'denied');
+    l_expired := insert_request('MR_EXPIRED', 'invoice_queue', 'expired');
+    l_set     := insert_request('MR_SET', 'invoice_queue', 'denied');
+    l_pending := insert_request('MR_PENDING', 'invoice_queue', 'pending');
+    l_appr    := insert_request('MR_APPROVED', 'invoice_queue', 'approved');
+    l_running := insert_request('MR_RUNNING', 'invoice_queue', 'running');
+    l_done    := insert_request('MR_EXECUTED', 'invoice_queue', 'executed');
+    l_failed  := insert_request('MR_FAILED', 'invoice_queue', 'failed');
+
+    -- a row that has a resume execution keeps it
+    update uc_ai_tool_approvals set resume_execution_id = l_exec2 where id = l_set;
+    commit;
+
+    uc_ai_tool_approval.mark_resumed(l_denied, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_expired, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_set, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_pending, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_appr, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_running, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_done, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(l_failed, g_exec_id);
+
+    ut.expect(resume_exec_of(l_denied), 'denied').to_equal(g_exec_id);
+    ut.expect(resume_exec_of(l_expired), 'expired').to_equal(g_exec_id);
+    ut.expect(resume_exec_of(l_set), 'set once').to_equal(l_exec2);
+    ut.expect(resume_exec_of(l_pending), 'pending').to_be_null();
+    ut.expect(resume_exec_of(l_appr), 'approved').to_be_null();
+    ut.expect(resume_exec_of(l_running), 'running').to_be_null();
+    ut.expect(resume_exec_of(l_done), 'executed').to_be_null();
+    ut.expect(resume_exec_of(l_failed), 'failed').to_be_null();
+    ut.expect(row_status(l_denied), 'status unchanged').to_equal('denied');
+
+    -- a call that finds no row does nothing and does not raise
+    uc_ai_tool_approval.mark_resumed(-1, g_exec_id);
+    uc_ai_tool_approval.mark_resumed(null, g_exec_id);
+    -- the mark stays when the calling transaction is rolled back
+    rollback;
+    ut.expect(resume_exec_of(l_denied), 'after a rollback').to_equal(g_exec_id);
+  end test_mark_resumed_only_denied_or_expired;
 
 end test_uc_ai_tool_approval;
 /

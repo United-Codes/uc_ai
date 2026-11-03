@@ -59,6 +59,14 @@ as
    * toolDescription and the RAW arguments text, never text of the model; send only
    * the two ids; disable the buttons while a turn runs.
    *
+   * REQUESTS OF A RUN
+   * execute_agent adds the member pending_approvals to its result when the run froze
+   * calls that wait: [{"approvalId","toolCode","expiresAt"}] (the status stays
+   * "completed"; no member when nothing waits). request does not commit: the rows
+   * belong to the transaction of the caller. Commit after execute_agent, or a
+   * rollback deletes the requests. execute_agent takes p_approval_ttl_minutes (1 to
+   * c_max_ttl_minutes) for the time that the requests of that run wait.
+   *
    * KNOWN LIMITATIONS
    *  - The run context is not frozen. The resume uses the run context (_ctx) of the
    *    resume turn, not the one of the request.
@@ -94,7 +102,14 @@ as
    */
 
   -- Minutes a request waits for a decision. After that time the row is expired.
-  c_ttl_minutes constant pls_integer := 60;
+  -- A run can set its own time (execute_agent p_approval_ttl_minutes, 1 to
+  -- c_max_ttl_minutes). The time that an approved call has to start stays this value.
+  c_ttl_minutes     constant pls_integer := 60;
+  c_max_ttl_minutes constant pls_integer := 43200; -- 30 days
+
+  -- The labels of the UC AI components. Other approver labels must not start with uc_ai_.
+  c_approver_chat constant varchar2(30 char) := 'uc_ai_chat';
+  c_approver_a2a  constant varchar2(30 char) := 'uc_ai_a2a';
 
   /*
    * Stores a call that waits for approval and returns the placeholder result for
@@ -346,6 +361,72 @@ as
   , p_approver   in varchar2 default null
   ) return json_array_t
   accessible by (package uc_ai_chat_client, package test_uc_ai_tool_approval, package test_uc_ai_chat_client);
+
+  /*
+   * Records the decision of an approver on a request of its channel. Same rules and
+   * the same single autonomous statement as decide, but the row is found by the
+   * approver (uc_ai_tool_approvals.approver = p_approver) and not by the session and
+   * the acting user. decided_by is the person or the system that decided. There is
+   * no check of who calls: the application that calls this must authenticate and
+   * authorize the person who decides.
+   *
+   * @param p_approval_id  Id of the request
+   * @param p_approver     Approver of the request (the channel)
+   * @param p_decided_by   Who decides (stored in decided_by)
+   * @param p_approve      true approves the call, false denies it (null is a denial)
+   * @return               null: decision stored | "not_found" | "already_decided" | "expired"
+   */
+  function decide_for_approver(
+    p_approval_id in number
+  , p_approver    in varchar2
+  , p_decided_by  in varchar2
+  , p_approve     in boolean
+  ) return varchar2
+  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval);
+
+  /*
+   * The fixed text of the user message of a resume turn. Nothing of the model or
+   * the browser is in it: only the id (a number) and the code of the tool of the
+   * request.
+   *
+   * @param p_approve      true: the call was approved; false or null: it was declined
+   * @param p_approval_id  Id of the request
+   * @param p_tool_code    Tool of the request
+   */
+  function resume_message(
+    p_approve     in boolean
+  , p_approval_id in number
+  , p_tool_code   in varchar2
+  ) return varchar2;
+
+  /*
+   * Records that a resume turn covered a request that was denied or expired: sets
+   * resume_execution_id on that row, only where it is still null. A row in any other
+   * status stays as it is (an approved row gets the id when the call is claimed).
+   * Autonomous transaction. A row that another transaction holds locked is skipped.
+   *
+   * @param p_approval_id   Id of the request
+   * @param p_execution_id  Execution of the resume turn
+   */
+  procedure mark_resumed(
+    p_approval_id  in number
+  , p_execution_id in number
+  )
+  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval);
+
+  /*
+   * The requests of an execution that wait for a decision: status "pending" and not
+   * expired. Shape: [{"approvalId":17,"toolCode":"send_invoice","expiresAt":
+   * "2026-11-02T11:15:00+00:00"}], oldest first, with the time format of
+   * pending_approvals. An empty array when nothing waits. Read only. Used by
+   * uc_ai_agents_api.execute_agent for the member pending_approvals.
+   *
+   * @param p_execution_id  Execution that froze the requests
+   */
+  function pending_for_execution(
+    p_execution_id in number
+  ) return json_array_t
+  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval);
 
 end uc_ai_tool_approval;
 /

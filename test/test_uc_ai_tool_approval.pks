@@ -47,6 +47,9 @@ create or replace package test_uc_ai_tool_approval as
   function ran_error(p_label in varchar2) return varchar2;
   function ran_refused(p_label in varchar2) return varchar2;
   function reject_validator(p_label in varchar2) return varchar2;
+  -- Fixture: called from a workflow step. Calls the test tool with the given suffix
+  -- the way a model would, in the run of the step, and returns the status of the result.
+  function freeze_in_run(p_suffix in varchar2) return varchar2;
 
   --%test(A top-level run without p_acting_user acts as the creator of the run)
   procedure test_acting_user_defaults_to_created_by;
@@ -286,6 +289,38 @@ create or replace package test_uc_ai_tool_approval as
 
   --%test(the decision flow of the chat never decides a request of another user or another approver)
   procedure test_resume_flow_ignores_foreign_requests;
+
+  -- ---- WP1: approval time, approver label, result member, API helpers --------------
+
+  --%test(The time of a run sets the expiry of its requests, the default stays 60 minutes)
+  procedure test_ttl_from_run_param;
+
+  --%test(A time outside 1 to 43200 is rejected by execute_agent and by request)
+  procedure test_ttl_bounds_rejected;
+
+  --%test(A nested run never inherits the approval time)
+  procedure test_ttl_not_inherited_by_nested;
+
+  --%test(An approver label must be well formed, and the prefix uc_ai_ is reserved)
+  procedure test_approver_label_validated;
+
+  --%test(The result of a run lists the requests that wait)
+  procedure test_result_lists_pending_approvals;
+
+  --%test(The result has no member pending_approvals when nothing waits)
+  procedure test_result_no_member_without_requests;
+
+  --%test(decide_for_approver decides a request of the approver and refreshes the deadline of an approval)
+  procedure test_decide_for_approver_matches_channel;
+
+  --%test(decide_for_approver does not find a request of another approver)
+  procedure test_decide_for_approver_other_channel_not_found;
+
+  --%test(The text of the resume message is fixed)
+  procedure test_resume_message_text_unchanged;
+
+  --%test(mark_resumed marks only a denied or expired request that has no resume execution)
+  procedure test_mark_resumed_only_denied_or_expired;
 
 end test_uc_ai_tool_approval;
 /

@@ -50,6 +50,7 @@ as
   , ctx_exec_id                    number
   , ctx_acting_user                varchar2(255 char)
   , ctx_approver                   varchar2(30 char)
+  , ctx_approval_ttl_minutes       pls_integer
     -- Run context bound to this run: name/value pairs (document_id, ...) as a
     -- JSON object. Threaded down so execute_tool can hand it to every tool
     -- under uc_ai.c_run_context_key. Comes from the execution context inside an

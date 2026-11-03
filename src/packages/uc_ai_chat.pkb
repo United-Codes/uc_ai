@@ -1671,12 +1671,7 @@ end;]';
   ) return varchar2
   is
   begin
-    if coalesce(p_approve, false) then
-      return 'I approved call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
-        || '. Its real result is now in that call''s tool result. Continue.';
-    end if;
-    return 'I declined call #' || to_char(p_approval_id, 'TM9') || ' of tool ' || p_tool_code
-      || '. Do not run it again unless I ask.';
+    return uc_ai_tool_approval.resume_message(p_approve, p_approval_id, p_tool_code);
   end resume_message;
 
   procedure read_resume_source(

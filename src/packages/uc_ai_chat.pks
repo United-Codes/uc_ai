@@ -138,6 +138,7 @@ as
    * The fixed text of the user row of a resume turn. Nothing of the model or the
    * browser is in it: only the id (a number) and the code of the tool of the
    * request (from the row of the request).
+   * The text is built by uc_ai_tool_approval.resume_message.
    *
    * @param p_approve      true: the user approved the call; false: the user denied it
    * @param p_approval_id  Id of the request

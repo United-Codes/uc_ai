@@ -152,6 +152,10 @@ as
     -- 'uc_ai_chat'). Null when nobody can. Set by a top-level run only and
     -- never inherited: a nested run cannot ask anybody.
   , approver    varchar2(30 char)
+    -- Minutes a new approval request of this run waits for a decision. Null: the
+    -- default of uc_ai_tool_approval. Set by a top-level run only and never
+    -- inherited: a nested run cannot ask anybody.
+  , approval_ttl_minutes pls_integer
   );
 
   e_max_calls_exceeded exception;
