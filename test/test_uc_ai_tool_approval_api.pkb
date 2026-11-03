@@ -18,6 +18,8 @@ create or replace package body test_uc_ai_tool_approval_api as
   g_runs     pls_integer := 0;
   -- @dblinter ignore(g-9105): same reason
   g_seen_doc varchar2(255 char);
+  -- @dblinter ignore(g-9105): same reason
+  g_seen_app varchar2(255 char);
 
 
   function run_tool(p_label in varchar2) return varchar2
@@ -26,6 +28,7 @@ create or replace package body test_uc_ai_tool_approval_api as
   begin
     g_runs     := g_runs + 1;
     g_seen_doc := json_value(l_ctx.run_context, '$.document_id');
+    g_seen_app := sys_context('APEX$SESSION', 'APP_ID');
     return '{"ran":"' || p_label || '"}';
   end run_tool;
 
@@ -113,11 +116,32 @@ create or replace package body test_uc_ai_tool_approval_api as
   begin
     g_runs     := 0;
     g_seen_doc := null;
+    g_seen_app := null;
     uc_ai.reset_globals;
     uc_ai.clear_exec_context;
     uc_ai_http.set_transport('uc_ai_test_http_mock');
     uc_ai_test_http_mock.reset;
   end reset_state;
+
+
+  -- the jobs of the requests of this suite (only these: the schema is shared)
+  procedure drop_jobs
+  as
+  begin
+    <<job_loop>>
+    for rec in (
+      select 'UC_AI_RESUME_' || a.id as job_name
+        from uc_ai_tool_approvals a
+       where a.session_id like gc_session_pre || '%'
+    ) loop
+      begin
+        sys.dbms_scheduler.drop_job(rec.job_name, force => true);
+      exception
+        when others then -- @dblinter ignore(G-5040): no such job is the normal case
+          null;
+      end;
+    end loop job_loop;
+  end drop_jobs;
 
 
   procedure cleanup_each
@@ -127,6 +151,7 @@ create or replace package body test_uc_ai_tool_approval_api as
     uc_ai.clear_exec_context;
     uc_ai_http.set_transport(null);
     uc_ai_test_http_mock.reset;
+    drop_jobs;
     purge;
   end cleanup_each;
 
@@ -550,6 +575,22 @@ create or replace package body test_uc_ai_tool_approval_api as
       return false;
   end job_exists;
 
+  -- The value of an argument of the job, as the scheduler holds it
+  function job_arg(p_id in number, p_position in number) return varchar2
+  as
+    l_value user_scheduler_job_args.value%type;
+  begin
+    select j.value
+      into l_value
+      from user_scheduler_job_args j
+     where j.job_name          = 'UC_AI_RESUME_' || p_id
+       and j.argument_position = p_position;
+    return l_value;
+  exception
+    when no_data_found then
+      return null;
+  end job_arg;
+
 
   procedure test_submit_checks_before_job
   as
@@ -578,14 +619,17 @@ create or replace package body test_uc_ai_tool_approval_api as
     update uc_ai_agent_executions set status = 'completed', completed_at = systimestamp where session_id = l_session and status = 'running';
     commit;
 
-    -- the checks pass: no job without p_start_job, and quotes in the note are safe
+    -- the checks pass: p_start_job false creates the job and does not enable it
     ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, p_start_job => false), 'all checks pass').to_be_null();
-    ut.expect(
-      uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, 'It''s fine; end; --', 120, p_start_job => false)
-    , 'a note with quotes').to_be_null();
-    ut.expect(job_exists(l_id), 'p_start_job false creates no job').to_be_false();
+    ut.expect(job_exists(l_id), 'the job exists').to_be_true();
+    ut.expect(job_arg(l_id, 1), 'argument 1').to_equal(to_char(l_id));
+    ut.expect(job_arg(l_id, 2), 'argument 2').to_equal(gc_approver);
 
-    -- a note that does not fit in the job action
+    -- a second job of the same name is a resume that is queued
+    ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, p_start_job => false), 'queued').to_equal('turn_running');
+    sys.dbms_scheduler.drop_job('UC_AI_RESUME_' || l_id, force => true);
+
+    -- a note that does not fit in an argument of the job: characters, then bytes
     begin
       l_res := uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, rpad('x', 4001, 'x'), p_start_job => false);
     exception
@@ -596,14 +640,98 @@ create or replace package body test_uc_ai_tool_approval_api as
 
     l_code := 0;
     begin
-      l_res := uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, rpad('''', 2500, ''''), p_start_job => false);
+      l_res := uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, rpad(unistr('\20AC'), 1500, unistr('\20AC')), p_start_job => false);
     exception
       when others then
         l_code := sqlcode;
     end;
-    ut.expect(l_code, 'quotes are doubled in the job action').to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(l_code, 'a note of 4500 bytes').to_equal(uc_ai_error.c_err_invalid_config);
+    ut.expect(job_exists(l_id), 'no job for a note that is too long').to_be_false();
+
+    -- 4000 bytes is the limit
+    ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, rpad('x', 4000, 'x'), p_start_job => false), 'a note of 4000 bytes').to_be_null();
     ut.expect(row_status(l_id), 'submit does not touch the request').to_equal('approved');
   end test_submit_checks_before_job;
+
+
+  procedure test_submit_validates_ttl
+  as
+    l_id   number := freeze_turn(gc_session_pre || 'TTL');
+    l_code number;
+    l_res  varchar2(30 char);
+  begin
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', true)).to_be_null();
+
+    <<ttl_loop>>
+    for l_ttl in (select column_value as v from table(sys.odcinumberlist(0, -1, uc_ai_tool_approval.c_max_ttl_minutes + 1))) loop
+      l_code := 0;
+      begin
+        l_res := uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, null, l_ttl.v, p_start_job => false);
+      exception
+        when others then
+          l_code := sqlcode;
+      end;
+      ut.expect(l_code, 'ttl ' || l_ttl.v).to_equal(uc_ai_error.c_err_invalid_config);
+    end loop ttl_loop;
+    ut.expect(job_exists(l_id), 'no job for a wrong time').to_be_false();
+
+    ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, null, uc_ai_tool_approval.c_max_ttl_minutes, p_start_job => false), 'the maximum').to_be_null();
+    ut.expect(job_arg(l_id, 4), 'argument 4').to_equal(to_char(uc_ai_tool_approval.c_max_ttl_minutes));
+  end test_submit_validates_ttl;
+
+
+  -- The job is made by submit_resume and run with the arguments it holds. run_job in this
+  -- session does what the scheduler does, with the mock transport: what is made is what runs.
+  procedure test_submit_note_is_job_argument
+  as
+    l_notes apex_t_varchar2 := apex_t_varchar2(
+              'Too expensive'
+            , ''''
+            , ''''''
+            , 'line one' || chr(10) || 'line two'
+            , 'ends with a backslash \'
+            , 'q''[x]'''
+            , '''quoted''; end; --'
+            );
+    l_session varchar2(255 char);
+    l_id      number;
+    l_obj     json_object_t;
+    l_enc     varchar2(4000 char);
+    l_req     clob;
+  begin
+    <<note_loop>>
+    for i in 1 .. l_notes.count loop
+      l_session := gc_session_pre || 'NOTE_ARG_' || i;
+      l_id := freeze_turn(l_session);
+      ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', false)).to_be_null();
+
+      ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, l_notes(i), 30, p_start_job => false), 'submit ' || i).to_be_null();
+      ut.expect(job_arg(l_id, 3), 'the note is the argument ' || i).to_equal(l_notes(i));
+      ut.expect(job_arg(l_id, 4), 'the time').to_equal('30');
+
+      uc_ai_test_http_mock.enqueue(wire_text('Noted.'));
+      sys.dbms_scheduler.run_job('UC_AI_RESUME_' || l_id, use_current_session => true);
+
+      ut.expect(row_status(l_id), 'resumed ' || i).to_equal('denied');
+      ut.expect(resume_exec_of(l_id), 'the turn ran ' || i).to_be_not_null();
+
+      -- the note is the last text of the follow-up message
+      l_obj := json_object_t();
+      l_obj.put('n', l_notes(i));
+      l_enc := l_obj.to_string;
+      l_enc := substr(l_enc, 7, length(l_enc) - 8);
+      l_req := uc_ai_test_http_mock.request(uc_ai_test_http_mock.request_count).body;
+      ut.expect(sys.dbms_lob.instr(l_req, 'ask.\n' || l_enc || '"') > 0, 'the model gets the note ' || i).to_be_true();
+
+      uc_ai_test_http_mock.reset;
+      begin
+        sys.dbms_scheduler.drop_job('UC_AI_RESUME_' || l_id, force => true);
+      exception
+        when others then -- @dblinter ignore(G-5040): the job dropped itself after its run
+          null;
+      end;
+    end loop note_loop;
+  end test_submit_note_is_job_argument;
 
 
   procedure test_run_resume_job_never_raises
@@ -645,6 +773,207 @@ create or replace package body test_uc_ai_tool_approval_api as
     ut.expect(g_runs, 'still once').to_equal(1);
     ut.expect(uc_ai_test_http_mock.request_count).to_equal(3);
   end test_job_resumes_decided_row;
+
+  procedure test_resume_inside_run_refused
+  as
+    l_id   number := freeze_turn(gc_session_pre || 'INSIDE');
+    l_ctx  uc_ai.t_exec_context;
+    l_res  json_object_t;
+  begin
+    l_ctx.exec_id := 1;
+    uc_ai.set_exec_context(l_ctx);
+
+    l_res := uc_ai_tool_approval_api.resume(l_id, gc_approver);
+    ut.expect(l_res.get_boolean('resumed'), 'resume').to_be_false();
+    ut.expect(l_res.get_string('reason')).to_equal('inside_run');
+
+    -- refused before the decision is stored
+    l_res := uc_ai_tool_approval_api.decide_and_resume(l_id, gc_approver, 'carol', true);
+    ut.expect(l_res.get_boolean('resumed'), 'decide_and_resume').to_be_false();
+    ut.expect(l_res.get_string('reason')).to_equal('inside_run');
+    ut.expect(l_res.get_string('decision')).to_equal('approved');
+    ut.expect(row_status(l_id), 'no decision stored').to_equal('pending');
+
+    -- decide has no such rule, and a job is top-level
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', true), 'decide').to_be_null();
+    ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, p_start_job => false), 'submit').to_be_null();
+    ut.expect(g_runs, 'nothing ran').to_equal(0);
+    ut.expect(uc_ai_test_http_mock.request_count, 'no turn').to_equal(2);
+  end test_resume_inside_run_refused;
+
+
+  procedure test_turn_reports_reused_request
+  as
+    l_session varchar2(255 char) := gc_session_pre || 'REUSE';
+    l_id      number := freeze_turn(l_session);
+    l_result  json_object_t;
+    l_list    json_array_t;
+    l_new     number;
+  begin
+    -- turn 2: the model asks for the same call again, the request that waits is reused
+    uc_ai_test_http_mock.enqueue(wire_tool_call);
+    uc_ai_test_http_mock.enqueue(wire_text('It still waits.'));
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code        => gc_agent_code
+    , p_follow_up_message => 'Again please'
+    , p_session_id        => l_session
+    , p_acting_user       => gc_user
+    , p_approver          => gc_approver
+    );
+    commit;
+    ut.expect(l_result.has('pending_approvals'), 'the turn reports it').to_be_true();
+    l_list := l_result.get_array('pending_approvals');
+    ut.expect(l_list.get_size, 'one request').to_equal(1);
+    ut.expect(treat(l_list.get(0) as json_object_t).get_number('approvalId')).to_equal(l_id);
+
+    -- turn 3 of the chat: another approver does not reuse the request of this one
+    uc_ai_test_http_mock.enqueue(wire_tool_call);
+    uc_ai_test_http_mock.enqueue(wire_text('It waits.'));
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code        => gc_agent_code
+    , p_follow_up_message => 'And in the chat'
+    , p_session_id        => l_session
+    , p_acting_user       => gc_user
+    , p_approver          => uc_ai_tool_approval.c_approver_chat
+    );
+    commit;
+    l_list := l_result.get_array('pending_approvals');
+    ut.expect(l_list.get_size, 'only its own').to_equal(1);
+    l_new := treat(l_list.get(0) as json_object_t).get_number('approvalId');
+    ut.expect(l_new, 'a new request').not_to_equal(l_id);
+    ut.expect(row_status(l_id), 'the first one waits').to_equal('pending');
+  end test_turn_reports_reused_request;
+
+
+  procedure test_resume_after_other_turn_settled
+  as
+    l_session varchar2(255 char) := gc_session_pre || 'SETTLED';
+    l_id      number := freeze_turn(l_session);
+    l_result  json_object_t;
+    l_res     json_object_t;
+  begin
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', false)).to_be_null();
+
+    -- an ordinary turn of the session reads the history and patches the denial
+    uc_ai_test_http_mock.enqueue(wire_text('Fine.'));
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code        => gc_agent_code
+    , p_follow_up_message => 'Anything new?'
+    , p_session_id        => l_session
+    , p_acting_user       => gc_user
+    , p_approver          => gc_approver
+    );
+    commit;
+    ut.expect(resume_exec_of(l_id), 'that turn marked the request').to_equal(l_result.get_number('execution_id'));
+
+    l_res := uc_ai_tool_approval_api.resume(l_id, gc_approver);
+    ut.expect(l_res.get_boolean('resumed')).to_be_false();
+    ut.expect(l_res.get_string('reason')).to_equal('already_resumed');
+    ut.expect(uc_ai_test_http_mock.request_count, 'no paid turn').to_equal(3);
+  end test_resume_after_other_turn_settled;
+
+
+  procedure test_resume_approved_past_deadline
+  as
+    l_id  number := freeze_turn(gc_session_pre || 'LATE');
+    l_res json_object_t;
+  begin
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', true)).to_be_null();
+    update uc_ai_tool_approvals
+       -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp takes no format model
+       set expires_at = cast(systimestamp as timestamp) - numtodsinterval(1, 'minute')
+     where id = l_id;
+    commit;
+
+    l_res := uc_ai_tool_approval_api.resume(l_id, gc_approver);
+    ut.expect(l_res.get_boolean('resumed')).to_be_false();
+    ut.expect(l_res.get_string('reason')).to_equal('expired');
+    ut.expect(uc_ai_tool_approval_api.submit_resume(l_id, gc_approver, p_start_job => false), 'submit').to_equal('expired');
+    ut.expect(uc_ai_test_http_mock.request_count, 'no paid turn').to_equal(2);
+    ut.expect(g_runs, 'the call did not run').to_equal(0);
+    ut.expect(job_exists(l_id), 'no job').to_be_false();
+  end test_resume_approved_past_deadline;
+
+
+  -- resume in an autonomous transaction: another transaction than the one of the test
+  function resume_apart(p_id in number) return varchar2
+  as
+    -- @dblinter ignore(G-3330): the test needs a second transaction that runs a resume
+    pragma autonomous_transaction;
+    l_res json_object_t;
+  begin
+    l_res := uc_ai_tool_approval_api.resume(p_id, gc_approver);
+    rollback;
+    return case when l_res.get_boolean('resumed') then 'resumed' else l_res.get_string('reason') end;
+  end resume_apart;
+
+
+  procedure test_resume_concurrent_turn_running
+  as
+    l_session varchar2(255 char) := gc_session_pre || 'LOCKED';
+    l_id      number := freeze_turn(l_session);
+    l_lock    number;
+    l_answer  varchar2(30 char);
+  begin
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', true)).to_be_null();
+
+    -- a resume of this session is on its way: it holds the newest execution
+    select e.id
+      into l_lock
+      from uc_ai_agent_executions e
+     where e.id = (
+             select max(x.id) from uc_ai_agent_executions x
+              where x.session_id = l_session and x.parent_execution_id is null
+           )
+       for update;
+
+    l_answer := resume_apart(l_id);
+    ut.expect(l_answer, 'the second resume gives up').to_equal('turn_running');
+    ut.expect(g_runs, 'nothing ran').to_equal(0);
+    ut.expect(row_status(l_id), 'the decision stays').to_equal('approved');
+    ut.expect(uc_ai_test_http_mock.request_count, 'no turn').to_equal(2);
+
+    -- the other resume is over: this one runs
+    rollback;
+    uc_ai_test_http_mock.enqueue(wire_text('Done.'));
+    ut.expect(uc_ai_tool_approval_api.resume(l_id, gc_approver).get_string('approvalStatus'), 'now it runs').to_equal('executed');
+  end test_resume_concurrent_turn_running;
+
+
+  procedure test_job_attaches_apex_session
+  as
+    l_app    number;
+    l_id     number := freeze_turn(gc_session_pre || 'APEX');
+    l_exec   number;
+  begin
+    select min(a.application_id)
+      into l_app
+      from apex_applications a
+     where a.workspace_display_name != 'INTERNAL';
+    if l_app is null then
+      return; -- no application in this database: nothing to attach to
+    end if;
+
+    select a.execution_id into l_exec from uc_ai_tool_approvals a where a.id = l_id;
+    update uc_ai_agent_executions set apex_app_id = l_app where id = l_exec;
+    commit;
+    ut.expect(uc_ai_tool_approval_api.decide(l_id, gc_approver, 'carol', true)).to_be_null();
+
+    -- a job starts without an APEX session: the first turn of this test made one
+    if apex_application.g_instance is not null then
+      apex_session.delete_session(p_session_id => apex_application.g_instance);
+    end if;
+    ut.expect(apex_application.g_instance, 'no session before the job').to_be_null();
+
+    uc_ai_test_http_mock.enqueue(wire_text('Done.'));
+    uc_ai_tool_approval_api.run_resume_job(l_id, gc_approver);
+
+    ut.expect(row_status(l_id), 'resumed').to_equal('executed');
+    ut.expect(g_seen_app, 'the tool saw the application of the run').to_equal(to_char(l_app));
+
+    -- leave this database session as it was
+    apex_session.delete_session(p_session_id => to_number(sys_context('APEX$SESSION', 'APP_SESSION')));
+  end test_job_attaches_apex_session;
 
 end test_uc_ai_tool_approval_api;
 /

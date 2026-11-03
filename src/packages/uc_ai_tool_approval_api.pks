@@ -45,6 +45,51 @@ as
    * The resume turn runs with the run context of the execution that froze the call,
    * the agent version of that execution, and the acting user and the approver of the
    * request. The session of the resume turn is the session of the request.
+   *
+   * NOT INSIDE A RUN
+   * resume and decide_and_resume answer "inside_run" when the caller is inside an agent
+   * run (a tool, a workflow step). A run that is started there has no approver, ignores
+   * the acting user, would give the run context of another session to the call and
+   * commits the turn of the caller. This is a functional rule, not a check of who the
+   * caller is. decide has no such rule. submit_resume has none: a job is top-level.
+   *
+   * THE BACKGROUND JOB
+   * submit_resume makes a one-off scheduler job of the type STORED_PROCEDURE. The values
+   * (id, approver, note, time) are arguments of the job, not text of a block, so no
+   * value can change the code. An argument holds at most 4000 bytes: a longer note
+   * raises c_err_invalid_config. The job has no APEX session. When the execution that
+   * froze the call ran in an APEX application, the job makes a session for that
+   * application (the workspace of the application, the page of the run or page 0, the
+   * acting user of the request as APP_USER) before the turn runs. When that fails, the
+   * failure is logged and the turn runs without a session. The turn runs with the
+   * application of the freezing run, not with the application of the page that decided.
+   *
+   * KNOWN LIMITATIONS
+   *  - The history forks when a session moved to a newer agent version. The resume turn
+   *    runs the agent version of the freezing execution. The next turn of the session
+   *    uses the version that the caller names, and it reads the history of the newest
+   *    execution, in which the placeholder is patched in memory only. The decision is
+   *    applied again from the table in every turn, so the model sees it, but the two
+   *    versions do not share one history.
+   *  - A killed execution leaves its session in the state "turn_running", and so does a
+   *    job that never starts (the job exists, so submit_resume answers "turn_running"
+   *    too). This package has no function to clear it. An administrator ends the
+   *    execution (status failed) or drops the job.
+   *  - After a run that raised, the execution of the turn is found as the newest top-level
+   *    execution of the session that is newer than the newest one before the turn. A turn
+   *    of another database session that starts in the same moment can be taken for it.
+   *    The lock that resume takes (see below) makes this unlikely, it does not rule it out.
+   *  - Two resumes in one session at the same moment: the second one tries to lock the
+   *    newest execution of the session (NOWAIT) and answers "turn_running" when it fails.
+   *    The lock covers the time between the first check and the start of the turn, and the
+   *    turn itself. It does not cover a turn that another component starts without this
+   *    package (the chat, a direct call of execute_agent).
+   *  - "expiresAt" in pending_approvals (and in the result of execute_agent) has the
+   *    time zone offset of the database host at the time of the call. The stored
+   *    timestamps have no time zone.
+   *  - An approval that nobody ran in time is answered with "expired" and pays for no
+   *    turn. The row keeps its status "approved" until a later turn of the session reads
+   *    it. The view shows it as expired (effective_status).
    */
 
   /*
@@ -82,7 +127,11 @@ as
    *   {"resumed":false,"reason":"not_decided"}      the request still waits, or it expired
    *                                                 without a decision
    *   {"resumed":false,"reason":"already_resumed"}  a turn covered it, or it is closed
-   *   {"resumed":false,"reason":"turn_running"}     a turn of the session is running
+   *   {"resumed":false,"reason":"turn_running"}     a turn of the session is running, or
+   *                                                 another resume holds the session
+   *   {"resumed":false,"reason":"expired"}          the approval was not run in time (the
+   *                                                 time of the decision, see decide); no turn
+   *   {"resumed":false,"reason":"inside_run"}       the caller is inside an agent run; no turn
    *
    * Raises the error of a run that failed, after it has rolled back the turn and
    * closed the request. A run that failed before it had an execution leaves the
@@ -120,17 +169,19 @@ as
 
   /*
    * Same as resume, but in the background. Makes the checks of resume (not_found,
-   * not_decided, already_resumed, turn_running) and returns the reason when one
+   * not_decided, already_resumed, expired, turn_running) and returns the reason when one
    * fails. Else it creates a one-off scheduler job UC_AI_RESUME_<id> that calls
    * run_resume_job and returns null. A job of that name that still exists answers
    * "turn_running". The job is created in an autonomous transaction: the
-   * transaction of the caller is neither committed nor rolled back.
+   * transaction of the caller is neither committed nor rolled back. It may be
+   * called inside an agent run: the job is top-level.
    *
-   * The note is written into the text of the job action, which holds at most 4000
-   * bytes. A p_note that does not fit (about 3500 characters, fewer with quotes or
-   * non-ASCII characters) raises c_err_invalid_config.
+   * The note is an argument of the job. An argument holds at most 4000 bytes: a longer
+   * p_note (bytes, not characters) raises c_err_invalid_config. A p_approval_ttl_minutes
+   * outside 1 to uc_ai_tool_approval.c_max_ttl_minutes raises c_err_invalid_config too.
    *
-   * @param p_start_job  false makes the checks but creates no job (tests)
+   * @param p_start_job  false creates the job but does not enable it (tests): the caller
+   *                     enables it with dbms_scheduler.enable or drops it
    * @return             null: the job is created | the reason of resume
    */
   function submit_resume(

@@ -55,8 +55,10 @@ select a.id                     as approval_id,
        round((cast(cast(systimestamp as timestamp) as date) - cast(a.created_at as date)) * 1440, 1) as age_minutes, -- @dblinter ignore(G-9010): a timestamp with time zone to a timestamp or a date takes no format model
        a.decided_by,
        a.decided_at,
-       -- only of the placeholder results that UC AI writes itself (denied, expired, failed);
-       -- the result of a tool that ran is tool output and stays out of the view
+       -- Only for a denied, expired or failed request; never for an executed one, whose
+       -- result is tool output. The result of a failed request can be the result of the tool
+       -- itself (a tool that returned an error or a status of its own), so this member is
+       -- the status member of that result, not always a status that UC AI wrote.
        case when a.status in ('denied', 'expired', 'failed')
             then json_value(a.result, '$.status' returning varchar2(30 char) null on error)
        end                      as result_status,
@@ -89,4 +91,4 @@ comment on column uc_ai_v_tool_approvals.effective_status is 'status, but expire
 comment on column uc_ai_v_tool_approvals.tool_changed is 'Y when the tool was changed or deleted after the request. An approval then fails';
 comment on column uc_ai_v_tool_approvals.arguments is 'Frozen tool arguments as the model sent them (JSON)';
 comment on column uc_ai_v_tool_approvals.approver is 'Channel that may decide, for example uc_ai_chat';
-comment on column uc_ai_v_tool_approvals.result_status is 'Status of the placeholder result of a denied, expired or failed request. Null otherwise. The result itself is not part of the view';
+comment on column uc_ai_v_tool_approvals.result_status is 'The status member of the result of a denied, expired or failed request. For a failed request it can come from the result of the tool itself, not only from UC AI. Null for any other request. The result itself is not part of the view';

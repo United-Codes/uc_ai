@@ -81,5 +81,29 @@ create or replace package test_uc_ai_tool_approval_api as
   --%test(The body of the job resumes a decided request)
   procedure test_job_resumes_decided_row;
 
+  --%test(resume, decide_and_resume refuse inside an agent run)
+  procedure test_resume_inside_run_refused;
+
+  --%test(A note reaches the job as an argument, whatever characters it holds)
+  procedure test_submit_note_is_job_argument;
+
+  --%test(submit_resume checks the time of new requests before it creates a job)
+  procedure test_submit_validates_ttl;
+
+  --%test(A turn that reuses a request that waits reports it, an other approver does not reuse it)
+  procedure test_turn_reports_reused_request;
+
+  --%test(A denied request that another turn patched is not resumed again)
+  procedure test_resume_after_other_turn_settled;
+
+  --%test(An approved request that is too old answers expired and pays for no turn)
+  procedure test_resume_approved_past_deadline;
+
+  --%test(A resume answers turn_running when another resume holds the session)
+  procedure test_resume_concurrent_turn_running;
+
+  --%test(The resume job runs with the APEX application of the freezing run)
+  procedure test_job_attaches_apex_session;
+
 end test_uc_ai_tool_approval_api;
 /

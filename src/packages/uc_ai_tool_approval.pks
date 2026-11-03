@@ -128,8 +128,8 @@ as
    * context). The session, the execution, the acting user and the approver come
    * from p_settings (ctx_session_id, ctx_exec_id, ctx_acting_user, ctx_approver).
    * The session id is the one of the agent run: for the chat plug-in it is the
-   * chat session. A call with the same session, tool, acting user and arguments
-   * that waits for a decision and is not expired is not stored a second time: the
+   * chat session. A call with the same session, tool, acting user, approver and
+   * arguments that waits for a decision and is not expired is not stored a second time: the
    * placeholder carries the id of the first one.
    *
    * No commit: the row belongs to the transaction of the turn. When the turn is
@@ -239,7 +239,9 @@ as
    * without a session or an acting user changes nothing. By status of the request:
    *  - pending, not expired: the placeholder stays.
    *  - pending, expired: the row becomes "expired", the result says so.
-   *  - denied or expired: the result says that the call did not run.
+   *  - denied or expired: the result says that the call did not run. The row gets the
+   *    execution of the run in resume_execution_id when it has none (autonomous update),
+   *    so that uc_ai_tool_approval_api.resume does not pay for a second turn.
    *  - approved: the frozen call runs exactly once, in a run that has the approver
    *    of the request (ctx_approver = approver; else the placeholder stays).
    *    apply_decisions claims the row with one autonomous update (approved to
@@ -409,33 +411,25 @@ as
   ) return varchar2;
 
   /*
-   * Records that a resume turn covered a request that was denied or expired: sets
-   * resume_execution_id on that row, only where it is still null. A row in any other
-   * status stays as it is (an approved row gets the id when the call is claimed).
-   * Autonomous transaction. A row that another transaction holds locked is skipped.
-   *
-   * @param p_approval_id   Id of the request
-   * @param p_execution_id  Execution of the resume turn
-   */
-  procedure mark_resumed(
-    p_approval_id  in number
-  , p_execution_id in number
-  )
-  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval);
-
-  /*
-   * The requests of an execution that wait for a decision: status "pending" and not
-   * expired. Shape: [{"approvalId":17,"toolCode":"send_invoice","expiresAt":
-   * "2026-11-02T11:15:00+00:00"}], oldest first, with the time format of
-   * pending_approvals. An empty array when nothing waits. Read only. Used by
+   * The requests that wait for a decision in a session: status "pending" and not
+   * expired, of the given approver and acting user. They are the requests that the
+   * last turn froze and the older ones that it reused (request gives the id of a
+   * request that waits instead of storing a second one). Shape:
+   * [{"approvalId":17,"toolCode":"send_invoice","expiresAt":"2026-11-02T11:15:00+00:00"}],
+   * oldest first, with the time format of pending_approvals. An empty array when
+   * nothing waits, or when one of the three values is null. Read only. Used by
    * uc_ai_agents_api.execute_agent for the member pending_approvals.
    *
-   * @param p_execution_id  Execution that froze the requests
+   * @param p_session_id   Session of the run
+   * @param p_approver     Approver of the run
+   * @param p_acting_user  Acting user of the run
    */
   function pending_for_execution(
-    p_execution_id in number
+    p_session_id  in varchar2
+  , p_approver    in varchar2
+  , p_acting_user in varchar2
   ) return json_array_t
-  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval);
+  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval, package test_uc_ai_tool_approval_api);
 
 end uc_ai_tool_approval;
 /

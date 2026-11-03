@@ -3735,14 +3735,14 @@ create or replace package body test_uc_ai_tool_approval as
     ut.expect(l_item.get_string('toolCode'), 'second tool').to_equal(gc_tool_prefix || 'WP1_B');
 
     -- the same array that pending_for_execution gives
-    ut.expect(uc_ai_tool_approval.pending_for_execution(l_result.get_number('execution_id')).to_clob, 'same as the helper')
+    ut.expect(uc_ai_tool_approval.pending_for_execution(gc_wp1_session, 'invoice_queue', gc_user).to_clob, 'same as the helper')
       .to_equal(l_pend.to_clob);
-    ut.expect(uc_ai_tool_approval.pending_for_execution(null).get_size, 'no execution').to_equal(0);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(null, 'invoice_queue', gc_user).get_size, 'no session').to_equal(0);
 
     -- a request that is decided does not wait any more
     commit;
     ut.expect(uc_ai_tool_approval.decide_for_approver(l_a, 'invoice_queue', 'bob', false), 'decide').to_be_null();
-    ut.expect(uc_ai_tool_approval.pending_for_execution(l_result.get_number('execution_id')).get_size, 'one left').to_equal(1);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(gc_wp1_session, 'invoice_queue', gc_user).get_size, 'one left').to_equal(1);
   end test_result_lists_pending_approvals;
 
 
@@ -3881,58 +3881,89 @@ create or replace package body test_uc_ai_tool_approval as
   end test_resume_message_text_unchanged;
 
 
-  procedure test_mark_resumed_only_denied_or_expired
+  procedure test_apply_marks_denied_expired_with_run
   as
     l_exec2   number;
-    l_denied  number;
-    l_expired number;
-    l_set     number;
-    l_pending number;
-    l_appr    number;
-    l_running number;
-    l_done    number;
-    l_failed  number;
+    l_denied  number := freeze('MK_DENIED');
+    l_expired number := frozen_and_approved('MK_EXPIRED');
+    l_pending number := freeze('MK_PENDING');
+    l_lapsed  number := freeze('MK_LAPSED');
+    l_set     number := freeze('MK_SET');
+    l_msgs    json_array_t;
   begin
-    l_exec2   := make_exec(gc_session);
-    l_denied  := insert_request('MR_DENIED', 'invoice_queue', 'denied');
-    l_expired := insert_request('MR_EXPIRED', 'invoice_queue', 'expired');
-    l_set     := insert_request('MR_SET', 'invoice_queue', 'denied');
-    l_pending := insert_request('MR_PENDING', 'invoice_queue', 'pending');
-    l_appr    := insert_request('MR_APPROVED', 'invoice_queue', 'approved');
-    l_running := insert_request('MR_RUNNING', 'invoice_queue', 'running');
-    l_done    := insert_request('MR_EXECUTED', 'invoice_queue', 'executed');
-    l_failed  := insert_request('MR_FAILED', 'invoice_queue', 'failed');
-
-    -- a row that has a resume execution keeps it
+    l_exec2 := make_exec(gc_session);
+    ut.expect(uc_ai_tool_approval.decide(l_denied, gc_session, gc_user, false)).to_be_null();
+    ut.expect(uc_ai_tool_approval.decide(l_set, gc_session, gc_user, false)).to_be_null();
     update uc_ai_tool_approvals set resume_execution_id = l_exec2 where id = l_set;
-    commit;
+    expire_now(l_expired);
+    expire_now(l_lapsed);
 
-    uc_ai_tool_approval.mark_resumed(l_denied, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_expired, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_set, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_pending, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_appr, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_running, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_done, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(l_failed, g_exec_id);
+    l_msgs := history('MK_DENIED', l_denied);
+    apply(l_msgs);
+    l_msgs := history('MK_EXPIRED', l_expired);
+    apply(l_msgs);
+    l_msgs := history('MK_PENDING', l_pending);
+    apply(l_msgs);
+    l_msgs := history('MK_LAPSED', l_lapsed);
+    apply(l_msgs);
+    l_msgs := history('MK_SET', l_set);
+    apply(l_msgs);
 
     ut.expect(resume_exec_of(l_denied), 'denied').to_equal(g_exec_id);
-    ut.expect(resume_exec_of(l_expired), 'expired').to_equal(g_exec_id);
+    ut.expect(resume_exec_of(l_expired), 'approved, too old').to_equal(g_exec_id);
     ut.expect(resume_exec_of(l_set), 'set once').to_equal(l_exec2);
-    ut.expect(resume_exec_of(l_pending), 'pending').to_be_null();
-    ut.expect(resume_exec_of(l_appr), 'approved').to_be_null();
-    ut.expect(resume_exec_of(l_running), 'running').to_be_null();
-    ut.expect(resume_exec_of(l_done), 'executed').to_be_null();
-    ut.expect(resume_exec_of(l_failed), 'failed').to_be_null();
+    ut.expect(resume_exec_of(l_pending), 'a request that waits').to_be_null();
+    ut.expect(resume_exec_of(l_lapsed), 'expired without a decision').to_be_null();
     ut.expect(row_status(l_denied), 'status unchanged').to_equal('denied');
+    ut.expect(row_status(l_expired)).to_equal('expired');
 
-    -- a call that finds no row does nothing and does not raise
-    uc_ai_tool_approval.mark_resumed(-1, g_exec_id);
-    uc_ai_tool_approval.mark_resumed(null, g_exec_id);
     -- the mark stays when the calling transaction is rolled back
     rollback;
     ut.expect(resume_exec_of(l_denied), 'after a rollback').to_equal(g_exec_id);
-  end test_mark_resumed_only_denied_or_expired;
+  end test_apply_marks_denied_expired_with_run;
+
+
+  procedure test_request_not_reused_across_approvers
+  as
+    l_id     number := freeze('XAPPR');
+    l_other  number;
+    l_result clob;
+  begin
+    -- the same call by another approver is another request
+    l_result := call_tool('XAPPR', '{}', run_settings(p_approver => 'invoice_queue'));
+    l_other  := to_number(json_value(l_result, '$.approval_id'));
+    ut.expect(l_other, 'another approver').not_to_equal(l_id);
+
+    -- the same approver reuses it
+    l_result := call_tool('XAPPR', '{}', run_settings(p_approver => 'invoice_queue'));
+    ut.expect(to_number(json_value(l_result, '$.approval_id')), 'same approver').to_equal(l_other);
+    l_result := call_alice('XAPPR');
+    ut.expect(to_number(json_value(l_result, '$.approval_id')), 'the chat reuses its own').to_equal(l_id);
+  end test_request_not_reused_across_approvers;
+
+
+  procedure test_pending_for_execution_by_session
+  as
+    l_a    number := freeze('PFE_A');
+    l_b    number := freeze('PFE_B');
+    l_c    number := freeze('PFE_C');
+    l_d    number := freeze('PFE_D');
+    l_list json_array_t;
+  begin
+    update uc_ai_tool_approvals set approver = 'invoice_queue' where id in (l_a, l_b, l_d);
+    update uc_ai_tool_approvals set session_id = gc_other_session where id = l_d;
+    update uc_ai_tool_approvals set status = 'approved' where id = l_b;
+    commit;
+
+    l_list := uc_ai_tool_approval.pending_for_execution(gc_session, 'invoice_queue', gc_user);
+    ut.expect(ids_of(l_list), 'pending, this session, approver and user').to_equal(to_char(l_a));
+    ut.expect(uc_ai_tool_approval.pending_for_execution(gc_session, 'uc_ai_chat', gc_user).get_size, 'other approver').to_equal(1);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(gc_session, 'invoice_queue', 'BOB').get_size, 'other user').to_equal(0);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(null, 'invoice_queue', gc_user).get_size, 'no session').to_equal(0);
+    ut.expect(uc_ai_tool_approval.pending_for_execution(gc_session, null, gc_user).get_size, 'no approver').to_equal(0);
+    ut.expect(l_c, 'unused').to_be_not_null();
+  end test_pending_for_execution_by_session;
+
 
 end test_uc_ai_tool_approval;
 /

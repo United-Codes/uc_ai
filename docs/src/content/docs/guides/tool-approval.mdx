@@ -352,8 +352,10 @@ end;
 The run has the status `completed`. The model called `SEND_INVOICE`, got the
 placeholder, and wrote an answer that says that the call waits. The result of
 `execute_agent` has the member `pending_approvals`. The member lists each request
-that the run stored, with `approvalId`, `toolCode` and `expiresAt`. The member is
-absent when nothing waits.
+of the session that waits for the same approver and the same acting user, with
+`approvalId`, `toolCode` and `expiresAt`. This includes the requests that the run
+stored and the older requests that the run reused. The member is absent when
+nothing waits.
 
 <Aside type="caution" title="Commit after execute_agent">
 The requests belong to the transaction of the caller. If the caller rolls back, UC
@@ -431,14 +433,25 @@ When nothing ran, `resumed` is `false`, and `reason` has the cause:
 | --- | --- |
 | `not_found` | No request of this channel has this id. |
 | `already_decided` | A decision exists. The first decision wins. Only `decide` and `decide_and_resume` return this reason. |
-| `expired` | The request is older than its wait time. Only `decide` and `decide_and_resume` return this reason. |
+| `expired` | The request is older than its wait time. `decide` and `decide_and_resume` return this reason for a request that nobody decided in time. `resume` returns it for an approval that nobody ran in time. In that case no turn runs. |
 | `not_decided` | The request waits, or it expired without a decision. |
 | `already_resumed` | A turn covered the request, or the request is closed. A second `resume` returns this reason. |
-| `turn_running` | A turn of the session runs. The decision stays, and you can call `resume` again later. |
+| `turn_running` | A turn of the session runs, or another `resume` holds the session. The decision stays, and you can call `resume` again later. |
+| `inside_run` | The caller is inside an agent run, for example in a tool or a workflow step. `resume` and `decide_and_resume` return this reason, and no decision is stored. |
 
 `decide` returns `null` when it stores the decision. Otherwise it returns one of
 `not_found`, `already_decided`, or `expired`. In `decide_and_resume`, these reasons
 appear in `reason`, and `decision` shows what the caller asked for.
+
+`resume` does not run inside an agent run. A run that starts there has no approver,
+ignores the acting user of the request, and commits the turn of the caller. This is
+a functional rule. It does not check who the caller is. `decide` has no such rule,
+and `submit_resume` is allowed: the job is a top-level run.
+
+An approval has a time in which the call must start. If this time is over, `resume`
+returns `expired` and does not pay for a turn. The row keeps the status `approved`
+until a later turn of the session reads it. The view shows `expired` in
+`effective_status`.
 
 ### Continue in the background
 
@@ -483,9 +496,19 @@ The job never raises an error. A result that is not `resumed`, and every error, 
 to the log of UC AI. The view shows the outcome in `resume_status` and
 `resume_execution_id`.
 
-The text of the job action holds at most 4000 bytes. `p_note` is part of this text.
-A note of about 3500 characters or more raises `ORA-20503`. The limit is lower when
-the note has quotes or characters that are not ASCII.
+The job has the type `STORED_PROCEDURE`. The id, the approver, the note, and the wait
+time are arguments of the job, and not text of a block. No value can change the code
+of the job, whatever characters the note holds. An argument holds at most 4000
+bytes. A `p_note` that is longer than 4000 bytes raises `ORA-20503`. A
+`p_approval_ttl_minutes` outside the range of 1 to 43200 raises `ORA-20503` too, and
+UC AI creates no job.
+
+The job has no APEX session. If the run that froze the call ran in an APEX
+application, the job creates a session for that application before the turn runs.
+It uses the workspace of the application, the page of the run (or page 0), and the
+acting user of the request as `APP_USER`. If this fails, UC AI writes the failure to
+the log and the turn runs without a session. The turn runs with the application of
+the freezing run, not with the application of the page that decided.
 
 ### What a resume does
 
@@ -508,7 +531,8 @@ A resume runs one new turn in the session of the request:
   them in the same way.
 
 The turn runs in the database session of the caller: the page process or the
-scheduler job. `created_by` of the new run, the `before_execution` hook, the quotas
+scheduler job. A job gets an APEX session of the freezing application (see
+[Continue in the background](#continue-in-the-background)). `created_by` of the new run, the `before_execution` hook, the quotas
 and guardrails, and the authorization scheme of a tool all see this session, not the
 acting user. The acting user stays the user of the request, and `:USER` of a
 condition stays the acting user. A tool that must know for whom it works must read
@@ -936,7 +960,10 @@ limit.
   stopped job, the execution and the request stay `running`. No sweeper ends them.
   The model keeps seeing the placeholder `approval_pending`. No later run closes the
   request, because the execution still has the status `running`. For the API, every
-  later `resume` of this session returns `turn_running`.
+  later `resume` of this session returns `turn_running`. The same happens when a
+  job never starts: the job exists, so `submit_resume` returns `turn_running`. The
+  package has no function to clear this state. An administrator ends the
+  execution (status `failed`) or drops the job.
 - **The mode `first_use_per_session` ignores the arguments.** It is scoped to the
   session, the tool, and the user.
 - **A tool that commits can leave changes behind.** If a handler commits in a turn
@@ -947,17 +974,31 @@ limit.
   There is no approval in nested runs, and no approval in a workflow step. The A2A
   server cannot ask yet: a call that needs approval gets the refusal. The labels of
   the API cannot decide a request of the chat.
-- **Two `resume` calls at the same moment can start two turns.** The check
-  `turn_running` and the start of the turn are not one step. Each call still runs at
-  most once.
+- **Two `resume` calls at the same moment are only partly covered.** `resume` locks
+  the newest execution of the session with `NOWAIT`. The second call gets
+  `turn_running`. The lock does not cover a turn that another component starts, for
+  example the chat or a direct call of `execute_agent`. Each call runs at most once.
+- **The history forks when a session moves to a newer agent version.** The resume
+  turn runs the agent version of the freezing execution. The next turn can use a
+  newer version and the history of the newest execution. The decision is applied
+  again from the table in every turn, so the model sees it, but the two versions do
+  not share one history.
+- **After a run that failed, the lookup of the execution is not exact.** `resume`
+  finds the execution of the turn as the newest top-level execution of the session
+  that is newer than the one before the turn. A turn of another database session
+  that starts in the same moment can be taken for it.
+- **`expiresAt` has the offset of the database host.** The stored timestamps have no
+  time zone. The offset in `pending_approvals` is the offset of the database host at
+  the time of the call.
 - **A resume that you start from the API runs in the session of the caller.** The
   hooks, the quotas, and the authorization schemes of tools see the session of the
-  page or the job, and not the acting user. See [What a resume does](#what-a-resume-does).
+  page or the job, and not the acting user. A job runs with the APEX application of
+  the freezing run. See [What a resume does](#what-a-resume-does).
 - **The note of a decision is not stored.** `p_note` goes into the follow-up message
   of the resume turn. The history of the session holds it. No column of the request
   holds it.
 - **A long wait time keeps a request open for new calls.** While a request waits, a
-  second call with the same session, tool, user, and arguments reuses it. A long
+  second call with the same session, tool, user, approver, and arguments reuses it. A long
   `p_approval_ttl_minutes` makes this period long.
 
 <LinkCard

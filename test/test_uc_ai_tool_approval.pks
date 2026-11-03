@@ -319,8 +319,14 @@ create or replace package test_uc_ai_tool_approval as
   --%test(The text of the resume message is fixed)
   procedure test_resume_message_text_unchanged;
 
-  --%test(mark_resumed marks only a denied or expired request that has no resume execution)
-  procedure test_mark_resumed_only_denied_or_expired;
+  --%test(apply_decisions marks a denied or expired request with the execution of the run, once)
+  procedure test_apply_marks_denied_expired_with_run;
+
+  --%test(The request of a call is not reused by a run of another approver)
+  procedure test_request_not_reused_across_approvers;
+
+  --%test(pending_for_execution lists the requests of the session, approver and user)
+  procedure test_pending_for_execution_by_session;
 
 end test_uc_ai_tool_approval;
 /

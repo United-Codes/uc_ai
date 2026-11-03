@@ -58,6 +58,7 @@ create or replace package body uc_ai_tool_approval as
        where a.session_id  = p_settings.ctx_session_id
          and a.tool_code   = p_tool_code
          and a.acting_user = p_settings.ctx_acting_user
+         and a.approver    = p_settings.ctx_approver
          and a.status      = 'pending'
          -- cast: expires_at is a timestamp that was filled from systimestamp, so both
          -- sides keep the wall clock of the database whatever the session time zone is
@@ -307,16 +308,21 @@ exception
   end resume_message;
 
 
-  procedure mark_resumed(
+  -- A run that patched a denied or expired request marks it with its execution, so
+  -- that nobody pays for a second turn that only tells the model the same thing.
+  procedure mark_settled(
     p_approval_id  in number
   , p_execution_id in number
   )
-  accessible by (package uc_ai_tool_approval_api, package test_uc_ai_tool_approval)
   as
     -- @dblinter ignore(G-3330): the mark must stay when the calling transaction is rolled back, so a second resume finds it
     pragma autonomous_transaction;
     l_id uc_ai_tool_approvals.id%type;
   begin
+    if p_approval_id is null or p_execution_id is null then
+      return;
+    end if;
+
     -- a row that another transaction holds is skipped, the autonomous transaction must not wait
     select a.id
       into l_id
@@ -334,7 +340,7 @@ exception
   exception
     when no_data_found then -- @dblinter ignore(G-5040): no such row, or it is locked: nothing to mark
       rollback; -- @dblinter ignore(G-6040): ends the autonomous transaction
-  end mark_resumed;
+  end mark_settled;
 
 
   function is_resuming(
@@ -784,9 +790,11 @@ exception
             return;
           end if;
         when 'denied' then
+          mark_settled(l_row.id, p_settings.ctx_exec_id);
           patch(p_item, denied_result);
           return;
         when 'expired' then
+          mark_settled(l_row.id, p_settings.ctx_exec_id);
           patch(p_item, expired_result);
           return;
         when 'executed' then
@@ -831,6 +839,7 @@ exception
           if l_row.expires_at <= l_now then
             -- an approved call that nobody ran in time does not run any more
             if expire_row(l_row.id) then
+              mark_settled(l_row.id, p_settings.ctx_exec_id);
               patch(p_item, expired_result);
               return;
             end if;
@@ -1161,16 +1170,18 @@ exception
 
 
   function pending_for_execution(
-    p_execution_id in number
+    p_session_id  in varchar2
+  , p_approver    in varchar2
+  , p_acting_user in varchar2
   ) return json_array_t
-  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval)
+  accessible by (package uc_ai_agents_api, package uc_ai_tool_approval_api, package test_uc_ai_tool_approval, package test_uc_ai_tool_approval_api)
   as
     l_list   json_array_t := json_array_t();
     l_item   json_object_t;
     l_now    timestamp := now_ts;
     l_offset varchar2(10 char);
   begin
-    if p_execution_id is null then
+    if p_session_id is null or p_approver is null or p_acting_user is null then
       return l_list;
     end if;
 
@@ -1183,9 +1194,11 @@ exception
            , a.tool_code
            , to_char(a.expires_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_offset as expires_at
         from uc_ai_tool_approvals a
-       where a.execution_id = p_execution_id
-         and a.status       = 'pending'
-         and a.expires_at   > l_now
+       where a.session_id  = p_session_id
+         and a.approver    = p_approver
+         and a.acting_user = p_acting_user
+         and a.status      = 'pending'
+         and a.expires_at  > l_now
        order by a.id
     ) loop
       l_item := json_object_t();

@@ -3005,10 +3005,11 @@ create or replace package body uc_ai_agents_api as
       l_tool_calls := nvl(l_result.get_number('tool_calls_count'), 0);
       l_iterations := nvl(l_result.get_number('_workflow_iterations'), 0);
 
-      -- Requests of this turn that wait for a decision (top-level only: a nested
-      -- run cannot ask). Added only when there are some, the status stays completed.
+      -- Requests of this session, user and approver that wait for a decision (top-level
+      -- only: a nested run cannot ask). They are the requests of this turn and the older
+      -- ones that the turn reused. Added only when there are some, the status stays completed.
       if l_is_top_level then
-        l_pending := uc_ai_tool_approval.pending_for_execution(l_exec_id);
+        l_pending := uc_ai_tool_approval.pending_for_execution(l_session_id, l_this_ctx.approver, l_this_ctx.acting_user);
         if l_pending.get_size > 0 then
           l_result.put('pending_approvals', l_pending);
         end if;
