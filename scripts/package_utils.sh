@@ -40,6 +40,9 @@ declare -a API_PACKAGES=(
     # (all specs exist before any body).
     "uc_ai_decisions"
     "uc_ai_agents_api"
+    # the application door for approvals outside the chat: its body calls the engine
+    # and execute_agent (all specs exist before any body)
+    "uc_ai_tool_approval_api"
     "uc_ai_agent_exec_api"
     "uc_ai_agent_workflow_api"
     "uc_ai_utils"
@@ -117,6 +120,9 @@ get_package_description() {
             ;;
         "uc_ai_tool_approval")
             echo "Tool Approval Package"
+            ;;
+        "uc_ai_tool_approval_api")
+            echo "Tool Approval API Package"
             ;;
         "uc_ai_prompt_profiles_api")
             echo "Prompt Profiles API Package"
