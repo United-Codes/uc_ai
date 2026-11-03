@@ -1,6 +1,6 @@
 ---
 name: uc-ai-tools
-description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, reading a caller-bound value from the reserved run-context argument _ctx, letting the model start a fixed browser action in an APEX Chat region with a client tool (p_execution_target => 'client', uc_ai_chat_client.allow_tool), or making a tool wait for the approval of the user before it runs (p_approval_mode, p_approval_condition, set_tool_approval).
+description: Use when giving an AI/LLM access to database data or actions (tools / function calling) from Oracle PL/SQL with UC AI — registering tools with uc_ai_tools_api.create_tool_from_schema or merge_tool_from_schema, describing parameters with a JSON schema, enabling tools via uc_ai.g_enable_tools, restricting them with uc_ai.g_tool_tags, limiting p_max_tool_calls, testing with execute_tool, writing robust CLOB-in/CLOB-out tool functions, enabling code mode (programmatic tool calling) with uc_ai.g_enable_programmatic_tools, adding provider server-side tools with uc_ai.g_provider_tools, reading a caller-bound value from the reserved run-context argument _ctx, letting the model start a fixed browser action in an APEX Chat region with a client tool (p_execution_target => 'client', uc_ai_chat_client.allow_tool), or making a tool wait for the approval of the user before it runs (p_approval_mode, p_approval_condition, set_tool_approval), or deciding and continuing approvals from PL/SQL (p_approver, uc_ai_tool_approval_api, uc_ai_v_tool_approvals).
 ---
 
 # UC AI Tools — Let the AI Call Your PL/SQL
@@ -262,6 +262,7 @@ A client tool lets the model start a fixed action in the browser of an APEX Chat
 - **Policy.** `uc_ai_chat_client.allow_tool(p_app_id, p_tool_code, p_value, p_page_id)` and `revoke_tool` (same arguments) write `uc_ai_chat_client_policy`. A null page means every page. Neither procedure commits. A wrong tool or value raises `ORA-20910`. The plug-in copies the policy rows of the current app and page when the user sends a message.
 - **Four built-in tools** (tag `apex_client`, hidden until a policy row enables them): `apex_refresh_region` (value: region static id, case-sensitive), `apex_navigate` (value: page id or alias, never a URL), `apex_set_item` (value: item name), `apex_show_message` (no value).
 - **Custom tool values** are the codes of the tools that its `data_source` (`tool:<tool_name>`) can read. Without a value, the tool cannot use a `data_source`.
+- **Browser handler for a custom tool.** The plug-in runs the four built-in tools. For a custom tool, register a handler in a Page Load dynamic action: `uc.aiChat.registerClientTool(name, (action, context) => {...}, { canRun })` and `uc.aiChat.unregisterClientTool(name)`. `action` is `{actionId, seq, name, args, data?}`, `context` is `{regionId, sessionId, userMessageId}`. The handler can return a short text (or a promise) that the chat shows as a note. A handler that runs for more than 15 seconds counts as not finished. The name matches exactly, ignoring case, and a custom handler replaces a built-in one. An action without a handler is not claimed.
 - **The browser claims each action once.** The server sends only the canonical keys of the action. Nothing filters values nested in an `object` or `array` parameter.
 
 ```sql
@@ -279,7 +280,7 @@ Name the allowed values in the agent prompt. A generic browser handler that read
 
 ## Tool approval
 
-A tool can wait for the approval of the user before it runs. Needs UC AI 26.6 or later. Only the APEX Chat plug-in can ask the user.
+A tool can wait for the approval of a person before it runs. Needs UC AI 26.6 or later. The APEX Chat plug-in asks the user in the chat, and your PL/SQL code can ask through an approver label of its own (see "Approve from PL/SQL" below).
 
 ```sql
 l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
@@ -292,16 +293,47 @@ l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
 uc_ai_tools_api.set_tool_approval('SEND_INVOICE', 'first_use_per_session');  -- change an existing tool, no commit
 ```
 
-- **Flow.** The model calls the tool. UC AI does not run it. It stores the call frozen in `uc_ai_tool_approvals` and gives the model `{"status":"approval_pending","approval_id":N,...}`. The turn ends. The chat shows a card (tool code, tool description, raw arguments). An approval starts a new turn that runs the stored call, and the real result replaces the placeholder in the history. A denial gives `{"status":"denied",...}`. A call runs at most once.
+- **Flow.** The model calls the tool. UC AI does not run it. It stores the call frozen in `uc_ai_tool_approvals` and gives the model `{"status":"approval_pending","approval_id":N,...}`. The turn ends. The chat shows a card (tool code, tool description, arguments as plain text, **Approve** and **Deny**). An approval starts a new turn that runs the stored call, and the real result replaces the placeholder in the history. A denial gives `{"status":"denied",...}`. A call runs at most once.
 - **Modes.** `never` (default), `always`, `first_use_per_session`. Any other value raises `ORA-20503`. `merge_tool_from_schema` with a null mode keeps the stored mode and condition.
 - **Condition.** `p_approval_condition` is the body of a PL/SQL function that returns `BOOLEAN`. Binds: `:ARGS` (arguments without `_ctx`), `:USER` (acting user), `:CTX` (run context). `TRUE`, `NULL` and an error all need approval. Only `FALSE` lets the call run. With a condition, the condition alone decides each time. It runs with the privileges of the UC AI schema, so a package of another schema needs an `EXECUTE` grant to it. Use `:USER` for a role bypass. The condition does not run again when the approved call runs.
 - **first_use_per_session** skips the approval only for a tool without a condition, in a run that has an approver, after a call of the same user in the same session ran after an approval. It ignores the arguments.
-- **Runs that cannot ask** (`uc_ai.generate_text` from PL/SQL, `execute_agent` without `p_approver`, A2A, jobs, every nested run) get `{"status":"refused",...}`. The tool does not run, nothing is stored, and nothing is raised. A condition that returns `FALSE` still runs the call there.
+- **Runs that cannot ask** (`uc_ai.generate_text` from PL/SQL, `execute_agent` without `p_approver`, the A2A server (not supported yet), every nested run) get `{"status":"refused",...}`. The tool does not run, nothing is stored, and nothing is raised. A condition that returns `FALSE` still runs the call there.
 - **Code mode never gets the tool.** `p_code_mode_access` `both` becomes `direct`. `code` raises `ORA-20503`. A client tool can have an approval mode.
-- **Expiry.** A request expires after 60 minutes (`uc_ai_tool_approval.c_ttl_minutes`). An approval sets a new 60 minutes for the run of the call.
+- **Expiry.** A request expires after 60 minutes (`uc_ai_tool_approval.c_ttl_minutes`). `execute_agent` has `p_approval_ttl_minutes` (1 to 43200) for the new requests of one top-level run. An approval sets a new 60 minutes for the run of the call, for every run.
 - **Failures.** A changed tool (`uc_ai_tools.updated_at` newer than at the request, also after `merge_tool_from_schema`), a tool that the resume turn does not offer, a hook veto, and a tool error give a `failed` result. A turn that fails after the call ran rolls back the writes of the tool and the request ends `failed` ("did not complete").
 - **Hooks.** `before_tool_call` fires when the model calls the tool, also when the call only freezes, and again in the resume turn. A veto in the resume turn blocks only that call.
-- **Trust boundary.** `EXECUTE` on `uc_ai_tool_approval`, on `uc_ai.set_exec_context`, and the parameters `p_acting_user` and `p_approver` of `uc_ai_agents_api.execute_agent` let a caller approve and run the call of any user. Do not give them to application code, and never pass `p_approver` from input that a user or a model controls.
+- **Trust boundary.** `EXECUTE` on `uc_ai_tool_approval`, on `uc_ai.set_exec_context`, and the parameters `p_acting_user` and `p_approver` of `uc_ai_agents_api.execute_agent` let a caller approve and run the call of any user. Do not give them to code that a tool or a model can reach, and never pass `p_approver` from input that a user or a model controls. `EXECUTE` on `uc_ai_tool_approval_api` lets a caller decide and continue every request that is not of the chat. It does not check who the caller is: the application authorizes the decider (for example an APEX authorization scheme). In an installation where UC AI and the application share one schema, a tool body can call these packages too.
+
+### Approve from PL/SQL
+
+```sql
+-- 1. Start a run with an approver label of your own, then commit
+l_result := uc_ai_agents_api.execute_agent(
+  p_agent_code           => 'invoice_assistant',
+  p_acting_user          => 'JSMITH',
+  p_approver             => 'invoice_queue',   -- 2 to 30 chars: a-z, 0-9, _; not uc_ai_*
+  p_approval_ttl_minutes => 1440               -- 1 to 43200, default 60
+);
+commit;  -- the requests belong to your transaction
+-- l_result has pending_approvals: [{"approvalId","toolCode","expiresAt"}] when a call waits
+
+-- 2. List the requests: view uc_ai_v_tool_approvals (full arguments, never the result)
+--    where approver = 'invoice_queue' and effective_status = 'pending'
+
+-- 3. Decide and continue (synchronous, commits)
+l_out := uc_ai_tool_approval_api.decide_and_resume(
+  p_approval_id => :P20_APPROVAL_ID, p_approver => 'invoice_queue',
+  p_decided_by => :APP_USER, p_approve => true, p_note => null);
+-- {"resumed":true,"approvalId":17,"approvalStatus":"executed","decision":"approved","result":{...}}
+-- or {"resumed":false,"reason":"not_found|already_decided|expired|not_decided|already_resumed|turn_running"}
+
+-- Background: decide(...) returns null when stored, then submit_resume(id, approver) starts a scheduler job
+-- (returns null or the reason; a p_note of about 3500 characters or more raises ORA-20503)
+```
+
+- `decide` stores the decision (commits, runs nothing). `resume` runs one new turn of the session and commits. `resume` uses the agent version, acting user, approver, and the run context of the run that asked. The chat does not freeze the run context.
+- The request of the chat (`uc_ai_chat`) cannot be decided here. The labels `uc_ai_chat` and `uc_ai_a2a` raise `ORA-20503`.
+- The turn runs in the session of the caller: `created_by`, hooks, quotas, and authorization schemes see the decider. Tools must read the run context, not `APP_USER`.
 
 Full guide: https://www.united-codes.com/products/uc-ai/docs/guides/tool-approval/
 

@@ -37,6 +37,14 @@ as
    * and p_approver from input that a user or a model controls: they name the user
    * and the approver of the run.
    *
+   * The package uc_ai_tool_approval_api is the door for the application. EXECUTE on it
+   * lets the caller decide and continue every request whose approver is not
+   * uc_ai_chat, as any person (p_decided_by is free text). It does not check who the
+   * caller is: the application authorizes the person who decides, for example with an
+   * APEX authorization scheme. In an installation where UC AI and the application
+   * share one schema, a tool body is in the same schema and can call uc_ai_tool_approval_api
+   * and uc_ai_tool_approval too: the grants separate nothing there.
+   *
    * The subprograms that take a user as a parameter and act for that user or read
    * the data of that user are limited with ACCESSIBLE BY, so that an EXECUTE grant
    * alone does not open them: uc_ai_chat.resume_after_decision and
@@ -68,8 +76,9 @@ as
    * c_max_ttl_minutes) for the time that the requests of that run wait.
    *
    * KNOWN LIMITATIONS
-   *  - The run context is not frozen. The resume uses the run context (_ctx) of the
-   *    resume turn, not the one of the request.
+   *  - The chat does not freeze the run context. Its resume uses the run context (_ctx)
+   *    of the resume turn, not the one of the request. The resume of
+   *    uc_ai_tool_approval_api uses the run context of the run that asked.
    *  - The check "the tool changed after the request" compares uc_ai_tools.updated_at.
    *    A change of uc_ai_tool_parameters does not change that column, so such a change
    *    is not found.

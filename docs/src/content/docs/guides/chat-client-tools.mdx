@@ -22,10 +22,10 @@ Its function body does not run the action. The body is a validator: it returns
 
 <Aside type="note" title="Release and browser side">
 Client tools need UC AI 26.6 or later and the APEX Chat plug-in that ships with
-it. This page describes the server side: the policy, the checks, the stored
-actions, and the data that the browser gets. The JavaScript functions that
-register a handler in the browser are in the documentation of the plug-in. This
-page shows only the JSON that the server sends and the call that claims an action.
+it. This page describes the policy, the checks, the stored actions, and the data
+that the browser gets. The plug-in has handlers for the four built-in tools. For a
+custom tool, you register a handler with `uc.aiChat.registerClientTool`. See
+[Register a handler in the browser](#register-a-handler-in-the-browser).
 </Aside>
 
 ## How a client action reaches the browser
@@ -412,8 +412,9 @@ an ID that does not exist. A caller who does not own the session gets the error
 
 ### Rules for the browser code
 
-The server cannot enforce these rules. The code that registers the handlers must
-obey them:
+The server cannot enforce these rules. The plug-in obeys them for the claim and
+for the four built-in tools. A handler that you register must obey the rules that
+apply to its action:
 
 - Act only for a `userMessageId` that this page sent in its own lifetime. A
   second tab on another page must not act and must not claim.
@@ -439,6 +440,78 @@ obey them:
 The server serves only the actions of the newest user message of a session. When
 the user sends a new message, the actions of the older turns are no longer served
 and cannot be claimed.
+
+## Register a handler in the browser
+
+The plug-in runs the built-in tools itself. A custom client tool needs a handler
+that you register in JavaScript. The plug-in file adds two functions to the global
+object `uc.aiChat`:
+
+```js
+uc.aiChat.registerClientTool("acme_show_chart", (action, context) => {
+  // action:  { actionId, seq, name, args, data? }
+  // context: { regionId, sessionId, userMessageId }
+  renderChart(action.args.title, action.args.chart_type, action.data);
+  return "Chart shown";
+});
+
+uc.aiChat.unregisterClientTool("acme_show_chart");
+```
+
+The first argument of `registerClientTool` is the code of the tool. The second is
+the handler. The third argument is optional: `{ canRun(action, context) }`. A
+second call for the same name replaces the first handler. `unregisterClientTool`
+removes the handler.
+
+Register the handler in a **Page Load** dynamic action, after the plug-in file has
+loaded. The tool `acme_show_chart` from [the example](#example-a-chart-tool) then
+has both parts: the validator on the server and the handler in the browser.
+
+The handler receives two objects:
+
+| Argument | Content |
+| --- | --- |
+| `action` | `actionId`, `seq`, `name`, `args`, and `data` when the action has rows. See [The browser contract](#the-browser-contract). |
+| `context` | `regionId` of the chat region, `sessionId`, and `userMessageId` of the turn |
+
+The handler can return a short text, or a promise of a text. The chat shows the
+text as a note under the answer. The plug-in cuts a note to 200 characters. If the
+handler raises an error, the chat shows the note "Action failed: NAME". A handler
+that runs for more than 15 seconds counts as not finished. The chat shows the note
+"Action did not finish in time: NAME", and the plug-in goes on with the next action.
+
+The plug-in matches the name of an action with a registered name exactly, and
+ignores the case. It does not accept a prefix or a pattern. A handler that you
+register replaces a built-in handler of the same name.
+
+This is what the plug-in does with the actions of a turn:
+
+1. The plug-in acts only for a turn that this page sent, with a message or with a
+   decision on an approval card. A second tab does not act for the turn.
+2. It runs the actions after the answer is on the screen, in the order of `seq`.
+3. For each action, it looks for a handler. If no handler exists, the plug-in does
+   not claim the action. The action expires on the server.
+4. It calls `canRun` when you give one. If `canRun` returns `false`, the plug-in
+   does not claim the action. Use `canRun` to test that the target is on the page.
+5. For a built-in tool, the plug-in also tests that the item or region is on the
+   page. A missing target means that the plug-in does not claim the action.
+6. It claims the action with `AI_CLAIM_ACTION`. It runs the handler only when the
+   reply is `{"claimed":true}`.
+
+The built-in handlers use the fixed keys of the action:
+
+| Tool | What the plug-in does |
+| --- | --- |
+| `apex_refresh_region` | Calls `apex.region(<static id>).refresh()` |
+| `apex_navigate` | Opens the `url` that the server built. The URL must have the origin of the page. |
+| `apex_set_item` | Calls `apex.item(<name>).setValue(<value>)`. The item must be an input, a select list, or a text area. |
+| `apex_show_message` | Shows the text as plain text. `success` uses `apex.message.showPageSuccess`. `error` uses `apex.message.showErrors`. |
+
+A note under the answer says what ran, for example "Refreshed region orders".
+
+Read only the keys that you know from `action.args` and `action.data`. The server
+does not filter nested values. Write one handler for each tool. See the warning in
+[Security model](#security-model).
 
 ## Require approval for a client tool
 
