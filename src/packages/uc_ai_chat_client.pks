@@ -238,7 +238,8 @@ as
   --      {"decided":true,"decision":"approved","userMessageId":4712,"turnStatus":"pending"}
   --      {"decided":true,"decision":"denied","userMessageId":4712,"turnStatus":"pending"}
   --      {"decided":true,"decision":"approved","turnStatus":"error"}
-  --      {"decided":false,"reason":"not_found" | "already_decided" | "expired" | "turn_running"}
+  --      {"decided":false,"reason":"not_found" | "already_decided" | "expired" | "turn_running"
+  --                               | "forbidden" | "agent_mismatch"}
   --
   --    "decided":true with "userMessageId": the decision is stored and the resume
   --    turn is queued. The browser polls like after AI_SEND_MESSAGE. The text of
@@ -253,10 +254,12 @@ as
   --    a session without messages). already_decided: a decision exists already.
   --    expired: the request is older than uc_ai_tool_approval.c_ttl_minutes.
   --    turn_running: the newest turn of the session is still pending or processing.
-  --    The request stays pending: the user can decide when the turn is done. A user
-  --    who is not the owner of the session gets the error -20002. A region that
-  --    is configured for another agent than the one of the session gets -20005
-  --    (the same check as AI_SEND_MESSAGE).
+  --    The request stays pending: the user can decide when the turn is done.
+  --    forbidden: the user is not the owner of the session (the other methods raise
+  --    -20002 for it). agent_mismatch: the region is configured for another agent
+  --    than the one of the session (AI_SEND_MESSAGE raises -20005 for it). Both are
+  --    answers and not errors, because an APEX error handler may rewrite the text of
+  --    an ORA error, and the browser could not tell them from other failures.
   --
   -- KNOWN LIMITATIONS (approvals; the full text is in uc_ai_tool_approval)
   --   - Two tabs that decide different requests at the same moment start two resume

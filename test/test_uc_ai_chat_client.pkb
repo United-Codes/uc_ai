@@ -2856,7 +2856,6 @@ create or replace package body test_uc_ai_chat_client as
     l_reason varchar2(20 char);
     l_msg_id number;
     l_failed boolean;
-    l_code   pls_integer;
   begin
     l_turn   := make_source_turn(gc_session, 'done');
     l_mine   := add_approval(gc_custom_tool, 'pending', '{}');
@@ -2890,31 +2889,14 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(l_reason, 'turn is pending').to_equal('turn_running');
     update uc_ai_chat_messages set turn_status = 'done' where id = l_turn;
 
-    -- another agent than the one of the session: the error of AI_SEND_MESSAGE
-    begin
-      resume(to_char(l_mine), p_code => 'TEST_CT_OTHER_AGENT', po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
-      l_code := 0;
-    exception
-      when others then
-        l_code := sqlcode;
-    end;
-    ut.expect(l_code, 'other agent').to_equal(-20005);
-    begin
-      resume(to_char(l_mine), p_version => 4, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
-      l_code := 0;
-    exception
-      when others then
-        l_code := sqlcode;
-    end;
-    ut.expect(l_code, 'other version').to_equal(-20005);
-    begin
-      resume(to_char(l_mine), p_code => null, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
-      l_code := 0;
-    exception
-      when others then
-        l_code := sqlcode;
-    end;
-    ut.expect(l_code, 'a region without an agent').to_equal(-20005);
+    -- another agent than the one of the session: an answer, not the error of AI_SEND_MESSAGE
+    resume(to_char(l_mine), p_code => 'TEST_CT_OTHER_AGENT', po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'other agent').to_equal('agent_mismatch');
+    resume(to_char(l_mine), p_version => 4, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'other version').to_equal('agent_mismatch');
+    resume(to_char(l_mine), p_code => null, po_reason => l_reason, po_msg_id => l_msg_id, po_failed => l_failed);
+    ut.expect(l_reason, 'a region without an agent').to_equal('agent_mismatch');
+    ut.expect(l_msg_id, 'no turn for a refusal').to_be_null();
 
     -- nothing changed: all requests pending, no new user row
     ut.expect(approval_status(l_mine), 'own request stays pending').to_equal('pending');
@@ -2922,6 +2904,89 @@ create or replace package body test_uc_ai_chat_client as
     ut.expect(approval_status(l_other), 'request of another approver stays pending').to_equal('pending');
     ut.expect(user_rows, 'no resume turn was queued').to_equal(1);
   end test_resume_refuses_and_changes_nothing;
+
+  procedure test_is_session_owner
+  as
+    l_id number;
+  begin
+    -- no rows and no core session: the first message establishes the owner
+    ut.expect(uc_ai_chat.is_session_owner(gc_session, gc_user), 'new session').to_be_true();
+
+    l_id := make_source_turn(gc_session, 'done');
+    ut.expect(uc_ai_chat.is_session_owner(gc_session, gc_user), 'the owner').to_be_true();
+    ut.expect(uc_ai_chat.is_session_owner(gc_session, gc_other_user), 'another user').to_be_false();
+    ut.expect(uc_ai_chat.is_session_owner(gc_session, null), 'no user').to_be_false();
+  end test_is_session_owner;
+
+  -- One row of a conversation (no commit)
+  function add_row(
+    p_role    in varchar2,
+    p_session in varchar2 default gc_session,
+    p_user    in varchar2 default gc_user
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_chat_messages (session_id, role, content, created_by)
+    values (p_session, p_role, 'row', p_user)
+    returning id into l_id;
+    return l_id;
+  end add_row;
+
+  function ids_text(
+    p_ids in apex_t_number
+  ) return varchar2
+  as
+    l_text varchar2(4000 char);
+  begin
+    <<ids_loop>>
+    for i in 1 .. p_ids.count loop
+      l_text := l_text || case when i > 1 then ',' end || p_ids(i);
+    end loop ids_loop;
+    return l_text;
+  end ids_text;
+
+  procedure test_select_page_ids
+  as
+    l_u1 number; l_t1 number; l_t2 number; l_t3 number; l_t4 number; l_a1 number;
+    l_other number;
+  begin
+    l_u1 := add_row('user');
+    l_t1 := add_row('tool_call');
+    l_t2 := add_row('tool_result');
+    l_t3 := add_row('tool_call');
+    l_t4 := add_row('tool_result');
+    l_a1 := add_row('assistant');
+    l_other := add_row('assistant', p_user => gc_other_user);
+    l_other := add_row('assistant', p_session => gc_other_session);
+
+    -- everything fits: the same as an unlimited page
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, null, 'older', 'Y')), 'initial load, newest first')
+      .to_equal(l_a1 || ',' || l_t4 || ',' || l_t3 || ',' || l_t2 || ',' || l_t1 || ',' || l_u1);
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_u1, 'newer', 'Y')), 'poll, oldest first')
+      .to_equal(l_t1 || ',' || l_t2 || ',' || l_t3 || ',' || l_t4 || ',' || l_a1);
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_t3, 'older', 'Y')), 'older history')
+      .to_equal(l_t2 || ',' || l_t1 || ',' || l_u1);
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_u1, 'newer', 'N')), 'tool rows off')
+      .to_equal(to_char(l_a1));
+
+    -- more rows than the limit: a poll keeps the NEWEST rows (so the answer), oldest first
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_u1, 'newer', 'Y', 3)), 'poll over the limit')
+      .to_equal(l_t3 || ',' || l_t4 || ',' || l_a1);
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_u1, 'newer', 'Y', 1)), 'limit 1 is the answer')
+      .to_equal(to_char(l_a1));
+    -- the older pages still start next to the cursor
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, l_a1, 'older', 'Y', 2)), 'older over the limit')
+      .to_equal(l_t4 || ',' || l_t3);
+    ut.expect(ids_text(uc_ai_chat.select_page_ids(gc_session, gc_user, null, 'older', 'Y', 2)), 'initial load over the limit')
+      .to_equal(l_a1 || ',' || l_t4);
+
+    -- nothing newer than the cursor
+    ut.expect(uc_ai_chat.select_page_ids(gc_session, gc_user, l_a1, 'newer', 'Y').count, 'nothing new').to_equal(0);
+    ut.expect(uc_ai_chat.select_page_ids(gc_session, gc_other_user, null, 'older', 'Y').count, 'rows of this user only')
+      .to_equal(1);
+    ut.expect(uc_ai_chat.c_page_size, 'the cap is above the tool rows of a long turn').to_be_greater_than(100);
+  end test_select_page_ids;
 
 end test_uc_ai_chat_client;
 /

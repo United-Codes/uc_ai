@@ -157,10 +157,11 @@ create or replace package body uc_ai_chat as
   -- ownership with the first message. Once a session has rows, only the user
   -- who created them may read or append to it.
   -- ============================================================================
-  procedure assert_session_owner(
+  function is_session_owner(
     p_session_id in varchar2,
     p_user       in varchar2
-  )
+  ) return boolean
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
   is
     l_session_cnt   pls_integer;
     l_owned_cnt     pls_integer;
@@ -191,10 +192,10 @@ create or replace package body uc_ai_chat as
           '%s | User %s attempted to claim session %s already owned by %s in the core framework',
           c_scope, p_user, p_session_id, l_core_owner
         );
-        raise_application_error(-20002, 'You are not authorized to access this conversation.');
+        return false;
       end if;
 
-      return;
+      return true;
     end if;
 
     select count(*)
@@ -209,6 +210,19 @@ create or replace package body uc_ai_chat as
         '%s | User %s attempted to access session %s owned by another user',
         c_scope, p_user, p_session_id
       );
+      return false;
+    end if;
+
+    return true;
+  end is_session_owner;
+
+  procedure assert_session_owner(
+    p_session_id in varchar2,
+    p_user       in varchar2
+  )
+  is
+  begin
+    if not is_session_owner(p_session_id => p_session_id, p_user => p_user) then
       raise_application_error(-20002, 'You are not authorized to access this conversation.');
     end if;
   end assert_session_owner;
@@ -1769,7 +1783,8 @@ end;]';
         '%s | Agent mismatch on approval: session %s ran %s (version %s), region is configured for %s (version %s)',
         c_scope, p_session_id, l_source.agent_code, l_source.agent_version, p_cfg_agent_code, p_cfg_agent_version
       );
-      raise_application_error(-20005, 'Unknown or unauthorized agent.');
+      po_reason := 'agent_mismatch';
+      return;
     end if;
 
     -- 4. The request of this session, this user and the chat as approver. Only the
@@ -1836,7 +1851,12 @@ end;]';
   -- "turnStatus":"pending"}, or {"decided":true,"decision":...,"turnStatus":
   -- "error"} when the decision is stored but no turn was queued, or
   -- {"decided":false,"reason":"not_found"|"already_decided"|"expired"|
-  -- "turn_running"}. The work is in resume_after_decision.
+  -- "turn_running"|"forbidden"|"agent_mismatch"}. forbidden: the user does not own
+  -- the session (the same check as the other methods, -20002 there). agent_mismatch:
+  -- the region is configured for another agent than the session (-20005 in
+  -- AI_SEND_MESSAGE). Both are answers, not errors: an APEX error handler may
+  -- rewrite the text of an ORA error, so the browser could not tell them apart.
+  -- The work is in resume_after_decision.
   -- ============================================================================
   procedure ajax_decide(
     p_region  in apex_plugin.t_region,
@@ -1851,7 +1871,13 @@ end;]';
     l_user_msg_id   number;
   begin
     -- Authorization: only the session owner may decide a request of it
-    assert_session_owner(p_session_id => l_session_id, p_user => p_user);
+    if not is_session_owner(p_session_id => l_session_id, p_user => p_user) then
+      apex_json.open_object;
+      apex_json.write('decided', false);
+      apex_json.write('reason', 'forbidden');
+      apex_json.close_object;
+      return;
+    end if;
 
     -- Same guard as AI_SEND_MESSAGE: a failure leaves the turn without client tools
     begin
@@ -1904,6 +1930,48 @@ end;]';
   end ajax_decide;
 
   -- ============================================================================
+  -- The ids of one page of AI_FETCH_MESSAGES, in the order of the answer. The page
+  -- is always the NEWEST p_limit rows that match: for direction "older" the rows
+  -- just below the cursor (or the end of the conversation without a cursor), newest
+  -- first; for direction "newer" the newest rows above the cursor, oldest first. A
+  -- turn with more rows than the limit (many tool rows with show_tools on) so loses
+  -- its oldest rows and never its answer.
+  -- ============================================================================
+  function select_page_ids(
+    p_session_id in varchar2,
+    p_user       in varchar2,
+    p_cursor     in number,
+    p_direction  in varchar2,
+    p_show_tools in varchar2,
+    p_limit      in pls_integer default c_page_size
+  ) return apex_t_number
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client, package test_uc_ai_tool_approval)
+  is
+    l_ids apex_t_number;
+  begin
+    select id
+      bulk collect into l_ids
+      from (
+        select id
+          from uc_ai_chat_messages
+         where session_id = p_session_id
+           and created_by = p_user
+           and (
+             p_cursor is null
+             or (p_direction = 'older' and id < p_cursor)
+             or (p_direction = 'newer' and id > p_cursor)
+           )
+           -- Filter out tool rows (tool_call, tool_result) when show_tools is off
+           and (p_show_tools = 'Y' or role not in ('tool_call', 'tool_result'))
+         order by id desc
+         fetch first p_limit rows only
+      )
+     order by case when p_direction = 'newer' then id end asc,
+              id desc;
+    return l_ids;
+  end select_page_ids;
+
+  -- ============================================================================
   -- AJAX_REGION
   -- ============================================================================
   procedure ajax_region(
@@ -1939,6 +2007,7 @@ end;]';
     -- @dbLinter ignore(G-2410) Y/N flags (not boolean) so they can be used in SQL on pre-23ai databases
     l_show_reasoning varchar2(1 char);
     -- @dbLinter ignore(G-2410)
+    l_page_ids       apex_t_number;
     l_show_tools     varchar2(1 char);
     -- @dbLinter ignore(G-2410)
     l_show_metadata  varchar2(1 char);
@@ -1989,7 +2058,6 @@ end;]';
     -- hours off). Appending the offset makes the value an unambiguous instant.
     l_tz_offset     varchar2(10 char) := to_char(systimestamp, 'TZH:TZM');
 
-    c_page_size     constant pls_integer := 50;
   begin
     l_method := apex_application.g_x01;
 
@@ -2470,35 +2538,37 @@ end;]';
       apex_json.open_object;
       apex_json.open_array('messages');
 
+      l_page_ids := select_page_ids(
+        p_session_id => l_session_id,
+        p_user       => l_curr_user,
+        p_cursor     => l_last_msg_id,
+        p_direction  => l_direction,
+        p_show_tools => l_show_tools
+      );
+
       <<fetch_messages_loop>>
       for rec in (
-        select id as message_id,
-               role,
-               content,
-               reasoning_content,
-               tool_name,
-               tool_input,
-               tool_output,
-               tool_status,
-               turn_status,
-               parts,
-               approval_id,
-               input_tokens,
-               output_tokens,
-               to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_tz_offset as message_date
-          from uc_ai_chat_messages
-         where session_id = l_session_id
-           and created_by = l_curr_user
-           and (
-             l_last_msg_id is null
-             or (l_direction = 'older' and id < l_last_msg_id)
-             or (l_direction = 'newer' and id > l_last_msg_id)
-           )
-           -- Filter out tool rows (tool_call, tool_result) when show_tools is off
-           and (l_show_tools = 'Y' or role not in ('tool_call', 'tool_result'))
-         order by case when l_direction = 'older' then id end desc,
-                  case when l_direction = 'newer' then id end asc
-         fetch first c_page_size rows only
+        select m.id as message_id,
+               m.role,
+               m.content,
+               m.reasoning_content,
+               m.tool_name,
+               m.tool_input,
+               m.tool_output,
+               m.tool_status,
+               m.turn_status,
+               m.parts,
+               m.approval_id,
+               m.input_tokens,
+               m.output_tokens,
+               to_char(m.created_at, 'YYYY-MM-DD"T"HH24:MI:SS') || l_tz_offset as message_date
+          from uc_ai_chat_messages m
+          join table(l_page_ids) p
+            on p.column_value = m.id
+         where m.session_id = l_session_id
+           and m.created_by = l_curr_user
+         order by case when l_direction = 'newer' then m.id end asc,
+                  m.id desc
       ) loop
         apex_json.open_object;
         apex_json.write('messageId', rec.message_id);

@@ -485,10 +485,17 @@ else. The server takes the user from `APP_USER`.
 | `already_decided` | A decision exists. The first decision wins. |
 | `expired` | The request is older than 60 minutes. |
 | `turn_running` | The newest turn of the session is `pending` or `processing`. The request stays pending, and the user can decide when the turn is done. |
+| `forbidden` | The user does not own the session. The other AJAX callbacks raise the error `-20002` in this case. |
+| `agent_mismatch` | The region is configured for another agent than the agent of the session. `AI_SEND_MESSAGE` raises the error `-20005` in this case. |
 
-A user who does not own the session gets the error `-20002`. A region that is
-configured for another agent than the agent of the session gets `-20005`, the same
-check as `AI_SEND_MESSAGE`.
+```json
+{"decided":false,"reason":"forbidden"}
+{"decided":false,"reason":"agent_mismatch"}
+```
+
+`AI_APPROVE` and `AI_DENY` return these two refusals as a reply and not as an
+error. An APEX error handler can change the text of an error, and the browser
+cannot then identify the cause. An unexpected error is still raised.
 
 The server does these steps in order:
 

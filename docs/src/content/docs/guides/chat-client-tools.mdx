@@ -149,6 +149,12 @@ end;
 | `apex_show_message` | No value. The procedure raises an error when you pass one. |
 | A custom client tool | Optional. The code of a tool that the `data_source` of the custom tool can read. See [Add a data source](#add-a-data-source). |
 
+The server knows only the name of an item. It cannot tell the type of an item from
+the name, so it cannot refuse a Rich Text item or a display-only item. Allow only
+normal input items for `apex_set_item`. The browser code sets the value as plain
+text and refuses an item that is not an input, a select list, or a text area. See
+[Rules for the browser code](#rules-for-the-browser-code).
+
 The three tools that need a value do nothing without one. A call of `allow_tool`
 without a value raises an error for these tools. `revoke_tool` with a null value
 removes every value of the tool in the page scope that you name.
@@ -420,6 +426,9 @@ obey them:
   item. The server rejects a value of more than 4000 characters and does not clean
   the value otherwise. Never render the value as HTML. Do not use `innerHTML`, and do not
   use `apex.message` with markup.
+- Set the value of `apex_set_item` as plain text, and only on an item that is an
+  input, a select list, or a text area. Refuse a Rich Text item and a display-only
+  item. These items can take markup, or they show the value as HTML.
 - Run `apex_navigate` only when `url` is present and has the same origin as the
   page.
 - Skip `apex_set_item` and `apex_refresh_region` when the item or the region is not

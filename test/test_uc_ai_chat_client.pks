@@ -269,5 +269,11 @@ create or replace package test_uc_ai_chat_client as
   --%test(the decision flow refuses a bad id, a foreign request, a running turn and another agent, and changes nothing)
   procedure test_resume_refuses_and_changes_nothing;
 
+  --%test(a user who does not own the session is not the owner, a new session is open)
+  procedure test_is_session_owner;
+
+  --%test(a page of AI_FETCH_MESSAGES is the newest rows, a poll returns them oldest first)
+  procedure test_select_page_ids;
+
 end test_uc_ai_chat_client;
 /
