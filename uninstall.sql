@@ -57,6 +57,7 @@ DROP PACKAGE uc_ai_a2a_core;
 DROP PACKAGE uc_ai_utils;
 DROP PACKAGE uc_ai_agent_workflow_api;
 DROP PACKAGE uc_ai_agent_exec_api;
+DROP PACKAGE uc_ai_tool_approval_api;
 DROP PACKAGE uc_ai_agents_api;
 DROP PACKAGE uc_ai_decisions;
 DROP PACKAGE uc_ai_ocr;

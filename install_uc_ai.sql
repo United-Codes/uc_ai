@@ -42,6 +42,7 @@ PROMPT - Installing API package specifications...
 @@src/packages/uc_ai_ocr.pks
 @@src/packages/uc_ai_decisions.pks
 @@src/packages/uc_ai_agents_api.pks
+@@src/packages/uc_ai_tool_approval_api.pks
 @@src/packages/uc_ai_agent_exec_api.pks
 @@src/packages/uc_ai_agent_workflow_api.pks
 @@src/packages/uc_ai_utils.pks
@@ -80,6 +81,7 @@ PROMPT - Installing API package bodies...
 @@src/packages/uc_ai_ocr.pkb
 @@src/packages/uc_ai_decisions.pkb
 @@src/packages/uc_ai_agents_api.pkb
+@@src/packages/uc_ai_tool_approval_api.pkb
 @@src/packages/uc_ai_agent_exec_api.pkb
 @@src/packages/uc_ai_agent_workflow_api.pkb
 @@src/packages/uc_ai_utils.pkb
