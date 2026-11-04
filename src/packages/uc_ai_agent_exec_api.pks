@@ -320,7 +320,39 @@ as
   );
 
 
-  procedure create_apex_session_if_needed;
+  /*
+   * Creates a synthetic APEX session when the call runs outside APEX
+   * (apex_application.g_instance is null, for example in a scheduler job).
+   * Does nothing if an APEX session already exists, so a caller that creates
+   * its own session before calling keeps full control.
+   *
+   * Creating a session runs the initialization code of the chosen
+   * application. That can reset application contexts the caller set before.
+   *
+   * Choice of the application (always the lowest application ID):
+   * - p_app_id given: exactly that application.
+   * - A workspace is set in the DB session (apex_util.set_security_group_id):
+   *   an application of that workspace.
+   * - Otherwise: an application of any visible workspace except INTERNAL.
+   *
+   * @param p_app_id Optional application ID to create the session in
+   * @throws c_err_apex_session if no matching application is visible
+   */
+  procedure create_apex_session_if_needed(
+    p_app_id in number default null
+  );
+
+  /*
+   * Returns the application ID that create_apex_session_if_needed uses.
+   * Public so that the choice can be tested without creating a session.
+   *
+   * @param p_app_id Optional application ID, must be visible
+   * @return Application ID
+   * @throws c_err_apex_session if no matching application is visible
+   */
+  function choose_apex_session_app(
+    p_app_id in number default null
+  ) return number;
 
 end uc_ai_agent_exec_api;
 /

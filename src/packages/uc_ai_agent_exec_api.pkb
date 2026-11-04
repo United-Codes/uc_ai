@@ -2112,26 +2112,64 @@ end;!';
   end execute_conversation_agent;
 
 
-  procedure create_apex_session_if_needed
+  function choose_apex_session_app(
+    p_app_id in number default null
+  ) return number
+  as
+    c_scope constant uc_ai_logger.scope := gc_scope_prefix || 'choose_apex_session_app';
+    l_ws_id number;
+    l_app_id number;
+  begin
+    l_ws_id := to_number(sys_context('APEX$SESSION', 'WORKSPACE_ID') default null on conversion error);
+
+    if p_app_id is not null then
+      select min(application_id)
+        into l_app_id
+        from apex_applications
+       where application_id = p_app_id
+         and workspace_display_name != 'INTERNAL';
+    else
+      -- lowest application id of the caller's workspace if one is set, else of any workspace
+      select min(application_id)
+        into l_app_id
+        from apex_applications
+       where workspace_display_name != 'INTERNAL' -- if the user had admin read role, don't return the internal workspace apps
+         and (l_ws_id is null or workspace_id = l_ws_id);
+
+      if l_app_id is null and l_ws_id is not null then
+        select min(application_id)
+          into l_app_id
+          from apex_applications
+         where workspace_display_name != 'INTERNAL';
+      end if;
+    end if;
+
+    if l_app_id is null then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_apex_session
+      , p_scope      => c_scope
+      );
+    end if;
+
+    return l_app_id;
+  end choose_apex_session_app;
+
+
+  procedure create_apex_session_if_needed(
+    p_app_id in number default null
+  )
   as
     l_app_id number;
     l_ws_name apex_applications.workspace_display_name%type;
     l_sec_id number;
   begin
     if apex_application.g_instance is null then
-      begin
-        select workspace_display_name, application_id
-          into l_ws_name, l_app_id
-          from apex_applications
-         where workspace_display_name != 'INTERNAL' -- if the user had admin read role, don't return the internal workspace apps
-         fetch first 1 row only;
-      exception
-        when no_data_found then
-          uc_ai_error.raise_error(
-            p_error_code => uc_ai_error.c_err_apex_session
-          , p_scope      => gc_scope_prefix || 'create_apex_session_if_needed'
-          );
-      end;
+      l_app_id := choose_apex_session_app(p_app_id => p_app_id);
+
+      select workspace_display_name
+        into l_ws_name
+        from apex_applications
+       where application_id = l_app_id;
 
       l_sec_id := apex_util.find_security_group_id(p_workspace => l_ws_name);
       apex_util.set_security_group_id (p_security_group_id => l_sec_id);

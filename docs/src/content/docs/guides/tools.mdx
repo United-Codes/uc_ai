@@ -310,6 +310,26 @@ The condition runs with the privileges of the UC AI schema, as the function of t
 `uc_ai_tools_api.execute_tool` is the PL/SQL API for your own code. It does not check the gates, the tag set, or the `active` flag. Only a tool call that a model requests goes through these checks.
 </Aside>
 
+## Control the APEX session of an agent run
+
+A tool handler can use APEX features, for example `v('APP_USER')` or `apex_util`. These need an APEX session. If `execute_agent` runs outside APEX, for example in a scheduler job, UC AI creates a session for the user `UC_AI_AGENT_EXEC`. If a session exists, UC AI creates none.
+
+You have two ways to control the session:
+
+- Create your own session before you call `execute_agent`. Call `apex_session.create_session` in your own application. UC AI then creates no session, and your session stays unchanged.
+- Let UC AI create the session. UC AI chooses the application with the lowest application ID in the workspace of the current database session. A database session has a workspace after a call to `apex_util.set_security_group_id`. If no workspace is set, UC AI uses the lowest application ID of all visible workspaces, except `INTERNAL`.
+
+Creating a session runs the initialization code of the chosen application. This code can reset application contexts that your job set before. Set application contexts after the first agent call, or create your own session first.
+
+To create the session in a specific application, call the procedure yourself before the agent run. The procedure raises an error if the application is not visible.
+
+```sql
+begin
+  uc_ai_agent_exec_api.create_apex_session_if_needed(p_app_id => 100);
+end;
+/
+```
+
 ## Using tools
 
 You must enable tools before the AI can use them. By default, the AI gets every enabled tool. Set `uc_ai.g_tool_tags` to give the AI a subset of the tools.
