@@ -1,0 +1,140 @@
+---
+title: Usage Log
+description: Record one metadata-only row for every provider call, with the tokens, the duration, and the agent run that made the call.
+sidebar:
+  order: 75
+---
+
+The usage log records one row in the table `uc_ai_usage_log` for each provider call. The row holds metadata only: the provider, the model, the token counts, the duration, and the status. Use it to see which application, document, or agent run causes the token cost.
+
+The usage log is off by default. UC AI writes nothing until you turn it on.
+
+## Turn on the usage log
+
+Set the global `uc_ai.g_usage_log` to one of the three modes. A null value means `off`.
+
+```sql
+begin
+  uc_ai.g_usage_log := uc_ai.c_usage_log_autonomous;
+
+  -- every call after this point writes a row
+  -- ...
+end;
+/
+```
+
+You can also set the key `g_usage_log` in a `p_config` object, or in the `model_config_json` of a [prompt profile](/products/uc-ai/docs/guides/prompt-profiles/). A profile can turn the usage log on for the agent runs that use the profile. A `p_config` call does not read the global. Its default is `off`.
+
+```sql
+l_result := uc_ai.generate_text(
+  p_user_prompt => 'Summarize the contract.'
+, p_provider    => uc_ai.c_provider_openai
+, p_model       => uc_ai_openai.c_model_gpt_5_6_terra
+, p_config      => json_object_t('{"g_usage_log": "autonomous"}')
+);
+```
+
+`uc_ai.reset_globals` sets the global back to null. An unknown value in a `p_config` or in a profile raises the error -20503.
+
+### Modes
+
+| Mode | Behavior | Use it when |
+| --- | --- | --- |
+| `off` | UC AI writes no row. This is the default. | You do not need the log. |
+| `autonomous` | UC AI writes the row in an autonomous transaction and commits it. The row stays when the caller rolls back. | The provider charges for the call, no matter what the caller does with its own transaction. This is the normal choice. |
+| `transaction` | UC AI inserts the row in the transaction of the caller. UC AI does not commit. | The application must not commit, or a test rolls back its changes. |
+
+In the `transaction` mode, a rollback of the caller deletes the row. The provider has charged for the call anyway.
+
+## Calls that write a row
+
+UC AI writes one row for each public call. The `call_type` column holds the kind of call.
+
+| `call_type` | Calls |
+| --- | --- |
+| `generate_text` | `uc_ai.generate_text`, all overloads |
+| `embed` | `uc_ai.embed` and `uc_ai.generate_embeddings` |
+| `ocr` | `uc_ai.ocr` and `uc_ai.ocr_text` |
+| `decide` | `uc_ai.decide` and the run of a [decision agent](/products/uc-ai/docs/guides/multi-agent-systems/decision-agents/) |
+
+A `generate_text` call that runs a tool loop can send several requests to the provider. UC AI writes one row for the whole call. The token counts in the row are the sums that the call returns in `usage`.
+
+A call that raises an error writes a row with the status `error` and the SQL code in `error_code`. The token columns are null. UC AI then raises the original error again, unchanged.
+
+A failure to write the row never breaks the call. UC AI writes the failure to the UC AI log and continues.
+
+## What the row holds
+
+| Column | Content |
+| --- | --- |
+| `call_type`, `provider`, `model` | The kind of call, the provider constant, and the model. For `ocr` and `decide` without a model argument, the model that the provider reports. |
+| `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `total_tokens` | The token counts, as far as the provider reports them. `embed` has no completion tokens. |
+| `pages` | The pages that the OCR provider processed. |
+| `finish_reason` | The finish reason of the last round trip (`generate_text` only). |
+| `duration_ms` | The time of the whole call in milliseconds, tool calls included. |
+| `status`, `error_code` | `success` or `error`, and the SQL code of an error. |
+| `agent_execution_id`, `session_id` | The agent run and session of the call. Both are null outside an agent run. |
+| `request_id` | The correlation id of a `generate_text` call. It is the id that the [event callback](/products/uc-ai/docs/guides/event-callbacks/) receives. |
+| `run_context` | The run context of the call, as JSON. |
+| `created_by`, `created_at` | The user and the time. |
+
+The usage log never stores a prompt, a message, a result, a file, a vector, a tool argument, or an error message. An error message can contain parts of the prompt, so the row holds only the error code.
+
+## Attribute a call to a document or a user
+
+The `run_context` column holds the [run context](/products/uc-ai/docs/api/generate_text/#the-run-context) of the call without the reserved `_ctx` entry. Pass the identifiers that you need for a report, for example a document id.
+
+```sql
+l_result := uc_ai.generate_text(
+  p_user_prompt => 'Summarize the contract.'
+, p_provider    => uc_ai.c_provider_openai
+, p_model       => uc_ai_openai.c_model_gpt_5_6_terra
+, p_run_context => json_object_t('{"document_id": 4711}')
+);
+```
+
+Only `generate_text` takes a `p_run_context` argument. A call to `embed`, `ocr`, or `decide` outside an agent run has a null `run_context`.
+
+A call inside an agent run has the `agent_execution_id` and the `session_id` of the run. The `run_context` column then holds the run context of the agent run. A tool that calls `generate_text` inside an agent run writes a row for the same run.
+
+## Query the usage log
+
+This query shows the token use of each model in the last seven days.
+
+```sql
+select provider,
+       model,
+       count(*)               as calls,
+       sum(prompt_tokens)     as prompt_tokens,
+       sum(completion_tokens) as completion_tokens
+  from uc_ai_usage_log
+ where created_at >= systimestamp - interval '7' day
+   and status = 'success'
+ group by provider, model
+ order by sum(total_tokens) desc nulls last;
+```
+
+This query shows the token use of one document.
+
+```sql
+select created_at, call_type, model, total_tokens
+  from uc_ai_usage_log
+ where json_value(run_context, '$.document_id') = '4711'
+ order by created_at;
+```
+
+The view `uc_ai_v_usage_daily` holds the totals for each day, provider, model, and call type.
+
+## Delete old rows
+
+UC AI does not delete rows by itself. Call `uc_ai_usage_api.purge` to delete the rows that are older than a point in time. The procedure does not commit. Your code commits or rolls back.
+
+```sql
+begin
+  uc_ai_usage_api.purge(p_older_than => systimestamp - interval '90' day);
+  commit;
+end;
+/
+```
+
+The table has no foreign key to the agent runs. When you delete agent executions, the rows of the usage log stay.

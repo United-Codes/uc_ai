@@ -25,3 +25,24 @@ select s.store_key,
     on s.id = f.store_id;
 
 comment on table uc_ai_v_memory_files is 'Memory files joined with their store (virtual filesystem) context';
+
+-- Usage log per day, provider, model and call type: calls, errors and tokens —
+-- for cost dashboards. Reads the usage log (see uc_ai_usage_api).
+create or replace view uc_ai_v_usage_daily as
+select trunc(created_at) as usage_date,
+       provider,
+       model,
+       call_type,
+       count(*) as call_count,
+       count(case when status = 'error' then 1 end) as error_count,
+       sum(prompt_tokens) as prompt_tokens,
+       sum(completion_tokens) as completion_tokens,
+       sum(reasoning_tokens) as reasoning_tokens,
+       sum(total_tokens) as total_tokens,
+       sum(pages) as pages,
+       round(avg(duration_ms)) as avg_duration_ms
+  from uc_ai_usage_log
+ -- @dblinter ignore(g-3183): an alias in GROUP BY is not portable to databases before 23ai
+ group by trunc(created_at), provider, model, call_type;
+
+comment on table uc_ai_v_usage_daily is 'Usage log totals per day, provider, model and call type';

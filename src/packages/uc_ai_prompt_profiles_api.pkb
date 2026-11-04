@@ -788,6 +788,21 @@ create or replace package body uc_ai_prompt_profiles_api as
           if l_value.is_array then
             uc_ai.g_provider_tools := treat(p_config.get(l_key) as json_array_t).clone();
           end if;
+        when 'g_usage_log' then
+          if l_value.is_string then
+            uc_ai.g_usage_log := lower(p_config.get_string(l_key));
+            if uc_ai.g_usage_log not in (
+              uc_ai.c_usage_log_off, uc_ai.c_usage_log_autonomous, uc_ai.c_usage_log_transaction
+            ) then
+              uc_ai_error.raise_error(
+                p_error_code => uc_ai_error.c_err_invalid_config
+              , p_scope      => l_scope
+              , p0           => 'value of model config key g_usage_log (off, autonomous or transaction)'
+              , p1           => uc_ai.g_usage_log
+              , p_extra      => p_config.to_clob
+              );
+            end if;
+          end if;
         when 'response_schema' then
           -- Consumed by execute_profile after apply_model_config returns.
           null;

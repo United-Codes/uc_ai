@@ -95,6 +95,18 @@ as
   -- global settings for APEX Web Credentials
   g_apex_web_credential varchar2(255 char);
 
+  -- Usage log: one metadata-only row in uc_ai_usage_log per provider call
+  -- (generate_text, embed, ocr, decide). Never holds a prompt, a result, a file
+  -- or an error message. See uc_ai_usage_api.
+  --   null / off   no row (default)
+  --   autonomous   the row is written in an autonomous transaction and committed,
+  --                so it survives a rollback of the caller
+  --   transaction  plain insert in the caller's transaction, no commit
+  c_usage_log_off         constant varchar2(20 char) := 'off';
+  c_usage_log_autonomous  constant varchar2(20 char) := 'autonomous';
+  c_usage_log_transaction constant varchar2(20 char) := 'transaction';
+  g_usage_log varchar2(20 char);
+
   -- event callback constants
   subtype event_type is varchar2(32 char);
   c_event_assistant_text      constant event_type := 'assistant_text';

@@ -18,6 +18,7 @@ as
     l_s.ctx_created_by                 := null;
     l_s.ctx_session_id                 := null;
     l_s.ctx_apex_app_id                := null;
+    l_s.ctx_exec_id                    := null;
     l_s.ctx_run_context                := null;
 
     -- common
@@ -34,6 +35,7 @@ as
     l_s.extra_headers.delete();
     l_s.extra_body                     := null;
     l_s.provider_tools                 := null;
+    l_s.usage_log                      := null;
 
     -- openai
     l_s.oa_use_responses_api           := true;
@@ -106,6 +108,7 @@ as
     l_s.ctx_created_by                 := l_ctx.created_by;
     l_s.ctx_session_id                 := l_ctx.session_id;
     l_s.ctx_apex_app_id                := l_ctx.apex_app_id;
+    l_s.ctx_exec_id                    := l_ctx.exec_id;
     -- Inside an agent run the run's own context wins: a p_run_context passed to
     -- a nested generate_text must not widen or re-target the bound run.
     l_s.ctx_run_context                := case
@@ -127,6 +130,7 @@ as
     l_s.extra_headers                  := uc_ai.g_extra_headers;
     l_s.extra_body                     := uc_ai.g_extra_body;
     l_s.provider_tools                 := uc_ai.g_provider_tools;
+    l_s.usage_log                      := uc_ai.g_usage_log;
 
     -- openai
     l_s.oa_use_responses_api           := uc_ai_openai.g_use_responses_api;
@@ -208,6 +212,7 @@ as
     l_s.ctx_created_by                 := l_ctx.created_by;
     l_s.ctx_session_id                 := l_ctx.session_id;
     l_s.ctx_apex_app_id                := l_ctx.apex_app_id;
+    l_s.ctx_exec_id                    := l_ctx.exec_id;
     l_s.ctx_run_context                := case
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context
@@ -299,6 +304,21 @@ as
         when 'g_provider_tools' then
           if l_value.is_array then
             l_s.provider_tools := treat(p_config.get(l_key) as json_array_t).clone();
+          end if;
+        when 'g_usage_log' then
+          if l_value.is_string then
+            l_s.usage_log := lower(p_config.get_string(l_key));
+            if l_s.usage_log not in (
+              uc_ai.c_usage_log_off, uc_ai.c_usage_log_autonomous, uc_ai.c_usage_log_transaction
+            ) then
+              uc_ai_error.raise_error(
+                p_error_code => uc_ai_error.c_err_invalid_config
+              , p_scope      => l_scope
+              , p0           => 'value of model config key g_usage_log (off, autonomous or transaction)'
+              , p1           => l_s.usage_log
+              , p_extra      => p_config.to_clob
+              );
+            end if;
           end if;
         when 'response_schema' then
           -- Not part of the settings record; pass the schema via

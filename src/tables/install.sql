@@ -779,3 +779,62 @@ comment on column uc_ai_chat_messages.session_id is 'Chat session. Equals uc_ai_
 comment on column uc_ai_chat_messages.execution_id is 'Agent execution (uc_ai_agent_executions.id) that produced the row';
 
 comment on table  uc_ai_chat_widget_types is 'Custom widget types of the UC AI Chat plug-in and the package that checks and builds each one';
+
+
+-- ============================================================================
+-- USAGE LOG
+-- ============================================================================
+-- One metadata-only row per provider call (generate_text, embed, ocr, decide),
+-- written by the uc_ai_usage_api package when uc_ai.g_usage_log is on. It never
+-- holds a prompt, a message, a result, a file, a tool argument or an error
+-- message. agent_execution_id has no foreign key on purpose: executions are
+-- purged independently of the log.
+
+create sequence uc_ai_usage_log_seq;
+
+create table uc_ai_usage_log (
+  id                   number default on null uc_ai_usage_log_seq.nextval not null,
+  call_type            varchar2(30 char)  not null,
+  provider             varchar2(64 char),
+  model                varchar2(128 char),
+  prompt_tokens        number,
+  completion_tokens    number,
+  reasoning_tokens     number,
+  total_tokens         number,
+  pages                number,
+  finish_reason        varchar2(255 char),
+  duration_ms          number,
+  status               varchar2(10 char)  not null,
+  error_code           number,
+  agent_execution_id   number,
+  session_id           varchar2(255 char),
+  request_id           varchar2(32 char),
+  run_context          clob,
+  created_by           varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
+  created_at           timestamp          default on null systimestamp not null,
+  constraint uc_ai_usage_log_pk primary key (id),
+  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide')),
+  constraint uc_ai_usage_log_status_ck check (status in ('success', 'error')),
+  constraint uc_ai_usage_log_ctx_ck check (run_context is json)
+);
+
+create index uc_ai_usage_log_created_idx on uc_ai_usage_log(created_at);
+create index uc_ai_usage_log_exec_idx on uc_ai_usage_log(agent_execution_id);
+
+comment on table  uc_ai_usage_log is 'One metadata-only row per provider call. Off by default: set uc_ai.g_usage_log to autonomous or transaction. Holds no prompt, message, result, file, tool argument or error message';
+comment on column uc_ai_usage_log.call_type is 'generate_text | embed | ocr | decide';
+comment on column uc_ai_usage_log.provider is 'Provider constant of the call, for example openai';
+comment on column uc_ai_usage_log.model is 'Model of the call. For ocr and decide with no model passed, the model the provider reports';
+comment on column uc_ai_usage_log.prompt_tokens is 'Input tokens. For generate_text the sum over all provider round trips of the call. Null when the provider reports none';
+comment on column uc_ai_usage_log.completion_tokens is 'Output tokens (generate_text: summed over all round trips). Null for embed and when the provider reports none';
+comment on column uc_ai_usage_log.reasoning_tokens is 'Reasoning tokens as far as the provider reports them separately (generate_text only)';
+comment on column uc_ai_usage_log.total_tokens is 'Total tokens as reported or, when the provider reports only the parts, their sum';
+comment on column uc_ai_usage_log.pages is 'Pages processed (ocr only, when the provider reports it)';
+comment on column uc_ai_usage_log.finish_reason is 'Finish reason of the last round trip (generate_text only)';
+comment on column uc_ai_usage_log.duration_ms is 'Wall-clock time of the whole call in milliseconds, tool calls included';
+comment on column uc_ai_usage_log.status is 'success | error. The provider may have charged for an error call';
+comment on column uc_ai_usage_log.error_code is 'SQLCODE of the error of an error call. No error message is stored, because messages can echo prompt content';
+comment on column uc_ai_usage_log.agent_execution_id is 'Agent execution (uc_ai_agent_executions.id) the call ran in. No foreign key: executions are purged independently. Null for a call outside an agent run';
+comment on column uc_ai_usage_log.session_id is 'Agent session of the run, null outside an agent run';
+comment on column uc_ai_usage_log.request_id is 'Correlation id of a generate_text call (uc_ai.g_request_id, the id the event callback receives)';
+comment on column uc_ai_usage_log.run_context is 'Run context of the call (JSON object) without the reserved _ctx entry. Holds caller identifiers such as a document id, for attribution';

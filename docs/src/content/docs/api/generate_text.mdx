@@ -434,6 +434,10 @@ a nested `generate_text` call is ignored, so it cannot widen the scope of the ru
 [The run context](/products/uc-ai/docs/guides/tools/#the-run-context) describes
 the whole feature.
 
+## Usage log
+
+To record the tokens, the duration, and the status of each `generate_text` call, turn on the [usage log](/products/uc-ai/docs/guides/usage-log/) with `uc_ai.g_usage_log`.
+
 ## Custom HTTP headers
 
 Set `uc_ai.g_extra_headers` before the call to send extra HTTP headers with every

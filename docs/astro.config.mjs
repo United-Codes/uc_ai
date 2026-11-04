@@ -98,6 +98,7 @@ export default defineConfig({
 								"guides/prompt-profiles",
 								"guides/toon",
 								"guides/event-callbacks",
+								"guides/usage-log",
 							],
 							collapsed: true,
 						},

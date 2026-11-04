@@ -37,6 +37,7 @@ PROMPT - Installing API package specifications...
 @@src/packages/uc_ai_logger.pks
 @@src/packages/uc_ai_error.pks
 @@src/packages/uc_ai_http.pks
+@@src/packages/uc_ai_usage_api.pks
 @@src/packages/uc_ai_toon.pks
 @@src/packages/uc_ai_ocr.pks
 @@src/packages/uc_ai_decisions.pks
@@ -73,6 +74,7 @@ PROMPT - Installing API package bodies...
 @@src/packages/uc_ai_logger.pkb
 @@src/packages/uc_ai_error.pkb
 @@src/packages/uc_ai_http.pkb
+@@src/packages/uc_ai_usage_api.pkb
 @@src/packages/uc_ai_toon.pkb
 @@src/packages/uc_ai_ocr.pkb
 @@src/packages/uc_ai_decisions.pkb

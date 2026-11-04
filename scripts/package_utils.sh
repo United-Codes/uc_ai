@@ -29,6 +29,9 @@ declare -a API_PACKAGES=(
     # http must follow logger and error: its body logs through uc_ai_logger, and
     # every provider body calls uc_ai_http.post in place of apex_web_service.
     "uc_ai_http"
+    # usage_api: its spec uses uc_ai_settings.t_settings, its body logs through
+    # uc_ai_logger. The uc_ai body (installed last) calls it after each provider call.
+    "uc_ai_usage_api"
     "uc_ai_toon"
     # ocr is called by the uc_ai body (bodies of API packages precede it) and its
     # body uses the mistral constants (all specs exist before any body).
@@ -119,6 +122,9 @@ get_package_description() {
             ;;
         "uc_ai_memory")
             echo "Agent Memory Package"
+            ;;
+        "uc_ai_usage_api")
+            echo "Usage Log Package"
             ;;
         "uc_ai_structured_output")
             echo "Structured Output Package"

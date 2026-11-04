@@ -45,6 +45,9 @@ as
   , ctx_created_by                 varchar2(255 char)
   , ctx_session_id                 varchar2(255 char)
   , ctx_apex_app_id                number
+    -- Execution row of the active agent run (null outside one). Read by the
+    -- usage log to attribute a provider call to its run.
+  , ctx_exec_id                    number
     -- Run context bound to this run: name/value pairs (document_id, ...) as a
     -- JSON object. Threaded down so execute_tool can hand it to every tool
     -- under uc_ai.c_run_context_key. Comes from the execution context inside an
@@ -64,6 +67,8 @@ as
   , extra_headers                  uc_ai.t_extra_headers
   , extra_body                     json_object_t
   , provider_tools                 json_array_t
+    -- usage log mode: null / off, autonomous or transaction (see uc_ai_usage_api)
+  , usage_log                      varchar2(20 char)
     -- openai
   , oa_use_responses_api           boolean
   , oa_reasoning_effort            varchar2(32 char)

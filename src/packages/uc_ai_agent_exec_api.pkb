@@ -856,6 +856,7 @@ create or replace package body uc_ai_agent_exec_api as
     l_settings       uc_ai_settings.t_settings;
     l_files          json_array_t;
     l_decision       json_object_t;
+    l_decision_started timestamp with time zone;
     l_decision_usage json_object_t;
     l_final          json_object_t := json_object_t();
     l_usage          json_object_t := json_object_t();
@@ -921,14 +922,37 @@ create or replace package body uc_ai_agent_exec_api as
     -- The HTTP timeout of a decision call is g_transfer_timeout of the settings
     -- (300 seconds if not set). timeout_seconds of the agent row is not passed
     -- on: put g_transfer_timeout into model_config.
-    l_decision := uc_ai_decisions.decide(
-      p_state     => l_state
-    , p_questions => l_questions
+    l_decision_started := systimestamp;
+    begin
+      l_decision := uc_ai_decisions.decide(
+        p_state     => l_state
+      , p_questions => l_questions
+      , p_provider  => l_provider
+      , p_model     => l_model
+      , p_files     => l_files
+      , p_options   => l_options
+      , p_settings  => l_settings
+      );
+    exception
+      when others then
+        -- the usage row of an error call (uc_ai.decide does the same for a direct call)
+        uc_ai_usage_api.log_call(
+          p_settings   => l_settings
+        , p_call_type  => 'decide'
+        , p_provider   => l_provider
+        , p_model      => l_model
+        , p_started    => l_decision_started
+        , p_error_code => sqlcode
+        );
+        raise;
+    end;
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'decide'
     , p_provider  => l_provider
     , p_model     => l_model
-    , p_files     => l_files
-    , p_options   => l_options
-    , p_settings  => l_settings
+    , p_started   => l_decision_started
+    , p_result    => l_decision
     );
 
     -- final_message is an object (like a profile agent with a response schema),

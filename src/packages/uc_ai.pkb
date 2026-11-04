@@ -23,10 +23,13 @@ create or replace package body uc_ai as
   , p_settings              in out nocopy uc_ai_settings.t_settings
   ) return json_object_t
   as
-    l_result json_object_t;
+    l_result     json_object_t;
+    l_started    timestamp with time zone := systimestamp;
+    l_request_id varchar2(32 char);
   begin
     -- assign a fresh correlation id for this AI call; used by fire_event to gate emission
     g_request_id := rawtohex(sys_guid());
+    l_request_id := g_request_id;
 
     case p_provider
       when c_provider_openai then
@@ -119,7 +122,32 @@ create or replace package body uc_ai as
     fire_event(c_event_response_complete, l_result);
     g_request_id := null;
 
+    -- one usage row per call, with the usage summed over all tool-loop round trips
+    uc_ai_usage_api.log_call(
+      p_settings   => p_settings
+    , p_call_type  => 'generate_text'
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_started    => l_started
+    , p_result     => l_result
+    , p_request_id => l_request_id
+    );
+
     return l_result;
+  exception
+    when others then
+      -- the provider may have charged for the call, so an error is logged too.
+      -- sqlcode is read first: nothing between here and the re-raise may change it.
+      uc_ai_usage_api.log_call(
+        p_settings   => p_settings
+      , p_call_type  => 'generate_text'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      , p_request_id => l_request_id
+      );
+      raise;
   end dispatch_generate_text;
 
   function generate_text (
@@ -262,7 +290,8 @@ create or replace package body uc_ai as
   , p_settings in out nocopy uc_ai_settings.t_settings
   ) return json_object_t
   as
-    l_result json_object_t;
+    l_result  json_object_t;
+    l_started timestamp with time zone := systimestamp;
   begin
     case p_provider
       when c_provider_openai then
@@ -317,7 +346,27 @@ create or replace package body uc_ai as
     l_result.put('provider', p_provider);
     l_result.put('model', p_model);
 
+    uc_ai_usage_api.log_call(
+      p_settings  => p_settings
+    , p_call_type => 'embed'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
     return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => p_settings
+      , p_call_type  => 'embed'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
   end dispatch_embed;
 
   function embed (
@@ -384,6 +433,53 @@ create or replace package body uc_ai as
     ).get_array('embeddings');
   end generate_embeddings;
 
+  -- Shared by both ocr overloads: runs the OCR call and writes the usage row.
+  function run_ocr (
+    p_document   in blob
+  , p_url        in varchar2
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type
+  , p_options    in json_object_t
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
+  begin
+    l_result := uc_ai_ocr.ocr(
+      p_document   => p_document
+    , p_url        => p_url
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_settings   => l_settings
+    );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'ocr'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'ocr'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
+  end run_ocr;
+
   function ocr (
     p_document   in blob
   , p_media_type in varchar2
@@ -392,16 +488,14 @@ create or replace package body uc_ai as
   , p_options    in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return uc_ai_ocr.ocr(
+    return run_ocr(
       p_document   => p_document
     , p_url        => null
     , p_media_type => p_media_type
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
-    , p_settings   => l_settings
     );
   end ocr;
 
@@ -412,16 +506,14 @@ create or replace package body uc_ai as
   , p_options    in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return uc_ai_ocr.ocr(
+    return run_ocr(
       p_document   => null
     , p_url        => p_url
     , p_media_type => null
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
-    , p_settings   => l_settings
     );
   end ocr;
 
@@ -453,8 +545,10 @@ create or replace package body uc_ai as
   ) return json_object_t
   as
     l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
   begin
-    return uc_ai_decisions.decide(
+    l_result := uc_ai_decisions.decide(
       p_state     => p_state
     , p_questions => p_questions
     , p_provider  => p_provider
@@ -463,6 +557,28 @@ create or replace package body uc_ai as
     , p_options   => p_options
     , p_settings  => l_settings
     );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'decide'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'decide'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
   end decide;
 
   procedure reset_globals
@@ -481,6 +597,7 @@ create or replace package body uc_ai as
     g_provider_override := null;
     g_max_tool_calls := null;
     g_transfer_timeout := null;
+    g_usage_log := null;
     g_extra_headers.delete();
     g_extra_body := null;
     g_provider_tools := null;
