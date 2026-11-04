@@ -32,7 +32,7 @@ as
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t;
+  ) return json_object_t;
 
 
   /*

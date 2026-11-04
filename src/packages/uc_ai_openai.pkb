@@ -832,7 +832,7 @@ create or replace package body uc_ai_openai as
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t
+  ) return json_object_t
   as
     l_scope uc_ai_logger.scope := c_scope_prefix || 'generate_embeddings';
     l_settings       uc_ai_settings.t_settings;
@@ -845,6 +845,8 @@ create or replace package body uc_ai_openai as
     l_embedding_obj  json_object_t;
     l_input_obj      json_object_t := json_object_t();
     l_web_credential varchar2(255 char);
+    l_result_out    json_object_t := json_object_t();
+    l_usage_out     json_object_t := json_object_t();
   begin
     uc_ai_logger.log('Starting generate_embeddings with ' || p_input.get_size || ' input items', l_scope);
 
@@ -927,7 +929,19 @@ create or replace package body uc_ai_openai as
 
     uc_ai_logger.log('Returning ' || l_embeddings.get_size || ' embeddings', l_scope);
 
-    return l_embeddings;
+    -- "usage": null or a missing usage object leaves the counts null
+    if l_resp_json.has('usage') and l_resp_json.get('usage').is_object then
+      l_temp_obj := l_resp_json.get_object('usage');
+    else
+      l_temp_obj := json_object_t();
+    end if;
+
+    l_usage_out.put('prompt_tokens', l_temp_obj.get_number('prompt_tokens'));
+    l_usage_out.put('total_tokens', l_temp_obj.get_number('total_tokens'));
+    l_result_out.put('embeddings', l_embeddings);
+    l_result_out.put('usage', l_usage_out);
+
+    return l_result_out;
   end generate_embeddings;
 
 end uc_ai_openai;

@@ -251,18 +251,18 @@ create or replace package body uc_ai as
     );
   end generate_text;
 
-  -- Shared dispatch for the generate_embeddings overloads. The caller builds the
+  -- Shared dispatch for the embed and generate_embeddings overloads. The caller builds the
   -- settings record (from globals or from a JSON config) and hands it in.
-  function dispatch_generate_embeddings (
+  function dispatch_embed (
     p_input    in json_array_t
   , p_provider in provider_type
   , p_model    in model_type
   -- @dblinter ignore(g-7440): the settings record must round-trip through this dispatch, so in out is intentional
   -- @dblinter ignore(g-9110): kept as p_settings for consistency with the providers, where the same record is passed in
   , p_settings in out nocopy uc_ai_settings.t_settings
-  ) return json_array_t
+  ) return json_object_t
   as
-    l_result json_array_t;
+    l_result json_object_t;
   begin
     case p_provider
       when c_provider_openai then
@@ -308,14 +308,51 @@ create or replace package body uc_ai as
       else
         uc_ai_error.raise_error(
           p_error_code => uc_ai_error.c_err_unknown_provider
-        , p_scope      => c_scope_prefix || 'generate_embeddings'
+        , p_scope      => c_scope_prefix || 'embed'
         , p0           => p_provider
         );
 
     end case;
 
+    l_result.put('provider', p_provider);
+    l_result.put('model', p_model);
+
     return l_result;
-  end dispatch_generate_embeddings;
+  end dispatch_embed;
+
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+  begin
+    return dispatch_embed(
+      p_input    => p_input
+    , p_provider => p_provider
+    , p_model    => p_model
+    , p_settings => l_settings
+    );
+  end embed;
+
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  , p_config in json_object_t
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings;
+  begin
+    l_settings := uc_ai_settings.build_from_config(p_config, p_provider);
+    return dispatch_embed(
+      p_input    => p_input
+    , p_provider => p_provider
+    , p_model    => p_model
+    , p_settings => l_settings
+    );
+  end embed;
 
   function generate_embeddings (
     p_input in json_array_t
@@ -323,14 +360,12 @@ create or replace package body uc_ai as
   , p_model in model_type
   ) return json_array_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return dispatch_generate_embeddings(
+    return embed(
       p_input    => p_input
     , p_provider => p_provider
     , p_model    => p_model
-    , p_settings => l_settings
-    );
+    ).get_array('embeddings');
   end generate_embeddings;
 
   function generate_embeddings (
@@ -340,15 +375,13 @@ create or replace package body uc_ai as
   , p_config in json_object_t
   ) return json_array_t
   as
-    l_settings uc_ai_settings.t_settings;
   begin
-    l_settings := uc_ai_settings.build_from_config(p_config, p_provider);
-    return dispatch_generate_embeddings(
+    return embed(
       p_input    => p_input
     , p_provider => p_provider
     , p_model    => p_model
-    , p_settings => l_settings
-    );
+    , p_config   => p_config
+    ).get_array('embeddings');
   end generate_embeddings;
 
   function ocr (

@@ -244,6 +244,39 @@ as
   ) return json_array_t;
 
   /*
+   * Embeddings with token usage. Same parameters as generate_embeddings; returns
+   * a JSON object:
+   *   {"embeddings": [[...], [...]],
+   *    "usage": {"prompt_tokens": n, "total_tokens": n},
+   *    "provider": "...", "model": "..."}
+   * embeddings has one vector per input text, in input order. usage uses the
+   * key names of the usage object of generate_text. An embedding has no output
+   * tokens, so completion_tokens is absent (not 0). A count the provider does not
+   * report is JSON null: UC AI never computes or guesses a count.
+   *   OpenAI, OpenRouter, Mistral: usage.prompt_tokens, usage.total_tokens
+   *   OCI: usage.promptTokens, usage.totalTokens
+   *   Ollama: prompt_eval_count (for both keys)
+   *   Google: usageMetadata.promptTokenCount and totalTokenCount, when sent
+   * generate_embeddings returns only the embeddings array of this result.
+   */
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  ) return json_object_t;
+
+  /*
+   * Config-driven variant of embed (same mechanism as the config-driven variant
+   * of generate_embeddings: the package globals are not read or changed).
+   */
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  , p_config in json_object_t
+  ) return json_object_t;
+
+  /*
    * OCR: extract text from a PDF or an image.
    *
    * Returns a provider-neutral JSON object: markdown (all pages joined with a

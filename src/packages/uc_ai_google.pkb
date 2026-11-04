@@ -1009,7 +1009,7 @@ create or replace package body uc_ai_google as
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t
+  ) return json_object_t
   as
     l_scope uc_ai_logger.scope := c_scope_prefix || 'generate_embeddings';
     l_settings      uc_ai_settings.t_settings;
@@ -1027,6 +1027,8 @@ create or replace package body uc_ai_google as
     l_part          json_object_t;
     l_text          clob;
     l_web_credential varchar2(255 char);
+    l_result_out    json_object_t := json_object_t();
+    l_usage_out     json_object_t := json_object_t();
   begin
     uc_ai_logger.log('Starting generate_embeddings with ' || p_input.get_size || ' input items', l_scope);
 
@@ -1138,7 +1140,20 @@ create or replace package body uc_ai_google as
 
     uc_ai_logger.log('Returning ' || l_embeddings.get_size || ' embeddings', l_scope);
 
-    return l_embeddings;
+    -- batchEmbedContents reports no usage in every API version. Read
+    -- usageMetadata when it is there, otherwise leave the counts null.
+    if l_resp_json.has('usageMetadata') and l_resp_json.get('usageMetadata').is_object then
+      l_temp_obj := l_resp_json.get_object('usageMetadata');
+    else
+      l_temp_obj := json_object_t();
+    end if;
+
+    l_usage_out.put('prompt_tokens', l_temp_obj.get_number('promptTokenCount'));
+    l_usage_out.put('total_tokens', l_temp_obj.get_number('totalTokenCount'));
+    l_result_out.put('embeddings', l_embeddings);
+    l_result_out.put('usage', l_usage_out);
+
+    return l_result_out;
   end generate_embeddings;
 
 end uc_ai_google;

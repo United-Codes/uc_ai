@@ -57,6 +57,7 @@ begin
   , 'test_uc_ai_oci_wire'
   , 'test_uc_ai_ollama_wire'
   , 'test_uc_ai_ocr_wire'
+  , 'test_uc_ai_embed_wire'
   , 'test_uc_ai_decisions'
   , 'test_uc_ai_decisions_wire'
   , 'test_uc_ai_tools_wire'
