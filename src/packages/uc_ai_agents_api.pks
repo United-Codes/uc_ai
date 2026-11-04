@@ -619,6 +619,17 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_provider_override Provider for this run only, instead of the provider of the prompt
+   *                            profile. Profile and orchestrator agents only; any other agent type
+   *                            raises an error. Not inherited by nested runs. On a follow-up turn,
+   *                            the value passed on that call applies to that turn.
+   * @param p_model_override    Model for this run only, instead of the model of the prompt profile.
+   *                            Same rules as p_provider_override.
+   * @param p_config_override   JSON object deep-merged over the model_config_json of the prompt
+   *                            profile for this run only: nested objects merge key by key, an array
+   *                            or a scalar in the override replaces the profile value. A key the
+   *                            override does not name keeps the profile value. Same rules as
+   *                            p_provider_override.
    *
    * @return                    JSON result object
    */
@@ -633,7 +644,10 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 
@@ -663,6 +677,17 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_provider_override Provider for this run only, instead of the provider of the prompt
+   *                            profile. Profile and orchestrator agents only; any other agent type
+   *                            raises an error. Not inherited by nested runs. On a follow-up turn,
+   *                            the value passed on that call applies to that turn.
+   * @param p_model_override    Model for this run only, instead of the model of the prompt profile.
+   *                            Same rules as p_provider_override.
+   * @param p_config_override   JSON object deep-merged over the model_config_json of the prompt
+   *                            profile for this run only: nested objects merge key by key, an array
+   *                            or a scalar in the override replaces the profile value. A key the
+   *                            override does not name keeps the profile value. Same rules as
+   *                            p_provider_override.
    *
    * @return                    JSON result object
    */
@@ -676,7 +701,10 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 

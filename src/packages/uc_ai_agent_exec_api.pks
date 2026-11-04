@@ -83,6 +83,10 @@ as
    *                            placeholders the input parameters do not supply.
    * @param p_prompt_addendum   Optional text appended to the rendered system prompt of the first
    *                            turn (ignored on a follow-up turn, which reuses the stored system message)
+   * @param p_provider_override Optional provider for this run; replaces the provider of the prompt profile
+   * @param p_model_override    Optional model for this run; replaces the model of the prompt profile
+   * @param p_config_override   Optional JSON object deep-merged over the model_config_json of the
+   *                            prompt profile (before the engine adds its tool tag and response schema)
    * @return JSON result from prompt profile execution
    */
   function execute_profile_agent(
@@ -95,7 +99,10 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 
@@ -167,6 +174,10 @@ as
    *                            placeholders the input parameters do not supply.
    * @param p_prompt_addendum   Optional text appended to the rendered system prompt of the first
    *                            turn (ignored on a follow-up turn, which reuses the stored system message)
+   * @param p_provider_override Optional provider for this run; replaces the provider of the orchestrator profile
+   * @param p_model_override    Optional model for this run; replaces the model of the orchestrator profile
+   * @param p_config_override   Optional JSON object deep-merged over the model_config_json of the
+   *                            orchestrator profile (before the engine adds its tool tag and response schema)
    * @return JSON result from orchestration
    */
   function execute_orchestrator_agent(
@@ -177,7 +188,10 @@ as
     p_follow_up_message in clob default null,
     p_files             in uc_ai_message_api.t_files default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 

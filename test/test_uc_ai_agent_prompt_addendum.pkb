@@ -8,6 +8,8 @@ create or replace package body test_uc_ai_agent_prompt_addendum as
   gc_tool_prof    constant varchar2(50 char) := 'TEST_PADD_TOOL_PROF';
   gc_orch_prof    constant varchar2(50 char) := 'TEST_PADD_ORCH_PROF';
   gc_agent        constant varchar2(50 char) := 'TEST_PADD_AGENT';
+  gc_cfg_prof     constant varchar2(50 char) := 'TEST_PADD_CFG_PROF';
+  gc_cfg_agent    constant varchar2(50 char) := 'TEST_PADD_CFG_AGENT';
   gc_tool_agent   constant varchar2(50 char) := 'TEST_PADD_TOOL_AGENT';
   gc_orch_agent   constant varchar2(50 char) := 'TEST_PADD_ORCH_AGENT';
   gc_flow_agent   constant varchar2(50 char) := 'TEST_PADD_FLOW_AGENT';
@@ -18,6 +20,13 @@ create or replace package body test_uc_ai_agent_prompt_addendum as
   -- Named on every profile so no provider asks uc_ai_get_key for a key. The mock
   -- records the name; nothing resolves it.
   gc_credential   constant varchar2(50 char) := 'PADD_TEST_CREDENTIAL';
+
+  gc_override_schema constant varchar2(500 char) := '{
+    "type": "object",
+    "properties": { "answer": { "type": "string" } },
+    "required": ["answer"],
+    "additionalProperties": false
+  }';
 
   gc_system       constant varchar2(100 char) := 'You are a test assistant.';
   gc_addendum     constant varchar2(200 char) := 'WIDGET PROTOCOL: answer with one word.';
@@ -60,6 +69,29 @@ create or replace package body test_uc_ai_agent_prompt_addendum as
     );
     ut.expect(l_id, p_code || ' created').to_be_not_null();
   end create_profile;
+
+
+  -- A profile whose model config carries markers the request body shows
+  -- (g_extra_body is merged into the request): a scalar, a nested object, an array.
+  procedure create_cfg_profile
+  as
+    l_config json_object_t := json_object_t(profile_config(false));
+    l_id     number;
+  begin
+    l_config.put('g_extra_body', json_object_t(
+      '{"padd_a":1,"padd_b":{"x":1,"y":2},"padd_arr":[1,2]}'));
+    l_id := uc_ai_prompt_profiles_api.create_prompt_profile(
+      p_code                   => gc_cfg_prof,
+      p_description            => 'Override test profile',
+      p_system_prompt_template => gc_system,
+      p_user_prompt_template   => 'hello',
+      p_provider               => uc_ai.c_provider_openai,
+      p_model                  => 'gpt-4o-mini',
+      p_model_config_json      => l_config.to_clob,
+      p_status                 => uc_ai_prompt_profiles_api.c_status_active
+    );
+    ut.expect(l_id, gc_cfg_prof || ' created').to_be_not_null();
+  end create_cfg_profile;
 
 
   procedure create_profile_agent(
@@ -244,6 +276,8 @@ create or replace package body test_uc_ai_agent_prompt_addendum as
     create_profile(gc_prof_code);
     create_profile(gc_tool_prof, p_with_tools => true);
     create_profile(gc_orch_prof);
+    create_cfg_profile;
+    create_profile_agent(gc_cfg_agent, gc_cfg_prof);
     create_profile_agent(gc_agent, gc_prof_code);
     create_profile_agent(gc_tool_agent, gc_tool_prof);
     create_profile_agent(gc_mem_agent, gc_prof_code);
@@ -557,6 +591,286 @@ create or replace package body test_uc_ai_agent_prompt_addendum as
 
   -- ==========================================================================
   -- Schema
+  -- ==========================================================================
+  -- p_response_schema
+  -- ==========================================================================
+
+  -- The profile names gc_credential in its model_config_json. An override of the
+  -- config replaces that JSON, so a schema built into a fresh override would drop
+  -- the credential: the request would then reach the mock under another name.
+  function schema_run(
+    p_session_id in varchar2 default null,
+    p_follow_up  in clob     default null
+  ) return json_object_t
+  as
+  begin
+    return uc_ai_agents_api.execute_agent(
+      p_agent_code        => gc_agent,
+      p_session_id        => p_session_id,
+      p_follow_up_message => p_follow_up,
+      p_response_schema   => json_object_t('{
+        "type": "object",
+        "properties": { "answer": { "type": "string" } },
+        "required": ["answer"],
+        "additionalProperties": false
+      }')
+    );
+  end schema_run;
+
+
+  procedure schema_keeps_profile_config_first_turn
+  as
+    l_result json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('{\"answer\":\"ok\"}'));
+
+    l_result := schema_run;
+
+    ut.expect(l_result.get_string('status')).to_equal('completed');
+    ut.expect(l_result.get_object('final_message').get_string('answer'), 'parsed answer').to_equal('ok');
+    ut.expect(uc_ai_test_http_mock.request_count, 'requests made').to_equal(1);
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential of the profile').to_equal(gc_credential);
+    ut.expect(uc_ai_test_http_mock.request_json(1).has('response_format'), 'schema sent').to_be_true();
+  end schema_keeps_profile_config_first_turn;
+
+
+  procedure schema_keeps_profile_config_follow_up
+  as
+    l_result json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('{\"answer\":\"one\"}'));
+    uc_ai_test_http_mock.enqueue(text_response('{\"answer\":\"two\"}'));
+
+    l_result := schema_run;
+    l_result := schema_run(
+      p_session_id => l_result.get_string('session_id'),
+      p_follow_up  => 'and again'
+    );
+
+    ut.expect(l_result.get_object('final_message').get_string('answer'), 'parsed answer').to_equal('two');
+    ut.expect(uc_ai_test_http_mock.request_count, 'requests made').to_equal(2);
+    ut.expect(uc_ai_test_http_mock.request(2).credential, 'credential of the profile on turn 2').to_equal(gc_credential);
+    ut.expect(uc_ai_test_http_mock.request_json(2).has('response_format'), 'schema sent on turn 2').to_be_true();
+  end schema_keeps_profile_config_follow_up;
+
+
+  -- ==========================================================================
+  -- p_provider_override, p_model_override, p_config_override
+  -- ==========================================================================
+
+  procedure model_override_reaches_request
+  as
+    l_result json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('ok'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code     => gc_agent,
+      p_model_override => 'gpt-4.1-mini'
+    );
+
+    ut.expect(l_result.get_string('status')).to_equal('completed');
+    ut.expect(uc_ai_test_http_mock.request_json(1).get_string('model'), 'model in the request').to_equal('gpt-4.1-mini');
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential of the profile').to_equal(gc_credential);
+  end model_override_reaches_request;
+
+
+  procedure config_override_merges_profile_config
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('ok'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code      => gc_cfg_agent,
+      p_config_override => json_object_t('{"g_extra_body":{"padd_a":5}}')
+    );
+    l_body := uc_ai_test_http_mock.request_json(1);
+
+    ut.expect(l_result.get_string('status')).to_equal('completed');
+    ut.expect(l_body.get_number('padd_a'), 'overridden key').to_equal(5);
+    -- not named by the override: g_extra_body.padd_b / padd_arr and the root credential
+    ut.expect(l_body.has('padd_b'), 'profile key padd_b survives').to_be_true();
+    ut.expect(l_body.has('padd_arr'), 'profile key padd_arr survives').to_be_true();
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'profile credential survives').to_equal(gc_credential);
+  end config_override_merges_profile_config;
+
+
+  procedure config_override_merges_nested_objects
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+    l_arr    json_array_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('ok'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code      => gc_cfg_agent,
+      p_config_override => json_object_t(
+        '{"g_extra_body":{"padd_b":{"y":9,"z":3},"padd_arr":[7],"padd_c":"new"}}')
+    );
+    l_body := uc_ai_test_http_mock.request_json(1);
+    l_arr  := l_body.get_array('padd_arr');
+
+    ut.expect(l_body.get_number('padd_a'), 'untouched scalar').to_equal(1);
+    ut.expect(l_body.get_object('padd_b').get_number('x'), 'nested key not in the override').to_equal(1);
+    ut.expect(l_body.get_object('padd_b').get_number('y'), 'nested key replaced').to_equal(9);
+    ut.expect(l_body.get_object('padd_b').get_number('z'), 'nested key added').to_equal(3);
+    ut.expect(l_arr.get_size, 'array replaced, not merged').to_equal(1);
+    ut.expect(l_arr.get_number(0), 'array element').to_equal(7);
+    ut.expect(l_body.get_string('padd_c'), 'new key').to_equal('new');
+  end config_override_merges_nested_objects;
+
+
+  procedure override_keeps_response_schema
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('{\"answer\":\"ok\"}'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code      => gc_cfg_agent,
+      p_response_schema => json_object_t(gc_override_schema),
+      p_model_override  => 'gpt-4.1-mini',
+      p_config_override => json_object_t('{"g_extra_body":{"padd_a":5}}')
+    );
+    l_body := uc_ai_test_http_mock.request_json(1);
+
+    ut.expect(l_result.get_object('final_message').get_string('answer'), 'parsed answer').to_equal('ok');
+    ut.expect(l_body.has('response_format'), 'schema sent').to_be_true();
+    ut.expect(l_body.get_string('model'), 'model override').to_equal('gpt-4.1-mini');
+    ut.expect(l_body.get_number('padd_a'), 'config override').to_equal(5);
+    ut.expect(l_body.has('padd_b'), 'profile config survives').to_be_true();
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'profile credential survives').to_equal(gc_credential);
+  end override_keeps_response_schema;
+
+
+  procedure orchestrator_honours_overrides
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('ok'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code      => gc_orch_agent,
+      p_model_override  => 'gpt-4.1-mini',
+      p_config_override => json_object_t('{"g_extra_body":{"padd_a":5}}')
+    );
+    l_body := uc_ai_test_http_mock.request_json(1);
+
+    ut.expect(l_result.get_string('status')).to_equal('completed');
+    ut.expect(l_body.get_string('model'), 'model override').to_equal('gpt-4.1-mini');
+    ut.expect(l_body.get_number('padd_a'), 'config override').to_equal(5);
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'profile credential survives').to_equal(gc_credential);
+    ut.expect(l_body.has('tools'), 'delegate tools still offered').to_be_true();
+  end orchestrator_honours_overrides;
+
+
+  procedure workflow_rejects_overrides
+  as
+    c_cases  constant pls_integer := 3; -- provider, model, config
+    l_before number;
+    l_after  number;
+    l_result json_object_t;
+  begin
+    select count(*) into l_before from uc_ai_agent_executions e
+      join uc_ai_agents a on a.id = e.agent_id where a.code = gc_flow_agent;
+
+    <<case_loop>>
+    for i in 1 .. c_cases loop
+      begin
+        l_result := uc_ai_agents_api.execute_agent(
+          p_agent_code        => gc_flow_agent,
+          p_provider_override => case i when 1 then uc_ai.c_provider_openai end,
+          p_model_override    => case i when 2 then 'gpt-4.1-mini' end,
+          p_config_override   => case i when 3 then json_object_t('{"g_enable_tools":false}') end
+        );
+        ut.fail('expected ORA-20503, case ' || i);
+      exception
+        when others then
+          ut.expect(sqlcode, 'error code, case ' || i).to_equal(uc_ai_error.c_err_invalid_config);
+          ut.expect(sqlerrm, 'error message, case ' || i).to_be_like('%override%profile or orchestrator agents%workflow%');
+      end;
+    end loop case_loop;
+
+    select count(*) into l_after from uc_ai_agent_executions e
+      join uc_ai_agents a on a.id = e.agent_id where a.code = gc_flow_agent;
+    ut.expect(l_after, 'executions created by the rejected calls').to_equal(l_before);
+  end workflow_rejects_overrides;
+
+
+  procedure follow_up_honours_overrides
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('one'));
+    uc_ai_test_http_mock.enqueue(text_response('two'));
+
+    l_result := uc_ai_agents_api.execute_agent(p_agent_code => gc_cfg_agent);
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code        => gc_cfg_agent,
+      p_session_id        => l_result.get_string('session_id'),
+      p_follow_up_message => 'and again',
+      p_model_override    => 'gpt-4.1-mini',
+      p_config_override   => json_object_t('{"g_extra_body":{"padd_a":5}}')
+    );
+    l_body := uc_ai_test_http_mock.request_json(2);
+
+    ut.expect(uc_ai_test_http_mock.request_json(1).get_string('model'), 'model of turn 1').to_equal('gpt-4o-mini');
+    ut.expect(uc_ai_test_http_mock.request_json(1).get_number('padd_a'), 'padd_a of turn 1').to_equal(1);
+    ut.expect(l_body.get_string('model'), 'model of turn 2').to_equal('gpt-4.1-mini');
+    ut.expect(l_body.get_number('padd_a'), 'overridden key of turn 2').to_equal(5);
+    ut.expect(l_body.has('padd_b'), 'profile key survives on turn 2').to_be_true();
+    ut.expect(uc_ai_test_http_mock.request(2).credential, 'profile credential survives on turn 2').to_equal(gc_credential);
+  end follow_up_honours_overrides;
+
+
+  procedure override_applies_to_one_run
+  as
+    l_result json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(text_response('one'));
+    uc_ai_test_http_mock.enqueue(text_response('two'));
+
+    l_result := uc_ai_agents_api.execute_agent(
+      p_agent_code      => gc_cfg_agent,
+      p_model_override  => 'gpt-4.1-mini',
+      p_config_override => json_object_t('{"g_extra_body":{"padd_a":5}}')
+    );
+    l_result := uc_ai_agents_api.execute_agent(p_agent_code => gc_cfg_agent);
+
+    ut.expect(uc_ai_test_http_mock.request_json(2).get_string('model'), 'model of the next run').to_equal('gpt-4o-mini');
+    ut.expect(uc_ai_test_http_mock.request_json(2).get_number('padd_a'), 'padd_a of the next run').to_equal(1);
+  end override_applies_to_one_run;
+
+
+  procedure merge_json_objects_contract
+  as
+    l_base   json_object_t := json_object_t('{"a":1,"o":{"x":1,"p":{"q":1}},"arr":[1,2],"s":"keep"}');
+    l_over   json_object_t := json_object_t('{"a":2,"o":{"y":2,"p":{"r":2}},"arr":[9],"n":null}');
+    l_result json_object_t;
+  begin
+    l_result := uc_ai_prompt_profiles_api.merge_json_objects(l_base, l_over);
+
+    ut.expect(l_result.get_number('a'), 'scalar replaced').to_equal(2);
+    ut.expect(l_result.get_string('s'), 'base only key').to_equal('keep');
+    ut.expect(l_result.get_object('o').get_number('x'), 'nested base key').to_equal(1);
+    ut.expect(l_result.get_object('o').get_number('y'), 'nested override key').to_equal(2);
+    ut.expect(l_result.get_object('o').get_object('p').get_number('q'), 'deep base key').to_equal(1);
+    ut.expect(l_result.get_object('o').get_object('p').get_number('r'), 'deep override key').to_equal(2);
+    ut.expect(l_result.get_array('arr').get_size, 'array replaced').to_equal(1);
+    ut.expect(l_result.has('n'), 'null kept').to_be_true();
+    ut.expect(l_base.to_string, 'base unchanged').to_equal('{"a":1,"o":{"x":1,"p":{"q":1}},"arr":[1,2],"s":"keep"}');
+    ut.expect(l_over.to_string, 'override unchanged').to_equal('{"a":2,"o":{"y":2,"p":{"r":2}},"arr":[9],"n":null}');
+    ut.expect(uc_ai_prompt_profiles_api.merge_json_objects(null, l_over).to_string, 'null base').to_equal(l_over.to_string);
+    ut.expect(uc_ai_prompt_profiles_api.merge_json_objects(l_base, null).to_string, 'null override').to_equal(l_base.to_string);
+  end merge_json_objects_contract;
+
+
   -- ==========================================================================
 
   procedure tool_call_id_column_contract

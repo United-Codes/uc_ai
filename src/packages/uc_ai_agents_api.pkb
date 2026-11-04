@@ -2681,7 +2681,10 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t
   as
     l_scope          uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -2756,6 +2759,18 @@ create or replace package body uc_ai_agents_api as
         p_error_code => uc_ai_error.c_err_invalid_config
       , p_scope      => l_scope
       , p0           => 'prompt_addendum'
+      , p1           => 'can only be used with profile or orchestrator agents, not ' || l_agent.agent_type
+      );
+    end if;
+
+    -- Validate provider/model/config overrides: only agents that run through a
+    -- prompt profile have a provider, model and model config to override
+    if (p_provider_override is not null or p_model_override is not null or p_config_override is not null)
+       and l_agent.agent_type not in (c_type_profile, c_type_orchestrator) then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'provider_override/model_override/config_override'
       , p1           => 'can only be used with profile or orchestrator agents, not ' || l_agent.agent_type
       );
     end if;
@@ -2885,13 +2900,13 @@ create or replace package body uc_ai_agents_api as
       -- Execute based on agent type (delegating to sub-package)
       case l_agent.agent_type
         when c_type_profile then
-          l_result := uc_ai_agent_exec_api.execute_profile_agent(l_agent, p_input_parameters, l_exec_id, p_response_schema, p_follow_up_message, l_session_id, p_files, p_extra_tool_tag, l_run_context, p_prompt_addendum);
+          l_result := uc_ai_agent_exec_api.execute_profile_agent(l_agent, p_input_parameters, l_exec_id, p_response_schema, p_follow_up_message, l_session_id, p_files, p_extra_tool_tag, l_run_context, p_prompt_addendum, p_provider_override, p_model_override, p_config_override);
 
         when c_type_workflow then
           l_result := uc_ai_agent_exec_api.execute_workflow_agent(l_agent, p_input_parameters, l_session_id, l_exec_id);
 
         when c_type_orchestrator then
-          l_result := uc_ai_agent_exec_api.execute_orchestrator_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message, p_files, l_run_context, p_prompt_addendum);
+          l_result := uc_ai_agent_exec_api.execute_orchestrator_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message, p_files, l_run_context, p_prompt_addendum, p_provider_override, p_model_override, p_config_override);
 
         when c_type_handoff then
           l_result := uc_ai_agent_exec_api.execute_handoff_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message);
@@ -3033,7 +3048,10 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -3052,7 +3070,10 @@ create or replace package body uc_ai_agents_api as
       p_files             => p_files,
       p_extra_tool_tag    => p_extra_tool_tag,
       p_run_context       => p_run_context,
-      p_prompt_addendum   => p_prompt_addendum
+      p_prompt_addendum   => p_prompt_addendum,
+      p_provider_override => p_provider_override,
+      p_model_override    => p_model_override,
+      p_config_override   => p_config_override
     );
   exception
     when others then

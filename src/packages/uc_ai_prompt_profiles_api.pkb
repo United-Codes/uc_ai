@@ -1227,12 +1227,70 @@ create or replace package body uc_ai_prompt_profiles_api as
   end execute_profile;
 
   /*
+   * Deep-merges two JSON objects (see spec)
+   */
+  function merge_json_objects(
+    p_base     in json_object_t,
+    p_override in json_object_t
+  ) return json_object_t
+  as
+    l_result json_object_t;
+    l_keys   json_key_list;
+    l_key    varchar2(32767 char);
+    l_value  json_element_t;
+  begin
+    if p_base is null then
+      l_result := json_object_t();
+    else
+      l_result := treat(p_base.clone as json_object_t);
+    end if;
+
+    if p_override is null then
+      return l_result;
+    end if;
+
+    l_keys := p_override.get_keys;
+    <<key_loop>>
+    for i in 1 .. l_keys.count loop
+      l_key := l_keys(i);
+      if l_result.has(l_key)
+         and l_result.get(l_key) is not null
+         and l_result.get(l_key).is_object
+         and p_override.get(l_key) is not null
+         and p_override.get(l_key).is_object
+      then
+        l_result.put(
+          l_key,
+          merge_json_objects(
+            treat(l_result.get(l_key) as json_object_t),
+            treat(p_override.get(l_key) as json_object_t)
+          )
+        );
+      else
+        l_value := p_override.get(l_key);
+        if l_value is not null and l_value.is_object then
+          l_result.put(l_key, treat(l_value as json_object_t).clone);
+        elsif l_value is not null and l_value.is_array then
+          l_result.put(l_key, treat(l_value as json_array_t).clone);
+        else
+          l_result.put(l_key, l_value);
+        end if;
+      end if;
+    end loop key_loop;
+
+    return l_result;
+  end merge_json_objects;
+
+
+  /*
    * Prepares a profile's context for conversation continuation
    */
   procedure prepare_profile_context(
     p_code              in uc_ai_prompt_profiles.code%type,
     p_version           in uc_ai_prompt_profiles.version%type default null,
     p_config_override   in json_object_t default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
     po_provider         out uc_ai_prompt_profiles.provider%type,
     po_model            out uc_ai_prompt_profiles.model%type,
     po_response_schema  out json_object_t
@@ -1246,8 +1304,8 @@ create or replace package body uc_ai_prompt_profiles_api as
     l_profile := get_prompt_profile(p_code, p_version);
 
     -- Determine final provider and model
-    po_provider := l_profile.provider;
-    po_model    := l_profile.model;
+    po_provider := coalesce(p_provider_override, l_profile.provider);
+    po_model    := coalesce(p_model_override, l_profile.model);
 
     -- Determine final config
     if p_config_override is not null then
