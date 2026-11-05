@@ -23,7 +23,8 @@
  * model and nothing issues a refund.
  */
 
-import type { Rect } from "./camera";
+import { boundsOf, type Rect } from "./camera";
+import type { Route } from "./geometry";
 
 export type { Rect };
 
@@ -71,6 +72,13 @@ export interface StoryNode extends Rect {
    */
   compactH?: number;
   /**
+   * For an agent: the top of its compact card. The open card starts at `y`.
+   * The two differ for the Policy agent, whose open card rises into the room
+   * the Billing agent leaves when it closes. That keeps the open Policy card
+   * close enough to the model to frame both at the working zoom.
+   */
+  compactY?: number;
+  /**
    * Height before the node's own content grows it. The conversation reserves
    * room for the answer only in the scene that has one, rather than standing
    * two thirds empty for the other seven.
@@ -80,8 +88,20 @@ export interface StoryNode extends Rect {
 
 /* ---------------------------------------------------------------- timing */
 
-/** How long the camera takes to reach a new scene. */
+/** How long the camera takes to reach a new shot. Matches `.af-canvas`. */
 export const CAMERA_MS = 800;
+/**
+ * How long the outgoing scene takes to fold its detail away before the camera
+ * moves. Nothing changes size while the camera is moving.
+ */
+export const LEAVE_MS = 400;
+/**
+ * How long an arriving card takes to open, after the camera has arrived and
+ * before anything happens on it. Matches the height transition in the CSS.
+ */
+export const ARRIVE_MS = 400;
+/** Height of a tool row that the model has not opened. */
+export const TOOL_ROW_H = 38;
 /** How long a chip takes to travel its wire. */
 export const TRAVEL_MS = 700;
 /** How long a chip rests on its landing point, then how long it fades. */
@@ -141,13 +161,22 @@ const ANSWER = {
 /* ----------------------------------------------------------------- canvas */
 
 /*
- * Canvas units, 1600 x 900. Only the model sits outside the database
+ * Canvas units, 1660 x 800. Only the model sits outside the database
  * boundary: requests go out to it and decisions come back.
+ *
+ * The model is a wide bar along the top, so each agent's wire to it is a
+ * short vertical line that crosses no other card. The Policy agent sits below
+ * the Billing agent, so its wire climbs the gap between the agents and the
+ * tables instead of running behind the Billing card.
+ *
+ * Every scene fits one camera width (see `workWidth` in camera.ts), so the
+ * camera pans between three positions and never zooms while the story runs.
  *
  * An agent card carries `compactH`. Its full `h` is the open card, tall enough
  * for its tool rows, the tool the model opens, and the line the model leaves
- * behind. The chosen tool is placed last, so opening it grows into the card's
- * own padding instead of pushing the other rows down.
+ * behind. Until the model opens the tool, the card is shorter by the SQL, so
+ * it never stands half empty. The chosen tool is placed last, so opening it
+ * grows the card downward without moving the other rows.
  */
 export const NODES: StoryNode[] = [
   {
@@ -156,7 +185,7 @@ export const NODES: StoryNode[] = [
     x: 30,
     y: 138,
     w: 1610,
-    h: 745,
+    h: 640,
     title: "Your Oracle Database",
     subtitle: "UC AI",
     tone: "neutral",
@@ -165,7 +194,7 @@ export const NODES: StoryNode[] = [
   {
     id: "you",
     kind: "user",
-    x: 70,
+    x: 60,
     y: 200,
     w: 250,
     h: 450,
@@ -178,7 +207,7 @@ export const NODES: StoryNode[] = [
   {
     id: "orch",
     kind: "orchestrator",
-    x: 380,
+    x: 350,
     y: 200,
     w: 300,
     h: 220,
@@ -190,10 +219,11 @@ export const NODES: StoryNode[] = [
   {
     id: "billing",
     kind: "agent",
-    x: 720,
-    y: 160,
+    x: 760,
+    y: 170,
     w: 470,
     h: 336,
+    compactY: 170,
     compactH: 110,
     title: "Billing agent",
     tone: "billing",
@@ -202,8 +232,8 @@ export const NODES: StoryNode[] = [
   {
     id: "get_invoice",
     kind: "tool",
-    x: 742,
-    y: 256,
+    x: 782,
+    y: 266,
     w: 426,
     h: 38,
     title: "get_invoice",
@@ -215,8 +245,8 @@ export const NODES: StoryNode[] = [
   {
     id: "issue_refund",
     kind: "tool",
-    x: 742,
-    y: 300,
+    x: 782,
+    y: 310,
     w: 426,
     h: 38,
     title: "issue_refund",
@@ -228,8 +258,8 @@ export const NODES: StoryNode[] = [
   {
     id: "get_payments",
     kind: "tool",
-    x: 742,
-    y: 344,
+    x: 782,
+    y: 354,
     w: 426,
     h: 104,
     title: "get_payments",
@@ -245,9 +275,9 @@ export const NODES: StoryNode[] = [
   {
     id: "payments",
     kind: "table",
-    x: 1230,
-    y: 160,
-    w: 380,
+    x: 1265,
+    y: 170,
+    w: 360,
     h: 268,
     title: "PAYMENTS",
     tone: "billing",
@@ -259,10 +289,11 @@ export const NODES: StoryNode[] = [
   {
     id: "policy",
     kind: "agent",
-    x: 720,
-    y: 500,
+    x: 760,
+    y: 338,
     w: 470,
     h: 292,
+    compactY: 520,
     compactH: 110,
     title: "Policy agent",
     tone: "policy",
@@ -271,8 +302,8 @@ export const NODES: StoryNode[] = [
   {
     id: "get_customer_tier",
     kind: "tool",
-    x: 742,
-    y: 596,
+    x: 782,
+    y: 434,
     w: 426,
     h: 38,
     title: "get_customer_tier",
@@ -284,8 +315,8 @@ export const NODES: StoryNode[] = [
   {
     id: "find_policy",
     kind: "tool",
-    x: 742,
-    y: 640,
+    x: 782,
+    y: 478,
     w: 426,
     h: 104,
     title: "find_policy",
@@ -301,9 +332,9 @@ export const NODES: StoryNode[] = [
   {
     id: "policies",
     kind: "table",
-    x: 1230,
-    y: 500,
-    w: 380,
+    x: 1265,
+    y: 364,
+    w: 360,
     h: 240,
     title: "REFUND_POLICIES",
     tone: "policy",
@@ -315,9 +346,9 @@ export const NODES: StoryNode[] = [
   {
     id: "model",
     kind: "model",
-    x: 340,
+    x: 520,
     y: 16,
-    w: 460,
+    w: 740,
     h: 110,
     title: "AI model",
     tone: "accent",
@@ -326,10 +357,10 @@ export const NODES: StoryNode[] = [
   {
     id: "summary",
     kind: "summary",
-    x: 70,
-    y: 800,
-    w: 1500,
-    h: 70,
+    x: 60,
+    y: 694,
+    w: 1550,
+    h: 64,
     title: "Session",
     tone: "neutral",
     reveal: 6,
@@ -349,6 +380,8 @@ export const ALWAYS_LIT = new Set(["db"]);
 export interface Wire {
   from: string;
   to: string;
+  /** How the wire runs, when the default curve between facing edges is wrong. */
+  route?: Route;
 }
 
 /*
@@ -359,11 +392,16 @@ export interface Wire {
  */
 export const WIRES: Wire[] = [
   { from: "you", to: "orch" },
-  { from: "orch", to: "model" },
+  /*
+   * Right of the boundary label even in the far view, where the label is
+   * larger and would otherwise cover the wire where it leaves the database.
+   */
+  { from: "orch", to: "model", route: { x: 625 } },
   { from: "orch", to: "billing" },
   { from: "orch", to: "policy" },
-  { from: "billing", to: "model" },
-  { from: "policy", to: "model" },
+  { from: "billing", to: "model", route: { x: 995 } },
+  /* Up the gap between the agents and the tables, past the Billing card. */
+  { from: "policy", to: "model", route: { x: 1248, climb: true } },
   { from: "get_payments", to: "payments" },
   { from: "find_policy", to: "policies" },
 ];
@@ -448,7 +486,12 @@ export function otherProvider(current: number): number {
 
 /* -------------------------------------------------------------- moments */
 
-/** A point in the run: a scene, and milliseconds after its camera arrives. */
+/**
+ * A point in the run: a scene, and milliseconds after its entry ends. The
+ * entry is the outgoing detail folding away, the camera moving and the
+ * arriving card opening (see `ENTRIES`), so `at: 0` is the first moment the
+ * scene's own story can move.
+ */
 export interface Moment {
   scene: number;
   at: number;
@@ -457,8 +500,9 @@ export interface Moment {
 /**
  * Whether the run has passed a moment.
  *
- * @param motion milliseconds since the scene's camera arrived. A scene reached
- *   by hand passes `Infinity`, so every end state is exact.
+ * @param motion milliseconds since the scene's entry ended, negative during
+ *   the entry. A scene reached by hand passes `Infinity`, so every end state
+ *   is exact.
  */
 export function reached(moment: Moment, index: number, motion: number): boolean {
   if (index !== moment.scene) {
@@ -498,8 +542,8 @@ export const MOMENTS = {
   tick2: { scene: S_POLICY, at: POLICY.report + TRAVEL_MS },
   /** The answer bubble, and the conversation card growing to hold it. */
   answer: { scene: S_ANSWER, at: ANSWER.hand + TRAVEL_MS },
-  /** The session strip, once the camera has pulled back out. */
-  summary: { scene: S_ANSWER, at: ANSWER.pullOut + CAMERA_MS },
+  /** The session strip, once the camera has pulled back out and the cards have folded. */
+  summary: { scene: S_ANSWER, at: ANSWER.pullOut + CAMERA_MS + ARRIVE_MS },
 } satisfies Record<string, Moment>;
 
 /* ------------------------------------------------------------- the scenes */
@@ -545,28 +589,61 @@ export interface Beat {
   yields?: string;
 }
 
+/**
+ * What the camera shows from a moment in a scene. Fields left out carry over
+ * from the shot before, so a shot can change only what is lit.
+ */
+export interface Shot {
+  /** Milliseconds into the scene. The first shot has `at: 0`. */
+  at: number;
+  /**
+   * Nodes to frame. An empty list frames the whole canvas. Every non-empty
+   * frame is shown at the same zoom, so a new frame is a pan and never a zoom.
+   */
+  frame?: string[];
+  /**
+   * Frame for a narrow viewport. The working zoom leaves the labels too small
+   * on a phone, so a phone follows the focus one card at a time and lets a
+   * token arrive from off frame.
+   */
+  narrow?: string[];
+  /** Nodes drawn at full strength. Every other node is dimmed. */
+  lit?: string[];
+}
+
+/** A shot with every field filled in, and where it sits in the run. */
+export interface ResolvedShot {
+  at: number;
+  frame: string[];
+  narrow: string[];
+  lit: string[];
+  /** The scene the shot belongs to, which decides the card heights it frames. */
+  index: number;
+  /** Equal for two shots the camera frames identically. */
+  key: string;
+  /** True when the camera has to move to reach this shot. */
+  moves: boolean;
+}
+
 export interface Scene {
   id: string;
   title: string;
+  /** The scene's caption, and its line in the transcript. */
   caption: string;
   /** Set when the caption is a message rather than narration. */
   quote?: boolean;
-  /** Nodes to frame. An empty list frames the whole canvas. */
-  frame: string[];
   /**
-   * Frame for a narrow viewport. Two nodes half the canvas apart cap the zoom
-   * at about 0.5 on a phone, which leaves the labels too small, so a phone
-   * follows the focus one card at a time and lets a chip arrive from off frame.
+   * Shown until `captionAt`, when the caption describes something that has not
+   * happened yet. The answer is the case: it is the caption once it reaches
+   * the user, and not while the orchestrator is still writing it.
    */
-  frameNarrow?: string[];
-  framePadding?: number;
-  /** A second camera target inside the same scene. */
-  frameThen?: string[];
-  frameThenAt?: number;
-  /** Caption to show once the second camera target is reached. */
+  lead?: string;
+  captionAt?: number;
+  /** A closing line that replaces the caption from `captionThenAt`. */
   captionThen?: string;
-  /** Nodes drawn at full strength. Every other node is dimmed. */
-  lit: string[];
+  captionThenAt?: number;
+  /** What the camera shows, in order. */
+  shots: Shot[];
   /**
    * The agent whose card is open in this scene. Its tool rows and its table
    * exist only here; every other agent stays a titled box.
@@ -582,19 +659,29 @@ export interface Scene {
   hold: number;
 }
 
+/*
+ * The four places the camera goes. Each is framed at the same zoom, so moving
+ * between them is a pan. The orchestrator shot holds both specialists, so a
+ * task handed to one and a result coming back are always in frame.
+ */
+const USER_SHOT = ["you", "orch"];
+const ORCH_SHOT = ["orch", "model", "billing", "policy"];
+const BILLING_SHOT = ["model", "billing", "payments"];
+const POLICY_SHOT = ["model", "policy", "policies"];
+
+const EVERYONE = ["you", "orch", "billing", "policy", "model"];
+
 export const SCENES: Scene[] = [
   {
     id: "system",
     title: "The system",
     caption: "Everything here runs in your Oracle database. Except the model.",
-    frame: [],
-    lit: ["you", "orch", "billing", "policy", "model"],
+    shots: [{ at: 0, frame: [], narrow: [], lit: EVERYONE }],
     transfers: [],
     beats: [],
     /*
-     * Shorter than it looks. The reveal here runs from the scene's own start
-     * rather than from the camera arriving, so this hold begins about 800ms
-     * earlier than the same number would in any other scene.
+     * Shorter than it looks. The reveal here runs from the scene's own start,
+     * since this scene has no entry, so the hold begins as the last card lands.
      */
     hold: 1700,
   },
@@ -603,10 +690,7 @@ export const SCENES: Scene[] = [
     title: "The request",
     caption: PROMPT,
     quote: true,
-    frame: ["you", "orch"],
-    framePadding: 30,
-    frameNarrow: ["orch"],
-    lit: ["you", "orch"],
+    shots: [{ at: 0, frame: USER_SHOT, narrow: ["orch"], lit: ["you", "orch"] }],
     transfers: [
       {
         from: "you",
@@ -617,15 +701,17 @@ export const SCENES: Scene[] = [
       },
     ],
     beats: [],
-    hold: 1200,
+    hold: 1000,
   },
   {
     id: "orch1",
     title: "The orchestrator thinks",
     caption: "The orchestrator asks the model what to do first.",
-    frame: ["orch", "model"],
-    frameNarrow: ["model"],
-    lit: ["orch", "model"],
+    shots: [
+      { at: 0, frame: ORCH_SHOT, narrow: ["orch"], lit: ["orch", "model"] },
+      /* Billing lights as its task leaves, so the task lands on a lit card. */
+      { at: ORCH1.hand, lit: ["orch", "model", "billing"] },
+    ],
     beats: [
       {
         agent: "orch",
@@ -643,27 +729,45 @@ export const SCENES: Scene[] = [
         at: ORCH1.hand,
       },
     ],
-    hold: 800,
+    hold: 600,
   },
   {
     id: "choose",
     title: "Choose a tool",
     caption: "The model does not run code. It picks one of your functions.",
-    frame: ["billing", "model"],
-    frameNarrow: ["billing"],
-    lit: ["billing", "model", "get_payments", "get_invoice", "issue_refund"],
+    shots: [
+      {
+        at: 0,
+        frame: BILLING_SHOT,
+        narrow: ["billing"],
+        lit: ["billing", "model", "get_payments", "get_invoice", "issue_refund"],
+      },
+    ],
     detail: "billing",
     beats: [{ agent: "billing", at: 0, given: "the task" }],
     transfers: [],
-    hold: 3500,
+    /* Long enough to read the SQL the model just opened. */
+    hold: 2000,
   },
   {
     id: "run",
     title: "Your function runs",
     caption: "UC AI runs get_payments. Your SQL, your table, your rows.",
-    frame: ["billing", "payments"],
-    frameNarrow: ["payments"],
-    lit: ["billing", "get_payments", "payments"],
+    shots: [
+      {
+        at: 0,
+        frame: BILLING_SHOT,
+        narrow: ["payments"],
+        lit: ["billing", "get_payments", "payments", "model"],
+      },
+      /* The camera follows the result back to the orchestrator. */
+      {
+        at: RUN.report,
+        frame: ORCH_SHOT,
+        narrow: ["orch"],
+        lit: ["billing", "get_payments", "orch"],
+      },
+    ],
     detail: "billing",
     transfers: [
       {
@@ -696,15 +800,16 @@ export const SCENES: Scene[] = [
         yields: "2 × €49 · a duplicate",
       },
     ],
-    hold: 1200,
+    hold: 500,
   },
   {
     id: "orch2",
     title: "The orchestrator thinks again",
     caption: "The orchestrator asks the model what is next.",
-    frame: ["orch", "model"],
-    frameNarrow: ["model"],
-    lit: ["orch", "model"],
+    shots: [
+      { at: 0, frame: ORCH_SHOT, narrow: ["orch"], lit: ["orch", "model"] },
+      { at: ORCH2.hand, lit: ["orch", "model", "policy"] },
+    ],
     beats: [
       {
         agent: "orch",
@@ -722,15 +827,28 @@ export const SCENES: Scene[] = [
         at: ORCH2.hand,
       },
     ],
-    hold: 800,
+    hold: 600,
   },
   {
     id: "policy",
     title: "The second specialist",
     caption: "The Policy agent does the same with find_policy.",
-    frame: ["policy", "policies"],
-    frameNarrow: ["policies"],
-    lit: ["policy", "find_policy", "get_customer_tier", "policies", "model"],
+    shots: [
+      {
+        at: 0,
+        frame: POLICY_SHOT,
+        narrow: ["policy"],
+        lit: ["policy", "find_policy", "get_customer_tier", "policies", "model"],
+      },
+      { at: POLICY.query, narrow: ["policies"] },
+      { at: POLICY.beat2, narrow: ["policy"] },
+      {
+        at: POLICY.report,
+        frame: ORCH_SHOT,
+        narrow: ["orch"],
+        lit: ["policy", "find_policy", "orch"],
+      },
+    ],
     detail: "policy",
     beats: [
       { agent: "policy", at: POLICY.beat1, given: "the task" },
@@ -764,20 +882,26 @@ export const SCENES: Scene[] = [
         at: POLICY.report,
       },
     ],
-    hold: 1500,
+    hold: 500,
   },
   {
     id: "answer",
     title: "The answer",
     caption: FINAL_ANSWER,
     quote: true,
-    frame: ["you", "orch"],
-    framePadding: 30,
-    frameNarrow: ["you"],
-    frameThen: [],
-    frameThenAt: ANSWER.pullOut,
+    lead: "The orchestrator asks the model to write the answer.",
+    captionAt: ANSWER.hand + TRAVEL_MS,
     captionThen: CLOSING,
-    lit: ["you", "orch", "billing", "policy", "model", "summary"],
+    captionThenAt: ANSWER.pullOut,
+    shots: [
+      { at: 0, frame: USER_SHOT, narrow: ["you"], lit: ["you", "orch", "model"] },
+      {
+        at: ANSWER.pullOut,
+        frame: [],
+        narrow: [],
+        lit: [...EVERYONE, "summary"],
+      },
+    ],
     beats: [
       {
         agent: "orch",
@@ -826,56 +950,15 @@ export const SESSION_STATS = [
   { value: 1, label: "session" },
 ];
 
-/* ----------------------------------------------------------- scene length */
-
-/**
- * Milliseconds from the camera arriving to the last thing on screen settling.
- * A scene must not advance while a chip is still fading out or a beat is
- * still running.
- */
-export function movementEnd(scene: Scene): number {
-  const lastChip = scene.transfers.reduce(
-    (latest, transfer) => Math.max(latest, transfer.at + CHIP_LIFE_MS),
-    0,
-  );
-  const lastBeat = scene.beats.reduce(
-    (latest, beat) => Math.max(latest, beat.at + BEAT_MS),
-    0,
-  );
-  const revealDone =
-    scene.id === "system" ? LEVEL0_COUNT * REVEAL_STAGGER_MS : 0;
-  /*
-   * The pull-out is not finished when the camera arrives: the session strip
-   * counts up afterwards. Leaving that out stopped the clock one frame before
-   * the counters started, so they stood at zero.
-   */
-  const secondCamera =
-    scene.frameThenAt === undefined
-      ? 0
-      : scene.frameThenAt + CAMERA_MS + COUNT_MS;
-
-  return Math.max(lastChip, lastBeat, revealDone, secondCamera);
-}
-
-/** Milliseconds the whole scene takes, camera plus movement plus hold. */
-export function durationOf(scene: Scene): number {
-  return CAMERA_MS + movementEnd(scene) + scene.hold;
-}
-
-export const TOTAL_MS = SCENES.reduce(
-  (total, scene) => total + durationOf(scene),
-  0,
-);
-
-/* -------------------------------------------------------- derived state */
+/* ------------------------------------------------------ the camera's shots */
 
 /**
  * A node's height in a given scene, which the camera has to agree with.
  *
- * This takes the scene index and not the clock, so the camera for a scene is
- * the same rectangle from its first frame to its last. A card that grows
- * inside a scene grows into space the camera already framed, rather than
- * moving the camera while it grows.
+ * This takes the scene index and not the clock, so a shot is the same
+ * rectangle from its first frame to its last. A card that grows inside a scene
+ * grows into space the camera already framed, rather than moving the camera
+ * while it grows.
  */
 export function heightAt(node: StoryNode, index: number): number {
   if (node.kind === "agent") {
@@ -887,60 +970,11 @@ export function heightAt(node: StoryNode, index: number): number {
   return node.h;
 }
 
-/**
- * A node's height as it is actually drawn right now.
- *
- * This is the clock-aware twin of `heightAt`. The camera uses the grown height
- * from the scene's first frame, so it does not move while the card grows; the
- * card itself waits for the chip that fills it.
- *
- * @param far true when the camera is far enough out that the canvas reads as a
- *   block diagram. Every card body is hidden there, so a card that keeps its
- *   near-view height would stand as a tall empty box.
- */
-export function renderHeightAt(
-  node: StoryNode,
-  index: number,
-  motion: number,
-  far = false,
-): number {
-  if (far && node.compactH !== undefined) {
-    return node.compactH;
-  }
-  if (node.collapsedH !== undefined) {
-    return reached(MOMENTS.answer, index, motion) ? node.h : node.collapsedH;
-  }
-  return heightAt(node, index);
-}
-
-/**
- * The top edge of a card of a given height.
- *
- * An agent card is anchored by its foot: its `y` is where the open card
- * starts, so a compact card sits at the bottom of that space and unfolds
- * upward. Two things come out of that. The level-0 diagram is evenly spread
- * instead of leaving a third of the database box empty below the compact
- * cards, and a card that opens grows into room the camera already framed.
- */
-function topFor(node: StoryNode, h: number): number {
-  return node.kind === "agent" ? node.y + node.h - h : node.y;
-}
-
 /** The rect a node occupies in a given scene. What the camera frames. */
 export function rectAt(node: StoryNode, index: number): Rect {
   const h = heightAt(node, index);
-  return { x: node.x, y: topFor(node, h), w: node.w, h };
-}
-
-/** The rect a node is actually drawn at right now. */
-export function renderRectAt(
-  node: StoryNode,
-  index: number,
-  motion: number,
-  far = false,
-): Rect {
-  const h = renderHeightAt(node, index, motion, far);
-  return { x: node.x, y: topFor(node, h), w: node.w, h };
+  const compact = node.kind === "agent" && h !== node.h;
+  return { x: node.x, y: compact ? (node.compactY ?? node.y) : node.y, w: node.w, h };
 }
 
 export function rectsFor(ids: string[], index = LAST): Rect[] {
@@ -950,7 +984,267 @@ export function rectsFor(ids: string[], index = LAST): Rect[] {
     .map((node) => rectAt(node, index));
 }
 
-/** Where a table first appears. It arrives with the tool that reads it. */
+const OVERVIEW = "overview";
+
+function shotKey(frame: string[], index: number): string {
+  if (frame.length === 0) {
+    return OVERVIEW;
+  }
+  const box = boundsOf(rectsFor(frame, index));
+  return `${box.x},${box.y},${box.w},${box.h}`;
+}
+
+/** Every scene's shots, with inherited fields filled in. */
+export const SHOTS: ResolvedShot[][] = (() => {
+  const all: ResolvedShot[][] = [];
+  let previous: ResolvedShot | undefined;
+
+  SCENES.forEach((scene, index) => {
+    const resolved: ResolvedShot[] = [];
+    for (const shot of scene.shots) {
+      const frame = shot.frame ?? previous?.frame ?? [];
+      const key = shotKey(frame, index);
+      const next: ResolvedShot = {
+        at: shot.at,
+        frame,
+        narrow: shot.narrow ?? previous?.narrow ?? frame,
+        lit: shot.lit ?? previous?.lit ?? [],
+        index,
+        key,
+        moves: previous !== undefined && previous.key !== key,
+      };
+      resolved.push(next);
+      previous = next;
+    }
+    all.push(resolved);
+  });
+
+  return all;
+})();
+
+const lastShot = (index: number) => {
+  const shots = SHOTS[index];
+  return shots[shots.length - 1];
+};
+
+/* ------------------------------------------------------------ scene entry */
+
+/**
+ * How a scene begins. Three steps, one after the other, so that nothing
+ * changes size while the camera is moving:
+ *
+ * - **leave**: the previous scene's detail fades and its open card folds,
+ *   while the camera still shows it;
+ * - **move**: the camera pans to the new shot, and nothing else moves;
+ * - **arrive**: the new card opens, or the cards unfold after the camera
+ *   comes in from the overview.
+ *
+ * A step that has nothing to do takes no time, so two scenes that share a
+ * shot and a card run on without a seam.
+ */
+export interface Entry {
+  leave: number;
+  move: number;
+  arrive: number;
+  total: number;
+}
+
+export const ENTRIES: Entry[] = SCENES.map((scene, index) => {
+  const previous = SCENES[index - 1];
+  if (!previous) {
+    return { leave: 0, move: 0, arrive: 0, total: 0 };
+  }
+
+  const fromShot = lastShot(index - 1);
+  const toShot = SHOTS[index][0];
+
+  const leave =
+    previous.detail !== undefined && previous.detail !== scene.detail
+      ? LEAVE_MS
+      : 0;
+  const move = toShot.moves ? CAMERA_MS : 0;
+  const opens = scene.detail !== undefined && scene.detail !== previous.detail;
+  const unfolds = fromShot.key === OVERVIEW && toShot.key !== OVERVIEW;
+  const arrive = opens || unfolds ? ARRIVE_MS : 0;
+
+  return { leave, move, arrive, total: leave + move + arrive };
+});
+
+/** True while the previous scene's detail is folding away. */
+export function leavingAt(index: number, motion: number): boolean {
+  const entry = ENTRIES[index];
+  return entry.leave > 0 && motion < -(entry.move + entry.arrive);
+}
+
+/**
+ * Where the camera is heading, and the shot it last came to rest on.
+ *
+ * The two differ only while the camera moves. Anything that depends on how
+ * far out the camera is, such as the far view's block diagram, follows the
+ * shot at rest, so the cards change after the camera arrives and never during
+ * the move.
+ */
+export function cameraAt(
+  index: number,
+  motion: number,
+): { target: ResolvedShot; rest: ResolvedShot } {
+  const shots = SHOTS[index];
+  const entry = ENTRIES[index];
+  const before = index > 0 ? lastShot(index - 1) : shots[0];
+
+  if (leavingAt(index, motion)) {
+    return { target: before, rest: before };
+  }
+
+  let target = shots[0];
+  let rest = entry.move > 0 && motion < -entry.arrive ? before : shots[0];
+
+  for (const shot of shots.slice(1)) {
+    if (motion >= shot.at) {
+      target = shot;
+    }
+    if (motion >= shot.at + (shot.moves ? CAMERA_MS : 0)) {
+      rest = shot;
+    }
+  }
+
+  return { target, rest };
+}
+
+/** The caption on screen. It never runs ahead of the picture. */
+export function captionAt(
+  index: number,
+  motion: number,
+): { text: string; quote: boolean } {
+  if (index > 0 && leavingAt(index, motion)) {
+    return captionAt(index - 1, Infinity);
+  }
+
+  const scene = SCENES[index];
+  if (scene.captionThen && motion >= (scene.captionThenAt ?? Infinity)) {
+    return { text: scene.captionThen, quote: false };
+  }
+  if (scene.lead && motion < (scene.captionAt ?? 0)) {
+    return { text: scene.lead, quote: false };
+  }
+  return { text: scene.caption, quote: scene.quote ?? false };
+}
+
+/* ----------------------------------------------------------- scene length */
+
+/**
+ * Milliseconds from the end of the entry to the last thing on screen settling.
+ * A scene must not advance while a chip is still fading out, a beat is still
+ * running or the camera is still moving.
+ */
+export function movementEnd(index: number): number {
+  const scene = SCENES[index];
+  const lastChip = scene.transfers.reduce(
+    (latest, transfer) => Math.max(latest, transfer.at + CHIP_LIFE_MS),
+    0,
+  );
+  const lastBeat = scene.beats.reduce(
+    (latest, beat) => Math.max(latest, beat.at + BEAT_MS),
+    0,
+  );
+  const lastCamera = SHOTS[index].reduce(
+    (latest, shot) =>
+      Math.max(latest, shot.at + (shot.moves && shot.at > 0 ? CAMERA_MS : 0)),
+    0,
+  );
+  const revealDone =
+    scene.id === "system" ? LEVEL0_COUNT * REVEAL_STAGGER_MS : 0;
+  /*
+   * The session strip counts up after the pull-out. Leaving that out stopped
+   * the clock one frame before the counters started, so they stood at zero.
+   */
+  const counted =
+    index === MOMENTS.summary.scene ? MOMENTS.summary.at + COUNT_MS : 0;
+
+  return Math.max(lastChip, lastBeat, lastCamera, revealDone, counted);
+}
+
+/** Milliseconds the whole scene takes: entry, movement and hold. */
+export function durationOf(index: number): number {
+  return ENTRIES[index].total + movementEnd(index) + SCENES[index].hold;
+}
+
+export const TOTAL_MS = SCENES.reduce(
+  (total, _scene, index) => total + durationOf(index),
+  0,
+);
+
+/* -------------------------------------------------------- derived state */
+
+/** For each agent, the tool its model opens, which grows the card. */
+const OPENED_TOOL: Record<string, StoryNode> = Object.fromEntries(
+  NODES.filter((node) => node.kind === "tool" && node.sql && node.parent).map(
+    (node) => [node.parent as string, node],
+  ),
+);
+
+/** Whether an agent's card is open right now. */
+function agentOpenAt(id: string, index: number, motion: number): boolean {
+  const scene = SCENES[index];
+  if (scene?.detail !== id) {
+    /* A card that is leaving folds at once, while its detail fades. */
+    return false;
+  }
+  if (SCENES[index - 1]?.detail === id) {
+    return true;
+  }
+  return motion >= -ENTRIES[index].arrive;
+}
+
+/**
+ * A node's rect as it is actually drawn right now.
+ *
+ * This is the clock-aware twin of `rectAt`. The camera frames the open card
+ * from the scene's first frame, so it does not move while the card opens; the
+ * card itself waits for the camera, and for the model to open its tool.
+ *
+ * @param far true when the camera rests far enough out that the canvas reads
+ *   as a block diagram. Every card body is hidden there, so a card that kept
+ *   its near-view height would stand as a tall empty box.
+ */
+export function renderRectAt(
+  node: StoryNode,
+  index: number,
+  motion: number,
+  far = false,
+): Rect {
+  const compact = (): Rect => ({
+    x: node.x,
+    y: node.kind === "agent" ? (node.compactY ?? node.y) : node.y,
+    w: node.w,
+    h: node.compactH ?? node.h,
+  });
+
+  if (far && node.compactH !== undefined) {
+    return compact();
+  }
+
+  if (node.kind === "agent") {
+    if (!agentOpenAt(node.id, index, motion)) {
+      return compact();
+    }
+    const tool = OPENED_TOOL[node.id];
+    const shut =
+      tool !== undefined && !toolChosenAt(tool.id, index, motion)
+        ? tool.h - TOOL_ROW_H
+        : 0;
+    return { x: node.x, y: node.y, w: node.w, h: node.h - shut };
+  }
+
+  if (node.collapsedH !== undefined) {
+    const h = reached(MOMENTS.answer, index, motion) ? node.h : node.collapsedH;
+    return { x: node.x, y: node.y, w: node.w, h };
+  }
+
+  return { x: node.x, y: node.y, w: node.w, h: node.h };
+}
+
+/** Where a table first appears. It arrives with the tool that is about to read it. */
 const TABLE_SHOWN: Record<string, Moment> = {
   payments: MOMENTS.paymentsShown,
   policies: MOMENTS.policiesShown,
@@ -974,6 +1268,10 @@ const TOOL_CHOSEN: Record<string, Moment> = {
  * Detail exists only where the camera is. A map shows street names when you
  * zoom in; the same rule here is what takes a frame from 35 things to read
  * down to about a dozen.
+ *
+ * The previous scene's detail stays while it folds away (`leavingAt`), and the
+ * new scene's detail appears half way through its card opening, so the rows
+ * fade in on a card that is nearly open rather than one that is still growing.
  */
 export function visibleAt(
   node: StoryNode,
@@ -986,15 +1284,22 @@ export function visibleAt(
     return reached(MOMENTS.summary, index, motion);
   }
 
-  if (node.detailOf) {
-    if (scene?.detail !== node.detailOf) {
+  if (!node.detailOf) {
+    return true;
+  }
+
+  if (scene?.detail === node.detailOf) {
+    const continuing = SCENES[index - 1]?.detail === node.detailOf;
+    if (!continuing && motion < -ENTRIES[index].arrive / 2) {
       return false;
     }
     const shown = TABLE_SHOWN[node.id];
     return shown === undefined || reached(shown, index, motion);
   }
 
-  return true;
+  return (
+    SCENES[index - 1]?.detail === node.detailOf && leavingAt(index, motion)
+  );
 }
 
 export const planVisibleAt = (index: number, motion: number) =>

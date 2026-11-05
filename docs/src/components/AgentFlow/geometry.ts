@@ -18,6 +18,41 @@ interface Point {
 const centre = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
 
 /**
+ * A wire that does not take the default curve. Both kinds run straight up into
+ * the bottom edge of the card above, at canvas x `x`.
+ *
+ * - Without `climb`, the wire leaves the top edge of the card below at the same
+ *   x, so it is one short vertical line.
+ * - With `climb`, it leaves the right edge of the card below, near its head,
+ *   turns, and climbs a gap beside the cards in between. This is how a wire
+ *   gets past a card that sits between its two ends.
+ */
+export interface Route {
+  x: number;
+  climb?: boolean;
+}
+
+/** How far below a card's top a climbing wire leaves it: level with the title. */
+const CLIMB_FROM = 30;
+
+/** A routed wire from `a` (below) to `b` (above). */
+function routedPath(a: Rect, b: Rect, route: Route, shorten: number): string {
+  const end = b.y + b.h + shorten;
+
+  if (!route.climb) {
+    return `M ${route.x} ${a.y} L ${route.x} ${end}`;
+  }
+
+  const x1 = a.x + a.w;
+  const y1 = a.y + CLIMB_FROM;
+  const turn = Math.min(24, Math.abs(route.x - x1));
+  return (
+    `M ${x1} ${y1} L ${route.x - turn} ${y1} ` +
+    `Q ${route.x} ${y1}, ${route.x} ${y1 - turn} L ${route.x} ${end}`
+  );
+}
+
+/**
  * The path from `a` to `b`, leaving and entering on whichever sides face each
  * other. Control points are offset along the axis of travel.
  *
@@ -25,7 +60,16 @@ const centre = (r: Rect): Point => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
  * A token rides this path, so ending short is what lets it touch the card's
  * border rather than sit on it.
  */
-export function wirePath(a: Rect, b: Rect, shorten = 0): string {
+export function wirePath(
+  a: Rect,
+  b: Rect,
+  shorten = 0,
+  route?: Route,
+): string {
+  if (route) {
+    return routedPath(a, b, route, shorten);
+  }
+
   const ca = centre(a);
   const cb = centre(b);
 

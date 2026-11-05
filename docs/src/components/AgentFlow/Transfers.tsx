@@ -18,7 +18,7 @@ import {
   FADE_MS,
   NODE_BY_ID,
   TRAVEL_MS,
-  rectAt,
+  renderRectAt,
   type Transfer,
 } from "./story";
 import { centreOf, straightDelta, wirePath } from "./geometry";
@@ -33,7 +33,7 @@ interface TransfersProps {
   transfers: Transfer[];
   /** Scene index, so a token leaves and lands at the height a card is drawn at. */
   index: number;
-  /** Milliseconds elapsed since the scene's movement began. */
+  /** Milliseconds since the scene's entry ended; negative during the entry. */
   motion: number;
   /** True when the scene is showing its end state; no token is drawn. */
   settled: boolean;
@@ -60,13 +60,19 @@ export default function Transfers({
         if (!source || !target) {
           return null;
         }
-        const from = rectAt(source, index);
-        const to = rectAt(target, index);
-
+        /*
+         * Nothing travels before the scene's entry is over, so a token is
+         * never parked on its card while the camera pans. `motion` is negative
+         * until then.
+         */
         const since = motion - transfer.at;
-        if (since < 0) {
+        if (since <= 0) {
           return null;
         }
+
+        /* The cards as drawn when the token leaves, which is what its wire joins. */
+        const from = renderRectAt(source, index, transfer.at);
+        const to = renderRectAt(target, index, transfer.at);
 
         const progress = ease(Math.min(1, since / TRAVEL_MS));
         /* The token is gone as soon as its message is on the card. */
