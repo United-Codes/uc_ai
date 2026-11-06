@@ -13,6 +13,10 @@ import { Aside, Steps } from "@astrojs/starlight/components";
 Budgets are part of the paid UC AI Pro layer. [About guardrails](/products/uc-ai/docs/guides/guardrails/) describes how the Pro layer installs and connects to core.
 </Aside>
 
+<Aside type="caution" title="Agent runs only">
+Budgets price agent runs from `uc_ai_agent_executions`. A call outside an agent run is not priced and does not count toward a budget. Examples are `generate_text`, embeddings, OCR, and `decide`, called directly. Read the tokens of these calls in the [usage log](/products/uc-ai/docs/guides/usage-log/).
+</Aside>
+
 ## How it works
 
 <Steps>

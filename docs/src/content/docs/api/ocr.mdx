@@ -35,6 +35,7 @@ function ocr (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return json_object_t;
 
 -- A document behind a URL (Mistral only)
@@ -43,6 +44,7 @@ function ocr (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return json_object_t;
 
 -- Only the text of the blob overload
@@ -52,6 +54,7 @@ function ocr_text (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return clob;
 ```
 
@@ -67,6 +70,7 @@ function ocr_text (
 | `p_provider` | `provider_type` | Yes | `uc_ai.c_provider_mistral`, `uc_ai.c_provider_oci` or `uc_ai.c_provider_ollama`. |
 | `p_model` | `model_type` | Depends on the provider | `null` selects the default model of the provider. OCI ignores it. Ollama requires it. |
 | `p_options` | `json_object_t` | No | Options for the call. See [Options](#options). |
+| `p_run_context` | `json_object_t` | No | Name/value pairs that UC AI stores in the `run_context` column of the [usage log](/products/uc-ai/docs/guides/usage-log/#attribute-a-call-to-your-own-data). UC AI does not send them to the provider. |
 
 OCR uses the same package variables as `generate_text` for credentials, extra headers, and the transfer timeout. These include `uc_ai.g_apex_web_credential`, the provider's credential variable, `uc_ai.g_extra_headers`, and `uc_ai.g_transfer_timeout`.
 

@@ -529,6 +529,8 @@ and it maintains the row with each later turn.
 Each run records only the tokens of the LLM calls that it made itself. The session
 totals are therefore a true sum, and a nested sub-agent run does not double count.
 
+These totals cover the agent runs of the session. For the token usage of the whole application, read the [usage log](/products/uc-ai/docs/guides/usage-log/).
+
 `list_sessions` reads the headers. It gives a front end its conversation list directly:
 
 ```sql

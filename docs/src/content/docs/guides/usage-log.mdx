@@ -1,36 +1,50 @@
 ---
 title: Usage Log
-description: Record one metadata-only row for every provider call, with the tokens, the duration, and the agent run that made the call.
+description: Record one metadata-only row for every provider call, with the tokens, the duration, and the agent run that made the call. On by default.
 sidebar:
   order: 75
 ---
 
-The usage log records one row in the table `uc_ai_usage_log` for each provider call. The row holds metadata only: the provider, the model, the token counts, the duration, and the status. Use it to see which application, document, or agent run causes the token cost.
+The usage log records one row in the table `uc_ai_usage_log` for each provider call: `generate_text`, `generate_embeddings`, `embed`, `ocr`, and `decide`, inside and outside agent runs. The row holds metadata only. Use the usage log to read the token usage of your application. To read the record of one agent run, use the agent tables.
 
-The usage log is off by default. UC AI writes nothing until you turn it on.
+The usage log is on by default. UC AI writes each row in an autonomous transaction.
 
-## Turn on the usage log
+## Choose the usage log or the agent tables
 
-Set the global `uc_ai.g_usage_log` to one of the three modes. A null value means `off`.
+The usage log and the agent tables answer different questions. The agent tables keep their totals for each run, and UC AI does not remove anything from them.
+
+| Question | Read |
+| --- | --- |
+| How many tokens did the application use this month? | `uc_ai_usage_log` |
+| Which document, collection, or user caused the tokens? | `uc_ai_usage_log`, `run_context` |
+| How many tokens did embeddings and OCR use? | `uc_ai_usage_log`. The agent tables do not record these calls. |
+| What did one run do, and how many tokens did it use? | `uc_ai_agent_executions` |
+| How many tokens did one conversation use? | `uc_ai_agent_sessions` |
+
+The tokens of an agent run are in both places. Do not add the usage log and the agent tables together, because this counts the tokens of each run twice.
+
+## Choose the mode of the usage log
+
+Set the global `uc_ai.g_usage_log` to one of the three modes. A null value means `autonomous`.
 
 ```sql
 begin
-  uc_ai.g_usage_log := uc_ai.c_usage_log_autonomous;
+  uc_ai.g_usage_log := uc_ai.c_usage_log_off;
 
-  -- every call after this point writes a row
+  -- no call after this point writes a row
   -- ...
 end;
 /
 ```
 
-You can also set the key `g_usage_log` in a `p_config` object, or in the `model_config_json` of a [prompt profile](/products/uc-ai/docs/guides/prompt-profiles/). A profile can turn the usage log on for the agent runs that use the profile. A `p_config` call does not read the global. Its default is `off`.
+You can also set the key `g_usage_log` in a `p_config` object, or in the `model_config_json` of a [prompt profile](/products/uc-ai/docs/guides/prompt-profiles/). A profile can change the mode for the agent runs that use the profile. A `p_config` call does not read the global. Its default is `autonomous`.
 
 ```sql
 l_result := uc_ai.generate_text(
   p_user_prompt => 'Summarize the contract.'
 , p_provider    => uc_ai.c_provider_openai
 , p_model       => uc_ai_openai.c_model_gpt_5_6_terra
-, p_config      => json_object_t('{"g_usage_log": "autonomous"}')
+, p_config      => json_object_t('{"g_usage_log": "transaction"}')
 );
 ```
 
@@ -40,11 +54,13 @@ l_result := uc_ai.generate_text(
 
 | Mode | Behavior | Use it when |
 | --- | --- | --- |
-| `off` | UC AI writes no row. This is the default. | You do not need the log. |
-| `autonomous` | UC AI writes the row in an autonomous transaction and commits it. The row stays when the caller rolls back. | The provider charges for the call, no matter what the caller does with its own transaction. This is the normal choice. |
-| `transaction` | UC AI inserts the row in the transaction of the caller. UC AI does not commit. | The application must not commit, or a test rolls back its changes. |
+| `off` | UC AI writes no row. | You do not need the log. |
+| `autonomous` | UC AI writes the row in an autonomous transaction and commits it. The row stays when the caller rolls back. This is the default. | The provider charges for the call, no matter what the caller does with its own transaction. This is the normal choice. |
+| `transaction` | UC AI inserts the row in the transaction of the caller. UC AI does not commit. | The application must not commit, or a utPLSQL test rolls back its changes. |
 
 In the `transaction` mode, a rollback of the caller deletes the row. The provider has charged for the call anyway.
+
+The `autonomous` mode also works when the call runs inside a SQL query. In the `transaction` mode, the insert raises an error inside a query. UC AI loses the row, and the call itself continues.
 
 ## Calls that write a row
 
@@ -68,34 +84,53 @@ A failure to write the row never breaks the call. UC AI writes the failure to th
 | Column | Content |
 | --- | --- |
 | `call_type`, `provider`, `model` | The kind of call, the provider constant, and the model. For `ocr` and `decide` without a model argument, the model that the provider reports. |
-| `prompt_tokens`, `completion_tokens`, `reasoning_tokens`, `total_tokens` | The token counts, as far as the provider reports them. `embed` has no completion tokens. |
+| `input_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` | The token counts, as far as the provider reports them. `embed` has no output tokens. |
 | `pages` | The pages that the OCR provider processed. |
 | `finish_reason` | The finish reason of the last round trip (`generate_text` only). |
 | `duration_ms` | The time of the whole call in milliseconds, tool calls included. |
 | `status`, `error_code` | `success` or `error`, and the SQL code of an error. |
+| `agent_code` | The code of the agent whose run made the call. UC AI keeps the code on the row, because you can delete agent executions independently. Null outside an agent run. |
 | `agent_execution_id`, `session_id` | The agent run and session of the call. Both are null outside an agent run. |
 | `request_id` | The correlation id of a `generate_text` call. It is the id that the [event callback](/products/uc-ai/docs/guides/event-callbacks/) receives. |
-| `run_context` | The run context of the call, as JSON. |
+| `run_context` | The run context of the call, as JSON. See [Attribute a call to your own data](#attribute-a-call-to-your-own-data). |
 | `created_by`, `created_at` | The user and the time. |
 
 The usage log never stores a prompt, a message, a result, a file, a vector, a tool argument, or an error message. An error message can contain parts of the prompt, so the row holds only the error code.
 
-## Attribute a call to a document or a user
+## Attribute a call to your own data
 
-The `run_context` column holds the [run context](/products/uc-ai/docs/api/generate_text/#the-run-context) of the call without the reserved `_ctx` entry. Pass the identifiers that you need for a report, for example a document id.
+The `run_context` column holds the [run context](/products/uc-ai/docs/api/generate_text/#the-run-context) of the call without the reserved `_ctx` entry. Pass the identifiers that you need for a report, for example the application, the purpose, and a collection or document ID.
+
+`generate_text` takes the parameter `p_run_context`.
 
 ```sql
 l_result := uc_ai.generate_text(
   p_user_prompt => 'Summarize the contract.'
 , p_provider    => uc_ai.c_provider_openai
 , p_model       => uc_ai_openai.c_model_gpt_5_6_terra
-, p_run_context => json_object_t('{"document_id": 4711}')
+, p_run_context => json_object_t('{"app": "contracts", "purpose": "summary", "collection_id": 12, "document_id": 4711}')
 );
 ```
 
-Only `generate_text` takes a `p_run_context` argument. A call to `embed`, `ocr`, or `decide` outside an agent run has a null `run_context`.
+The overloads of `generate_embeddings` and `embed` that have `p_config` take the parameter `p_run_context` too. The overloads without `p_config` do not have it. If you have no other configuration, pass an empty `json_object_t()`. An empty configuration means the framework defaults. This overload does not read the package globals.
 
-A call inside an agent run has the `agent_execution_id` and the `session_id` of the run. The `run_context` column then holds the run context of the agent run. A tool that calls `generate_text` inside an agent run writes a row for the same run.
+```sql
+l_vectors := uc_ai.generate_embeddings(
+  p_input       => json_array_t('["Clause 1 ...", "Clause 2 ..."]')
+, p_provider    => uc_ai.c_provider_openai
+, p_model       => uc_ai_openai.c_model_text_embedding_3_small
+, p_config      => json_object_t()
+, p_run_context => json_object_t('{"app": "contracts", "purpose": "index", "collection_id": 12, "document_id": 4711}')
+);
+```
+
+`ocr`, `ocr_text`, and `decide` take `p_run_context` as their last parameter.
+
+### Nested calls in an agent run
+
+A call inside an agent run has the `agent_code`, the `agent_execution_id`, and the `session_id` of the run. A tool that calls `generate_text` inside an agent run writes a row for the same run.
+
+The `run_context` column of such a row holds the run context that the caller passed, merged with the run context of the agent run. If both have the same key, the value of the agent run wins. UC AI removes the reserved `_ctx` key. The context that the tools of the run receive does not change.
 
 ## Query the usage log
 
@@ -104,15 +139,31 @@ This query shows the token use of each model in the last seven days.
 ```sql
 select provider,
        model,
-       count(*)               as calls,
-       sum(prompt_tokens)     as prompt_tokens,
-       sum(completion_tokens) as completion_tokens
+       count(*)           as calls,
+       sum(input_tokens)  as input_tokens,
+       sum(output_tokens) as output_tokens
   from uc_ai_usage_log
  where created_at >= systimestamp - interval '7' day
    and status = 'success'
  group by provider, model
  order by sum(total_tokens) desc nulls last;
 ```
+
+This query shows the token use of each collection in the last 30 days. It reads the key `collection_id` of the run context.
+
+```sql
+select json_value(run_context, '$.collection_id') as collection_id,
+       call_type,
+       count(*)          as calls,
+       sum(total_tokens) as total_tokens
+  from uc_ai_usage_log
+ where created_at >= systimestamp - interval '30' day
+   and json_value(run_context, '$.collection_id') is not null
+ group by json_value(run_context, '$.collection_id'), call_type
+ order by sum(total_tokens) desc nulls last;
+```
+
+If your application queries by one key often, you can add your own function-based index on `json_value(run_context, '$.collection_id')`.
 
 This query shows the token use of one document.
 
@@ -123,7 +174,7 @@ select created_at, call_type, model, total_tokens
  order by created_at;
 ```
 
-The view `uc_ai_v_usage_daily` holds the totals for each day, provider, model, and call type.
+The view `uc_ai_v_usage_daily` holds the totals for each day, provider, model, call type, and agent code.
 
 ## Delete old rows
 

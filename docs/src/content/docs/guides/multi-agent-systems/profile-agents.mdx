@@ -279,6 +279,10 @@ When the history passes the limit of `p_max_history_messages`, UC AI keeps the s
 
 A workflow or a conversation is not always necessary. Use a profile agent alone when:
 
-- You have a **single AI task**, and you want execution tracking for the token usage, the timing, and the success or failure
+- You have a **single AI task**, and you want a record of each run: the inputs, the result, the messages, the timing, and the status.
 - You want to **adopt the agent framework step by step**. Start with a wrapper around an existing prompt profile, and compose the agents later
 - You need a **consistent API** in your application. `execute_agent` works the same for every agent type, so a later change from a profile agent to a workflow needs no change in the calling code
+
+<Aside type="note">
+  To record only the token counts of a call, an agent is not necessary. The [usage log](/products/uc-ai/docs/guides/usage-log/) records every `generate_text` call.
+</Aside>

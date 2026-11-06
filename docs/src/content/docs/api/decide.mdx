@@ -37,6 +37,7 @@ function decide (
 , p_model     in model_type default null
 , p_files     in json_array_t default null
 , p_options   in json_object_t default null
+, p_run_context in json_object_t default null
 ) return json_object_t;
 ```
 
@@ -48,6 +49,7 @@ function decide (
 | `p_model` | `model_type` | No | `null` selects the default model of the provider. |
 | `p_files` | `json_array_t` | No | Images, made with `uc_ai_message_api.create_file_content`. See [Images](#images). |
 | `p_options` | `json_object_t` | No | Provider options. See [The p_options parameter](#the-p_options-parameter). |
+| `p_run_context` | `json_object_t` | No | Name/value pairs that UC AI stores in the `run_context` column of the [usage log](/products/uc-ai/docs/guides/usage-log/#attribute-a-call-to-your-own-data). UC AI does not send them to the provider. |
 
 An empty or null `p_state` without a file raises `ORA-20503`.
 
