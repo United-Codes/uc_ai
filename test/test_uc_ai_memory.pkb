@@ -1530,6 +1530,30 @@ create or replace package body test_uc_ai_memory as
   end protocol_separates_failure_from_empty;
 
 
+  procedure protocol_has_no_forced_view
+  as
+    l_protocol clob := uc_ai_memory.get_memory_protocol;
+  begin
+    ut.expect(instr(l_protocol, 'ALWAYS check') > 0).to_be_false();
+    ut.expect(instr(l_protocol, 'ASSUME INTERRUPTION') > 0).to_be_false();
+    ut.expect(instr(l_protocol, 'Do NOT record answers') > 0).to_be_true();
+  end protocol_has_no_forced_view;
+
+
+  procedure tool_description_has_no_forced_view
+  as
+    l_desc uc_ai_tools.description%type;
+  begin
+    select description
+      into l_desc
+      from uc_ai_tools
+     where code = 'MEMORY';
+
+    ut.expect(instr(l_desc, 'ALWAYS view') > 0).to_be_false();
+    ut.expect(instr(l_desc, 'interrupted') > 0).to_be_false();
+  end tool_description_has_no_forced_view;
+
+
   -- ==========================================================================
   -- prompt hook
   -- ==========================================================================
@@ -1558,6 +1582,144 @@ create or replace package body test_uc_ai_memory as
 
     ut.expect(instr(l_prompt, 'MEMORY PROTOCOL') > 0).to_be_false();
   end augment_noop_when_not_enabled;
+
+
+  function augmented return clob
+  as
+    l_prompt clob := 'Base.';
+  begin
+    set_ctx(gc_agent_a);
+    uc_ai_memory.augment_system_prompt(l_prompt);
+    return l_prompt;
+  end augmented;
+
+
+  procedure protocol_default_is_auto
+  as
+    l_mode uc_ai_memory_config.protocol_mode%type;
+  begin
+    enable_a;
+    select protocol_mode into l_mode from uc_ai_memory_config where agent_code = gc_agent_a;
+    ut.expect(l_mode).to_equal('auto');
+    ut.expect(augmented()).to_equal('Base.' || chr(10) || chr(10) || uc_ai_memory.get_memory_protocol('auto'));
+  end protocol_default_is_auto;
+
+
+  procedure protocol_on_demand_text
+  as
+    l_prompt clob;
+  begin
+    enable_a;
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_on_demand);
+    l_prompt := augmented();
+    ut.expect(instr(l_prompt, 'Do not view memory by default') > 0).to_be_true();
+    ut.expect(instr(l_prompt, '3. Do NOT record answers') > 0).to_be_true();
+    ut.expect(instr(l_prompt, 'Check memory when the task can depend') > 0).to_be_false();
+  end protocol_on_demand_text;
+
+
+  procedure protocol_none_appends_nothing
+  as
+  begin
+    enable_a;
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_none);
+    ut.expect(augmented()).to_equal(to_clob('Base.'));
+    -- the tool itself is not affected by the mode
+    ut.expect(sys.dbms_lob.substr(uc_ai_memory.execute_command(to_clob('{"command":"view","path":"/memories"}')), 4000, 1))
+      .to_be_like('Here''re the files and directories up to 2 levels deep in /memories:%');
+  end protocol_none_appends_nothing;
+
+
+  procedure protocol_custom_text_replaces
+  as
+  begin
+    enable_a;
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_auto, to_clob('Own memory rules.'));
+    ut.expect(augmented()).to_equal(to_clob('Base.' || chr(10) || chr(10) || 'Own memory rules.'));
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_on_demand, to_clob('Own memory rules.'));
+    ut.expect(augmented()).to_equal(to_clob('Base.' || chr(10) || chr(10) || 'Own memory rules.'));
+  end protocol_custom_text_replaces;
+
+
+  procedure protocol_enable_keeps_mode
+  as
+    l_mode uc_ai_memory_config.protocol_mode%type;
+  begin
+    uc_ai_memory.enable_for_agent(
+      p_agent_code => gc_agent_a, p_update_profile => false,
+      p_protocol_mode => uc_ai_memory.c_protocol_on_demand);
+    uc_ai_memory.enable_for_agent(p_agent_code => gc_agent_a, p_update_profile => false);
+    select protocol_mode into l_mode from uc_ai_memory_config where agent_code = gc_agent_a;
+    ut.expect(l_mode).to_equal('on_demand');
+  end protocol_enable_keeps_mode;
+
+
+  procedure protocol_set_resets_text
+  as
+    l_text uc_ai_memory_config.protocol_text%type;
+    l_mode uc_ai_memory_config.protocol_mode%type;
+  begin
+    enable_a;
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_on_demand, to_clob('Own memory rules.'));
+    uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_on_demand);
+    select protocol_text, protocol_mode into l_text, l_mode
+      from uc_ai_memory_config where agent_code = gc_agent_a;
+    ut.expect(l_text is null).to_be_true();
+    ut.expect(l_mode).to_equal('on_demand');
+    ut.expect(instr(augmented(), 'Do not view memory by default') > 0).to_be_true();
+  end protocol_set_resets_text;
+
+
+  procedure protocol_set_without_config_raises
+  as
+  begin
+    begin
+      uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_none);
+      ut.fail('Expected -20424 for an agent without memory config');
+    exception
+      when others then
+        ut.expect(sqlcode).to_equal(uc_ai_memory.c_err_config_invalid);
+    end;
+  end protocol_set_without_config_raises;
+
+
+  procedure protocol_invalid_mode_raises
+  as
+  begin
+    begin
+      uc_ai_memory.enable_for_agent(
+        p_agent_code => gc_agent_a, p_update_profile => false, p_protocol_mode => 'loud');
+      ut.fail('Expected -20424 from enable_for_agent');
+    exception
+      when others then
+        ut.expect(sqlcode).to_equal(uc_ai_memory.c_err_config_invalid);
+    end;
+
+    enable_a;
+    begin
+      uc_ai_memory.set_protocol(gc_agent_a, 'loud');
+      ut.fail('Expected -20424 from set_protocol');
+    exception
+      when others then
+        ut.expect(sqlcode).to_equal(uc_ai_memory.c_err_config_invalid);
+    end;
+
+    begin
+      ut.expect(uc_ai_memory.get_memory_protocol('loud') is null).to_be_true();
+      ut.fail('Expected -20424 from get_memory_protocol');
+    exception
+      when others then
+        ut.expect(sqlcode).to_equal(uc_ai_memory.c_err_config_invalid);
+    end;
+  end protocol_invalid_mode_raises;
+
+
+  procedure protocol_no_arg_equals_auto
+  as
+  begin
+    ut.expect(uc_ai_memory.get_memory_protocol).to_equal(uc_ai_memory.get_memory_protocol('auto'));
+    ut.expect(uc_ai_memory.get_memory_protocol('none') is null).to_be_true();
+  end protocol_no_arg_equals_auto;
 
 
   -- ==========================================================================

@@ -3,10 +3,9 @@
 -- ============================================================================
 -- Idempotent (merge), so it runs on a fresh install and on every package
 -- upgrade. One command-based tool matching the Anthropic memory tool contract,
--- usable as a plain function tool on every provider. The description carries
--- condensed protocol guidance, so a setup that does not use a prompt profile
--- (and therefore never gets the MEMORY PROTOCOL block) still nudges the model
--- to check memory first.
+-- usable as a plain function tool on every provider. The description describes
+-- the commands only; the MEMORY PROTOCOL block (uc_ai_memory.get_memory_protocol)
+-- sets the behaviour.
 
 declare
   -- @dblinter ignore(g-2135): merge_tool_from_schema is a function; the tool id it
@@ -25,10 +24,7 @@ begin
       || ' delete = delete a file or directory (recursive);'
       || ' rename = move `old_path` to `new_path` (destination must not exist).'
       || ' All paths are absolute and must start with /memories.'
-      || ' IMPORTANT: at the start of a conversation ALWAYS view /memories before doing anything else'
-      || ' and read the files relevant to the task. Record important decisions, user preferences and'
-      || ' task progress as you work - assume the conversation can be interrupted at any time.'
-      || ' Keep memory organized: small focused files; update or delete stale content.',
+      || ' Store lasting knowledge such as user preferences and decisions, not answers or data that other tools can fetch again.',
     p_function_call => 'return uc_ai_memory.execute_command(:ARGUMENTS);',
     p_json_schema   => json_object_t.parse(q'[{
       "type": "object",

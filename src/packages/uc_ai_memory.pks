@@ -42,6 +42,11 @@ as
   c_err_file_not_found  constant pls_integer := -20425;
   c_err_context_missing constant pls_integer := -20426;
 
+  -- MEMORY PROTOCOL modes (uc_ai_memory_config.protocol_mode)
+  c_protocol_auto      constant varchar2(20 char) := 'auto';
+  c_protocol_on_demand constant varchar2(20 char) := 'on_demand';
+  c_protocol_none      constant varchar2(20 char) := 'none';
+
   -- Default caps applied when no config row governs the resolved store
   -- (e.g. standalone usage through set_store)
   c_default_max_file_chars constant number := 100000;
@@ -106,6 +111,12 @@ as
    * @param p_max_file_chars  Cap per file (default 100000)
    * @param p_max_store_chars Optional cap for the whole store (null = unlimited)
    * @param p_max_files       Cap for files per store (default 1000)
+   * @param p_protocol_mode   MEMORY PROTOCOL block of the system prompt: 'auto' (default),
+   *                          'on_demand' or 'none'. See get_memory_protocol. Null keeps the
+   *                          stored mode of an existing row ('auto' for a new row).
+   * @param p_protocol_text   Own protocol text that replaces the built-in block for the modes
+   *                          'auto' and 'on_demand'. Null keeps the stored text of an existing
+   *                          row. Use set_protocol to go back to the built-in text.
    */
   procedure enable_for_agent(
     p_agent_code      in uc_ai_agents.code%type,
@@ -115,7 +126,28 @@ as
     p_update_profile  in boolean  default true,
     p_max_file_chars  in number   default null,
     p_max_store_chars in number   default null,
-    p_max_files       in number   default null
+    p_max_files       in number   default null,
+    p_protocol_mode   in varchar2 default null,
+    p_protocol_text   in clob     default null
+  );
+
+  /*
+   * Sets the MEMORY PROTOCOL mode and text of an agent that has a memory
+   * configuration. Both values are set exactly as given: a null p_protocol_text
+   * goes back to the built-in text.
+   *
+   * With the mode 'none' the MEMORY tool still works. The system prompt of the
+   * agent must then tell the model how to use it.
+   *
+   * @param p_agent_code    Agent with a uc_ai_memory_config row
+   * @param p_protocol_mode 'auto' (default) | 'on_demand' | 'none'
+   * @param p_protocol_text Own text that replaces the built-in block for the modes
+   *                        'auto' and 'on_demand' (null = built-in text)
+   */
+  procedure set_protocol(
+    p_agent_code    in uc_ai_agents.code%type,
+    p_protocol_mode in varchar2 default c_protocol_auto,
+    p_protocol_text in clob     default null
   );
 
   /*
@@ -159,12 +191,19 @@ as
   -- ==========================================================================
 
   /*
-   * The MEMORY PROTOCOL instruction block ("always view /memories first,
-   * record progress as you go, assume interruption"). Appended to memory-
+   * The MEMORY PROTOCOL instruction block (check memory when the task can
+   * depend on an earlier conversation, record only lasting knowledge, never
+   * answers or search results, trust a tool over a stale note). Appended to memory-
    * enabled agents' system prompts by augment_system_prompt; exposed publicly
    * so it can also be pasted into a prompt profile template manually.
+   *
+   * @param p_mode 'auto' (default): check memory when the task can depend on an
+   *               earlier conversation. 'on_demand': the same block, but memory is
+   *               viewed only when the user refers to earlier context or the task
+   *               needs it. 'none': returns null. Any other value raises
+   *               c_err_config_invalid.
    */
-  function get_memory_protocol return clob;
+  function get_memory_protocol(p_mode in varchar2 default c_protocol_auto) return clob;
 
 
   /*
@@ -203,6 +242,12 @@ as
    * persisted in the conversation history, so the block travels with the
    * session. A standalone uc_ai.generate_text call with a raw p_system_prompt
    * is not augmented -- add get_memory_protocol to that prompt yourself.
+   *
+   * What is appended depends on the protocol mode of the agent:
+   * 'none' appends nothing. Otherwise protocol_text is appended when it is set
+   * (it replaces the block for both 'auto' and 'on_demand'), and the built-in
+   * block of get_memory_protocol(mode) when it is not. With 'none' the MEMORY
+   * tool still works: the prompt of the agent must say how to use it.
    *
    * @param pio_system_prompt the rendered system prompt (may be null)
    */

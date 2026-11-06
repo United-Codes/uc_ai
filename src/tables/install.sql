@@ -526,6 +526,8 @@ create table uc_ai_memory_config (
   max_file_chars  number             default on null 100000 not null,
   max_store_chars number,
   max_files       number             default on null 1000 not null,
+  protocol_mode   varchar2(20 char)  default on null 'auto' not null,
+  protocol_text   clob,
   created_by  varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
   created_at  timestamp          default on null systimestamp not null,
   updated_by  varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
@@ -535,7 +537,8 @@ create table uc_ai_memory_config (
   constraint uc_ai_memory_config_scope_ck  check (scope in ('agent', 'user', 'session', 'shared', 'global', 'context')),
   constraint uc_ai_memory_config_en_ck     check (enabled in ('Y', 'N')),
   constraint uc_ai_memory_config_shared_ck check (scope != 'shared' or store_code is not null),
-  constraint uc_ai_memory_config_ctx_ck    check (scope != 'context' or context_key is not null)
+  constraint uc_ai_memory_config_ctx_ck    check (scope != 'context' or context_key is not null),
+  constraint uc_ai_memory_config_pmode_ck  check (protocol_mode in ('auto', 'on_demand', 'none'))
 );
 
 comment on table  uc_ai_memory_config is 'Per-agent memory enablement + store scoping and size caps';
@@ -545,6 +548,8 @@ comment on column uc_ai_memory_config.context_key is 'Required for scope = conte
 comment on column uc_ai_memory_config.max_file_chars is 'Cap for a single file''s content length (enforced on create/insert/str_replace)';
 comment on column uc_ai_memory_config.max_store_chars is 'Optional cap for the summed content length of the resolved store (null = unlimited)';
 comment on column uc_ai_memory_config.max_files is 'Cap for the number of files in the resolved store';
+comment on column uc_ai_memory_config.protocol_mode is 'MEMORY PROTOCOL block in the system prompt: auto (default, check memory when the task can depend on an earlier conversation) | on_demand (view memory only when the user refers to earlier context) | none (no block; the prompt must explain the tool)';
+comment on column uc_ai_memory_config.protocol_text is 'Optional own text that replaces the built-in MEMORY PROTOCOL block for modes auto and on_demand. Null = built-in text. Ignored for mode none';
 
 
 -- ============================================================================

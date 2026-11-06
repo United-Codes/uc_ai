@@ -999,6 +999,14 @@ end;]';
 
     ensure_column('uc_ai_tools', 'server_condition', 'clob');
 
+    step('v26.6: memory protocol mode');
+
+    -- Existing rows get 'auto' through the column default.
+    ensure_column('uc_ai_memory_config', 'protocol_mode', q'[varchar2(20 char) default on null 'auto' not null]');
+    ensure_column('uc_ai_memory_config', 'protocol_text', 'clob');
+    ensure_constraint('uc_ai_memory_config', 'uc_ai_memory_config_pmode_ck',
+      q'[check (protocol_mode in ('auto', 'on_demand', 'none'))]');
+
     step('v26.6: usage log');
 
     ensure_sequence('uc_ai_usage_log_seq');

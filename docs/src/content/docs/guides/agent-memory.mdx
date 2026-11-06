@@ -30,11 +30,11 @@ This one call does three things:
 
 2. It adds the `memory` tool tag and `g_enable_tools` to the `model_config_json` of the prompt profile of the agent. The tool then reaches the model.
 
-3. From the next new session, UC AI appends the **MEMORY PROTOCOL** block to the rendered system prompt of the agent. This block says: always view `/memories` first, record progress during the work, and expect an interruption.
+3. From the next new session, UC AI appends the **MEMORY PROTOCOL** block to the rendered system prompt of the agent. This block says: view `/memories` when the task can depend on an earlier conversation, record only lasting knowledge, and never record answers, figures, or search results.
 
 </Steps>
 
-The agent now reads its memory at the start of a conversation, and records what it learns. Every file is plain text. A directory exists only through the path, like a key in an object store.
+The agent now reads its memory when a task can depend on an earlier conversation, and records what it learns. Every file is plain text. A directory exists only through the path, like a key in an object store.
 
 ## Scopes: which agents share which memory
 
@@ -145,10 +145,12 @@ Two rules apply to the value:
 
 ## What the agent records
 
-The MEMORY PROTOCOL names the kinds of things that belong in a memory: decisions,
-preferences, learnings, and progress. It also tells the model to keep the files
-small and current. It cannot know which information is important in your domain,
-so that part is your work.
+The MEMORY PROTOCOL names the kinds of things that belong in a memory: lasting
+knowledge such as user preferences, decisions, and corrections. It tells the model
+not to record answers, figures, totals, or search results, because its tools can
+get that data again. It also tells the model to keep the files small and current.
+It cannot know which information is important in your domain, so that part is
+your work.
 
 Put this guidance in the system prompt template of the prompt profile. Describe
 the information that belongs in a memory, and the information that must never
@@ -186,6 +188,51 @@ New rules take effect on the next new session, because an open conversation keep
 the system prompt that it started with. Lesson 3 of the shift handover course
 works through a store that needs a fixed layout: [Decide what the desk writes
 down](/products/uc-ai/docs/tutorial/give-an-agent-a-memory/03-decide-what-it-writes/).
+
+## Change the MEMORY PROTOCOL block
+
+By default, UC AI appends the same MEMORY PROTOCOL block to every memory-enabled agent. The column `protocol_mode` of `uc_ai_memory_config` selects the block for one agent:
+
+| Mode | System prompt of the agent |
+| --- | --- |
+| `auto` (default) | The full block. Rule 1 tells the model to view `/memories` when the task can depend on an earlier conversation. |
+| `on_demand` | The same block, but rule 1 tells the model not to view memory by default. The model views `/memories` only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context. Rules 2 to 6 do not change. |
+| `none` | No block. The MEMORY tool still works, so the system prompt of the agent must tell the model how to use it. |
+
+Use `on_demand` for an agent whose questions are mostly lookups. Use `none` when your product has its own memory rules.
+
+The column `protocol_text` holds your own text. When it is set, UC AI appends this text and not the built-in block. It replaces the block in both `auto` and `on_demand`. In mode `none`, UC AI ignores it.
+
+Set the mode and the text when you enable memory. A null value keeps the stored value of an existing row. A new row gets `auto` and no text.
+
+```sql
+begin
+  uc_ai_memory.enable_for_agent(
+    p_agent_code    => 'SUPPORT_AGENT',
+    p_protocol_mode => uc_ai_memory.c_protocol_on_demand
+  );
+end;
+/
+```
+
+Use `set_protocol` to change an agent that is already enabled. It sets both values exactly as given. A null `p_protocol_text` goes back to the built-in text. The call raises an error when the agent has no memory configuration.
+
+```sql
+begin
+  -- own text, replaces the built-in block
+  uc_ai_memory.set_protocol(
+    p_agent_code    => 'SUPPORT_AGENT',
+    p_protocol_mode => uc_ai_memory.c_protocol_auto,
+    p_protocol_text => 'Memory notes live in /memories. Read them only for customer preferences.'
+  );
+
+  -- back to the built-in text of the on-demand mode
+  uc_ai_memory.set_protocol('SUPPORT_AGENT', uc_ai_memory.c_protocol_on_demand);
+end;
+/
+```
+
+`uc_ai_memory.get_memory_protocol(p_mode)` returns the built-in text of a mode. It returns null for `none` and raises an error for an unknown mode. A change takes effect on the next new session, because an open conversation keeps its system prompt.
 
 ## Size caps and housekeeping
 
