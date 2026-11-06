@@ -33,16 +33,17 @@ select trunc(created_at) as usage_date,
        provider,
        model,
        call_type,
+       agent_code,
        count(*) as call_count,
        count(case when status = 'error' then 1 end) as error_count,
-       sum(prompt_tokens) as prompt_tokens,
-       sum(completion_tokens) as completion_tokens,
+       sum(input_tokens) as input_tokens,
+       sum(output_tokens) as output_tokens,
        sum(reasoning_tokens) as reasoning_tokens,
        sum(total_tokens) as total_tokens,
        sum(pages) as pages,
        round(avg(duration_ms)) as avg_duration_ms
   from uc_ai_usage_log
  -- @dblinter ignore(g-3183): an alias in GROUP BY is not portable to databases before 23ai
- group by trunc(created_at), provider, model, call_type;
+ group by trunc(created_at), provider, model, call_type, agent_code;
 
-comment on table uc_ai_v_usage_daily is 'Usage log totals per day, provider, model and call type';
+comment on table uc_ai_v_usage_daily is 'Usage log totals per day, provider, model, call type and agent';

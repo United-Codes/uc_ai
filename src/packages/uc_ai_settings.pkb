@@ -3,6 +3,62 @@ as
 
   c_scope_prefix constant varchar2(31 char) := lower($$plsql_unit) || '.';
 
+  -- Copies the top-level keys of the JSON object in p_bag into pio_target. A bag
+  -- that is null or no JSON object adds nothing.
+  procedure copy_keys(
+    pio_target in out nocopy json_object_t
+  , p_bag    in clob
+  )
+  as
+    l_src  json_object_t;
+    l_keys json_key_list;
+  begin
+    if p_bag is null then
+      return;
+    end if;
+
+    begin
+      l_src := json_object_t.parse(p_bag);
+    exception
+      when others then -- @dblinter ignore(g-5030, g-5040): a bag that is no JSON object only means there is nothing to attribute
+        return;
+    end;
+
+    if l_src is null then
+      return;
+    end if;
+
+    l_keys := l_src.get_keys;
+    <<key_loop>>
+    for k in 1 .. l_keys.count loop
+      pio_target.put(l_keys(k), l_src.get(l_keys(k)));
+    end loop key_loop;
+  end copy_keys;
+
+  -- Run context of a usage log row: top-level keys of the caller's p_run_context
+  -- plus the keys of the run's context, the run's keys win. The reserved key that
+  -- tools receive is removed. Null when nothing is left or when a bag is no JSON
+  -- object (the log is metadata: a bad bag is dropped, not raised).
+  function merge_usage_run_context(
+    p_caller_context in clob
+  , p_run_context    in clob
+  ) return clob
+  as
+    l_result json_object_t := json_object_t();
+  begin
+    -- caller first, run second: on a conflict the run's value replaces the caller's
+    copy_keys(l_result, p_caller_context);
+    copy_keys(l_result, p_run_context);
+
+    l_result.remove(uc_ai.c_run_context_key);
+
+    if l_result.get_size = 0 then
+      return null;
+    end if;
+
+    return l_result.to_clob;
+  end merge_usage_run_context;
+
   -- Framework defaults, mirroring the values uc_ai.reset_globals restores.
   -- build_from_config starts from these and overlays whatever the config supplies,
   -- so a config that omits a key behaves exactly like a freshly reset global.
@@ -20,6 +76,7 @@ as
     l_s.ctx_apex_app_id                := null;
     l_s.ctx_exec_id                    := null;
     l_s.ctx_run_context                := null;
+    l_s.usage_run_context              := null;
 
     -- common
     l_s.base_url                       := null;
@@ -115,6 +172,10 @@ as
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context
                                           end;
+    l_s.usage_run_context              := merge_usage_run_context(
+                                            p_run_context
+                                          , case when l_ctx.agent_code is not null then l_ctx.run_context end
+                                          );
 
     -- common
     l_s.base_url                       := uc_ai.g_base_url;
@@ -217,6 +278,10 @@ as
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context
                                           end;
+    l_s.usage_run_context              := merge_usage_run_context(
+                                            p_run_context
+                                          , case when l_ctx.agent_code is not null then l_ctx.run_context end
+                                          );
 
     if p_config is null then
       return l_s;

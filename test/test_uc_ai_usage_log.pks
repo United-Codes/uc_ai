@@ -30,10 +30,13 @@ create or replace package test_uc_ai_usage_log as
 
   -- ---- mode ------------------------------------------------------------------
 
-  --%test(Off by default: a generate_text call writes no row)
-  procedure off_by_default_writes_nothing;
+  --%test(Default (no mode set): one autonomous row that survives a rollback of the caller)
+  procedure default_writes_autonomous_row;
 
-  --%test(Mode off in a p_config writes no row)
+  --%test(Default through the globals path writes a row as well)
+  procedure default_with_globals_writes_row;
+
+  --%test(Mode off in a p_config or in the global writes no row)
   procedure mode_off_writes_nothing;
 
   --%test(Mode transaction writes one row with provider, model, tokens and finish reason)
@@ -42,10 +45,10 @@ create or replace package test_uc_ai_usage_log as
   --%test(The row holds no prompt, system prompt or answer text)
   procedure row_holds_no_content;
 
-  --%test(The global uc_ai.g_usage_log switches the log on and reset_globals switches it off)
+  --%test(The global uc_ai.g_usage_log sets the mode and reset_globals resets it to null)
   procedure global_switch;
 
-  --%test(A g_usage_log key of a p_config switches the log on)
+  --%test(A g_usage_log key of a p_config picks the mode)
   procedure config_key_switches_on;
 
   --%test(An unknown g_usage_log value in a p_config raises the invalid config error)
@@ -62,8 +65,8 @@ create or replace package test_uc_ai_usage_log as
   --%test(A tool loop with three round trips logs one row with the summed usage)
   procedure tool_loop_logs_one_row;
 
-  --%test(embed logs prompt_tokens and total_tokens)
-  procedure embed_logs_prompt_tokens;
+  --%test(embed logs input_tokens and total_tokens)
+  procedure embed_logs_input_tokens;
 
   --%test(generate_embeddings logs exactly one row)
   procedure generate_embeddings_logs_once;
@@ -96,11 +99,51 @@ create or replace package test_uc_ai_usage_log as
   --%test(A call without a run context stores a null run_context)
   procedure no_run_context_is_null;
 
-  --%test(A call inside an agent run carries the execution id and the session id)
+  --%test(A call inside an agent run carries the execution id, the session id and agent_code)
   procedure agent_run_carries_execution_id;
 
-  --%test(A decision agent run logs a decide row with the execution id)
+  --%test(A decision agent run logs a decide row with the execution id and agent_code)
   procedure decision_agent_carries_execution_id;
+
+  -- ---- p_run_context on every call type ---------------------------------------
+
+  --%test(embed with p_config stores p_run_context and drops the reserved key)
+  procedure embed_run_context;
+
+  --%test(Positional 4-argument calls of generate_embeddings and embed with a p_config stay unambiguous)
+  procedure positional_config_calls;
+
+  --%test(An empty json_object_t() p_config gives the defaults, ignores the globals and carries p_run_context)
+  procedure empty_config_is_defaults;
+
+  --%test(generate_embeddings stores p_run_context)
+  procedure generate_embeddings_run_context;
+
+  --%test(ocr of a blob stores p_run_context)
+  procedure ocr_run_context;
+
+  --%test(ocr of a URL stores p_run_context)
+  procedure ocr_url_run_context;
+
+  --%test(ocr_text stores p_run_context)
+  procedure ocr_text_run_context;
+
+  --%test(decide stores p_run_context)
+  procedure decide_run_context;
+
+  -- ---- merged run context ------------------------------------------------------
+
+  --%test(Inside an agent run the row merges caller and run keys: caller key added, run key wins, reserved key absent)
+  procedure merge_inside_agent_run;
+
+  --%test(The same merge for the p_config overload of generate_text)
+  procedure merge_inside_agent_run_config;
+
+  --%test(The merge changes only the log: the context tools see stays the run's own)
+  procedure merge_leaves_tool_context_alone;
+
+  --%test(The daily view groups by agent_code)
+  procedure usage_view_has_agent_code;
 
   -- ---- housekeeping ----------------------------------------------------------
 

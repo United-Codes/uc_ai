@@ -13,10 +13,17 @@ as
   /*
    * Usage log: one metadata-only row in uc_ai_usage_log per provider call.
    *
-   * It is off by default. Turn it on with uc_ai.g_usage_log (or the g_usage_log
-   * key of a p_config or a prompt profile model configuration):
-   *   autonomous   the row is written in an autonomous transaction and committed
-   *   transaction  plain insert in the caller's transaction, no commit
+   * It is ON by default (mode autonomous). Set uc_ai.g_usage_log (or the
+   * g_usage_log key of a p_config or a prompt profile model configuration) to:
+   *   null / autonomous  the row is written in an autonomous transaction and
+   *                      committed, so it survives a rollback of the caller
+   *   transaction        plain insert in the caller's transaction, no commit
+   *   off                no row
+   * The table is the place to read token spend of every provider call, inside
+   * and outside agent runs. A row of a call in an agent run carries agent_code
+   * and agent_execution_id. Its run_context holds the keys of the caller's
+   * p_run_context plus the keys of the run's context (the run's keys win; the
+   * reserved _ctx key is removed). Tools still see only the run's context.
    *
    * A row never holds a prompt, a message, a result, a file, a tool argument or
    * an error message. See docs: guides/usage-log.
@@ -24,7 +31,8 @@ as
 
   /*
    * Internal: called by uc_ai after a provider call returned or raised. Reads the
-   * mode from p_settings.usage_log and returns at once when it is off. Builds the
+   * mode from p_settings.usage_log (null = autonomous) and returns at once when
+   * it is off. Builds the
    * row from the call result (usage numbers and finish reason only) and the
    * execution context in p_settings, then inserts it.
    *

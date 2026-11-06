@@ -98,10 +98,12 @@ as
   -- Usage log: one metadata-only row in uc_ai_usage_log per provider call
   -- (generate_text, embed, ocr, decide). Never holds a prompt, a result, a file
   -- or an error message. See uc_ai_usage_api.
-  --   null / off   no row (default)
-  --   autonomous   the row is written in an autonomous transaction and committed,
-  --                so it survives a rollback of the caller
-  --   transaction  plain insert in the caller's transaction, no commit
+  --   null / autonomous  the row is written in an autonomous transaction and
+  --                      committed, so it survives a rollback of the caller
+  --                      (default: null means autonomous)
+  --   transaction        plain insert in the caller's transaction, no commit
+  --   off                no row
+  -- reset_globals sets it back to null (= autonomous).
   c_usage_log_off         constant varchar2(20 char) := 'off';
   c_usage_log_autonomous  constant varchar2(20 char) := 'autonomous';
   c_usage_log_transaction constant varchar2(20 char) := 'transaction';
@@ -247,12 +249,25 @@ as
    *
    * Keys absent from p_config fall back to the framework defaults (the values
    * uc_ai.reset_globals restores), not to the current global values.
+   *
+   * p_run_context (last parameter, optional; only on this config overload): name/
+   * value pairs for attribution in the usage log (run_context column of
+   * uc_ai_usage_log), for example a document id. Outside an agent run it is stored
+   * as given. Inside an agent run the row holds these keys plus the keys of the
+   * run's context; the run's keys win on a conflict. The reserved key
+   * c_run_context_key is never stored. Never sent to a provider.
+   * The overloads without p_config have no p_run_context (so that a positional
+   * call with a p_config stays unambiguous). To attach a run context to
+   * embeddings, call this overload. p_config can be an empty json_object_t(): it
+   * behaves like the framework defaults (the same as uc_ai.reset_globals), but
+   * this variant does not read the package globals.
    */
   function generate_embeddings (
     p_input in json_array_t
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_array_t;
 
   /*
@@ -280,12 +295,25 @@ as
   /*
    * Config-driven variant of embed (same mechanism as the config-driven variant
    * of generate_embeddings: the package globals are not read or changed).
+   *
+   * p_run_context (last parameter, optional; only on this config overload): name/
+   * value pairs for attribution in the usage log (run_context column of
+   * uc_ai_usage_log), for example a document id. Outside an agent run it is stored
+   * as given. Inside an agent run the row holds these keys plus the keys of the
+   * run's context; the run's keys win on a conflict. The reserved key
+   * c_run_context_key is never stored. Never sent to a provider.
+   * The overloads without p_config have no p_run_context (so that a positional
+   * call with a p_config stays unambiguous). To attach a run context to
+   * embeddings, call this overload. p_config can be an empty json_object_t(): it
+   * behaves like the framework defaults (the same as uc_ai.reset_globals), but
+   * this variant does not read the package globals.
    */
   function embed (
     p_input in json_array_t
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*
@@ -306,6 +334,13 @@ as
    *
    * Settings such as g_apex_web_credential come from the package globals, like in
    * generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr (
     p_document   in blob
@@ -313,22 +348,38 @@ as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*
    * OCR of a document behind a public URL or a data: URL (Mistral only). A
    * data: URL is limited by the varchar2 size; use the blob overload for a
    * larger file.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr (
     p_url        in varchar2
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*
    * Same as ocr, returns only the text (result.markdown).
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr_text (
     p_document   in blob
@@ -336,6 +387,7 @@ as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return clob;
 
   /*
@@ -371,6 +423,13 @@ as
    *
    * Settings such as g_apex_web_credential and g_base_url come from the package
    * globals, like in generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function decide (
     p_state     in clob
@@ -379,6 +438,7 @@ as
   , p_model     in model_type default null
   , p_files     in json_array_t default null
   , p_options   in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*

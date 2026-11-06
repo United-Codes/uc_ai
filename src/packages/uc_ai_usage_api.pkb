@@ -73,8 +73,8 @@ as
       call_type
     , provider
     , model
-    , prompt_tokens
-    , completion_tokens
+    , input_tokens
+    , output_tokens
     , reasoning_tokens
     , total_tokens
     , pages
@@ -82,6 +82,7 @@ as
     , duration_ms
     , status
     , error_code
+    , agent_code
     , agent_execution_id
     , session_id
     , request_id
@@ -90,8 +91,8 @@ as
       p_row.call_type
     , p_row.provider
     , p_row.model
-    , p_row.prompt_tokens
-    , p_row.completion_tokens
+    , p_row.input_tokens
+    , p_row.output_tokens
     , p_row.reasoning_tokens
     , p_row.total_tokens
     , p_row.pages
@@ -99,6 +100,7 @@ as
     , p_row.duration_ms
     , p_row.status
     , p_row.error_code
+    , p_row.agent_code
     , p_row.agent_execution_id
     , p_row.session_id
     , p_row.request_id
@@ -137,8 +139,9 @@ as
     l_row   uc_ai_usage_log%rowtype;
     l_usage json_object_t;
   begin
-    l_mode := lower(p_settings.usage_log);
-    if l_mode is null or l_mode not in (uc_ai.c_usage_log_autonomous, uc_ai.c_usage_log_transaction) then
+    -- null (nothing configured) means autonomous; only 'off' turns the log off
+    l_mode := coalesce(lower(p_settings.usage_log), uc_ai.c_usage_log_autonomous);
+    if l_mode not in (uc_ai.c_usage_log_autonomous, uc_ai.c_usage_log_transaction) then
       return;
     end if;
 
@@ -148,10 +151,11 @@ as
     l_row.duration_ms        := duration_ms(p_started);
     l_row.status             := case when p_error_code is null then 'success' else 'error' end;
     l_row.error_code         := p_error_code;
+    l_row.agent_code         := p_settings.ctx_agent_code;
     l_row.agent_execution_id := p_settings.ctx_exec_id;
     l_row.session_id         := p_settings.ctx_session_id;
     l_row.request_id         := p_request_id;
-    l_row.run_context        := clean_run_context(p_settings.ctx_run_context);
+    l_row.run_context        := clean_run_context(p_settings.usage_run_context);
 
     if p_result is not null then
       -- ocr and decide report the model they used when the caller passed none
@@ -165,16 +169,16 @@ as
 
       if p_result.has('usage') and p_result.get('usage').is_object then
         l_usage := p_result.get_object('usage');
-        -- generate_text and embed say prompt_tokens, ocr and decide input_tokens
-        l_row.prompt_tokens     := coalesce(number_of(l_usage, 'prompt_tokens'), number_of(l_usage, 'input_tokens'));
-        l_row.completion_tokens := coalesce(number_of(l_usage, 'completion_tokens'), number_of(l_usage, 'output_tokens'));
+        -- the JSON usage of generate_text and embed says prompt_tokens, ocr and decide input_tokens
+        l_row.input_tokens      := coalesce(number_of(l_usage, 'prompt_tokens'), number_of(l_usage, 'input_tokens'));
+        l_row.output_tokens     := coalesce(number_of(l_usage, 'completion_tokens'), number_of(l_usage, 'output_tokens'));
         l_row.reasoning_tokens  := number_of(l_usage, 'reasoning_tokens');
         l_row.pages             := number_of(l_usage, 'pages');
         l_row.total_tokens      := coalesce(
                                      number_of(l_usage, 'total_tokens')
                                    , case
-                                       when l_row.prompt_tokens is not null and l_row.completion_tokens is not null
-                                       then l_row.prompt_tokens + l_row.completion_tokens
+                                       when l_row.input_tokens is not null and l_row.output_tokens is not null
+                                       then l_row.input_tokens + l_row.output_tokens
                                      end
                                    );
       end if;

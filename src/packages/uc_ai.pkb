@@ -390,11 +390,19 @@ create or replace package body uc_ai as
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
     l_settings uc_ai_settings.t_settings;
   begin
-    l_settings := uc_ai_settings.build_from_config(p_config, p_provider);
+    l_settings := uc_ai_settings.build_from_config(
+                    p_config      => p_config
+                  , p_provider    => p_provider
+                  , p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
     return dispatch_embed(
       p_input    => p_input
     , p_provider => p_provider
@@ -422,14 +430,16 @@ create or replace package body uc_ai as
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_array_t
   as
   begin
     return embed(
-      p_input    => p_input
-    , p_provider => p_provider
-    , p_model    => p_model
-    , p_config   => p_config
+      p_input       => p_input
+    , p_provider    => p_provider
+    , p_model       => p_model
+    , p_config      => p_config
+    , p_run_context => p_run_context
     ).get_array('embeddings');
   end generate_embeddings;
 
@@ -441,12 +451,19 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type
   , p_options    in json_object_t
+  , p_run_context in json_object_t
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+    l_settings uc_ai_settings.t_settings;
     l_started  timestamp with time zone := systimestamp;
     l_result   json_object_t;
   begin
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
     l_result := uc_ai_ocr.ocr(
       p_document   => p_document
     , p_url        => p_url
@@ -486,6 +503,7 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
   begin
@@ -496,6 +514,7 @@ create or replace package body uc_ai as
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
+    , p_run_context => p_run_context
     );
   end ocr;
 
@@ -504,6 +523,7 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
   begin
@@ -514,6 +534,7 @@ create or replace package body uc_ai as
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
+    , p_run_context => p_run_context
     );
   end ocr;
 
@@ -523,6 +544,7 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return clob
   as
   begin
@@ -532,6 +554,7 @@ create or replace package body uc_ai as
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
+    , p_run_context => p_run_context
     ).get_clob('markdown');
   end ocr_text;
 
@@ -542,12 +565,19 @@ create or replace package body uc_ai as
   , p_model     in model_type default null
   , p_files     in json_array_t default null
   , p_options   in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+    l_settings uc_ai_settings.t_settings;
     l_started  timestamp with time zone := systimestamp;
     l_result   json_object_t;
   begin
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
     l_result := uc_ai_decisions.decide(
       p_state     => p_state
     , p_questions => p_questions
