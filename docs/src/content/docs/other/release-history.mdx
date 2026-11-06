@@ -5,6 +5,45 @@ sidebar:
   order: 3
 ---
 
+## v26.6
+
+To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`.
+
+**Behavior notes**:
+
+- **A call for a tool that was not offered returns an error result.** This applies to an inactive tool, a tool outside the tag set, a tool that a gate hides, and an unknown tool name. UC AI no longer raises `ORA-20504` and no longer stops the run. UC AI does not run the tool. The model receives a JSON result that says the tool is not available anymore, and the run goes on. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
+- **The `before_tool_call` hook fires only for a call that runs.** If the model calls a tool that the run did not offer, UC AI does not call the hook. Audit, budget, and rate-limit hooks see only the calls that run. See [`before_tool_call`](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional).
+- **The default MEMORY PROTOCOL tells the model when to read memory and what to record.** The text that UC AI adds to the system prompt of an agent with memory changed in these ways:
+  - The model no longer must view `/memories` before anything else. It checks memory when the task can depend on an earlier conversation.
+  - The model records only lasting knowledge, such as preferences, decisions, and corrections. It does not record answers, figures, totals, search results, or negative results.
+  - If memory and a tool disagree, the model trusts the tool.
+  - The rule that the model must assume an interruption is removed.
+  - The description of the `MEMORY` tool no longer tells the model to view `/memories` first. It describes the commands only.
+
+  Existing memory stores are not changed. Entries that the model wrote under the old rules, for example stored answers, stay in the store until you delete them. See [Agent memory](/products/uc-ai/docs/guides/agent-memory/).
+
+**Features**:
+
+Tools:
+
+- **[Offer a tool only when a condition is true](/products/uc-ai/docs/guides/tools/#offer-a-tool-only-when-a-condition-is-true).** A tool can have two gates. UC AI offers the tool to the model only when each gate that is set lets the tool through.
+  - `p_server_condition` of `uc_ai_tools_api.create_tool_from_schema` and `merge_tool_from_schema` takes the body of a PL/SQL function that returns a `BOOLEAN`. The function reads the run context in the bind variable `:CTX`. UC AI checks the syntax when you register the tool.
+  - `p_authorization_schema` names an APEX authorization scheme. UC AI now enforces the scheme with `apex_authorization.is_authorized`. The scheme does not grant access without an APEX session, and not in the technical session `UC_AI_AGENT_EXEC` of a background agent run.
+
+  If a condition returns `null` or raises an error, UC AI does not offer the tool and writes the error to the log. `uc_ai_tools_api.get_tools_array` has the new parameter `p_run_context`. `uc_ai_tools_api.execute_tool` does not check the gates.
+
+Agent memory:
+
+- **Set the memory protocol for each agent.** The new column `uc_ai_memory_config.protocol_mode` controls the MEMORY PROTOCOL block in the system prompt of the agent. The new column `protocol_text` holds your own text. Use the constants `uc_ai_memory.c_protocol_auto`, `c_protocol_on_demand`, and `c_protocol_none` for the mode:
+
+  | Mode | Meaning |
+  | --- | --- |
+  | `auto` (default) | The agent gets the default block. |
+  | `on_demand` | Memory is available. The model views it only when the user refers to an earlier conversation or a stored preference, or when the task needs earlier context. |
+  | `none` | The agent gets no block. The `MEMORY` tool still works. Your own prompt describes how to use it. |
+
+  If `protocol_text` is set, your text replaces the built-in block. `uc_ai_memory.enable_for_agent` has the new parameters `p_protocol_mode` and `p_protocol_text`. To change the values of an agent that has memory, call the new procedure `uc_ai_memory.set_protocol(p_agent_code, p_protocol_mode, p_protocol_text)`. `uc_ai_memory.get_memory_protocol` has the new optional parameter `p_mode`. See [Change the MEMORY PROTOCOL block](/products/uc-ai/docs/guides/agent-memory/#change-the-memory-protocol-block).
+
 ## v26.5
 
 To upgrade, run the `upgrade_uc_ai.sql` script attached to the [GitHub release](https://github.com/United-Codes/uc_ai/releases). The script changes the tables, the triggers, the packages, and the views in one run. It replaces `upgrade_packages.sql` and the migration scripts. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).
