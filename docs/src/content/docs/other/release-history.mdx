@@ -7,7 +7,7 @@ sidebar:
 
 ## v26.6
 
-To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`.
+To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`. It creates the table `uc_ai_usage_log`.
 
 **Behavior notes**:
 
@@ -21,6 +21,8 @@ To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/pro
   - The description of the `MEMORY` tool no longer tells the model to view `/memories` first. It describes the commands only.
 
   Existing memory stores are not changed. Entries that the model wrote under the old rules, for example stored answers, stay in the store until you delete them. See [Agent memory](/products/uc-ai/docs/guides/agent-memory/).
+- **A response schema keeps the model configuration of the profile.** Before, `execute_agent` with `p_response_schema` replaced the `model_config_json` of a profile agent with the schema alone. The run then lost the credential, the reasoning settings, the base URL, and the tool tags of the profile. Now UC AI adds the schema to the configuration of the profile.
+- **The synthetic APEX session of an agent run uses a fixed application.** If an agent runs outside APEX, UC AI creates an APEX session. Before, UC AI used the first application that the query returned, in any workspace. Now UC AI uses the lowest application ID of the current workspace. If no workspace is set, UC AI uses the lowest application ID of all workspaces except `INTERNAL`. The initialization code of this application runs when UC AI creates the session. See [Control the APEX session of an agent run](/products/uc-ai/docs/guides/tools/#control-the-apex-session-of-an-agent-run).
 
 **Features**:
 
@@ -31,6 +33,29 @@ Tools:
   - `p_authorization_schema` names an APEX authorization scheme. UC AI now enforces the scheme with `apex_authorization.is_authorized`. The scheme does not grant access without an APEX session, and not in the technical session `UC_AI_AGENT_EXEC` of a background agent run.
 
   If a condition returns `null` or raises an error, UC AI does not offer the tool and writes the error to the log. `uc_ai_tools_api.get_tools_array` has the new parameter `p_run_context`. `uc_ai_tools_api.execute_tool` does not check the gates.
+
+Usage log:
+
+- **[Record each provider call](/products/uc-ai/docs/guides/usage-log/).** The new table `uc_ai_usage_log` gets one row for each call of `generate_text`, `embed`, `generate_embeddings`, `ocr`, `ocr_text`, and `decide`. Decision agents write a row too. The row holds the provider, the model, the token counts, the finish reason, the duration, and the status. If the call runs inside an agent run, the row holds the execution ID and the session ID. The row also holds the run context of the caller. UC AI does not store prompts, results, files, or error messages.
+
+  The log is off by default. Set the new global `uc_ai.g_usage_log`, or the key `g_usage_log` in `p_config` or in the configuration of a prompt profile:
+
+  | Value | Meaning |
+  | --- | --- |
+  | `off` (default) | UC AI writes no row. |
+  | `autonomous` | UC AI writes the row in an autonomous transaction and commits it. The row stays after a rollback of the caller. |
+  | `transaction` | UC AI inserts the row in the transaction of the caller and does not commit. |
+
+  If UC AI cannot write the row, the call continues and UC AI writes the error to the log. To delete old rows, call `uc_ai_usage_api.purge(p_older_than)`. The new view `uc_ai_v_usage_daily` shows the totals for each day, provider, model, and call type.
+
+Embeddings:
+
+- **[Get the token usage of embeddings](/products/uc-ai/docs/api/generate_embeddings/#get-token-usage-with-embed).** The new function `uc_ai.embed` has the same parameters as `generate_embeddings`. It returns a JSON object with the keys `embeddings`, `usage`, `provider`, and `model`. `usage` holds `prompt_tokens` and `total_tokens`. If the provider does not report a count, the value is `null`. `generate_embeddings` is not changed.
+
+Agents:
+
+- **[Override the provider, the model, and the configuration for one run](/products/uc-ai/docs/guides/multi-agent-systems/#overriding-the-provider-model-and-configuration).** `execute_agent` has the new parameters `p_provider_override`, `p_model_override`, and `p_config_override`. They apply to profile agents and orchestrator agents. UC AI merges `p_config_override` into the configuration of the profile. Nested objects merge key by key. For other values, the value of the override replaces the value of the profile. The overrides apply only to this run. Nested runs do not get them. For other agent types, the parameters raise `ORA-20503`. The new function `uc_ai_prompt_profiles_api.merge_json_objects` does the merge.
+- **Choose the application of the synthetic APEX session.** `uc_ai_agent_exec_api.create_apex_session_if_needed` has the new parameter `p_app_id`. Call it before the agent run to create the session in this application.
 
 Agent memory:
 
