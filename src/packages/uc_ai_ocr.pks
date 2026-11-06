@@ -34,7 +34,7 @@ as
    * p_url is supported by Mistral only; the other providers raise -20508.
    *
    * Errors before any HTTP call:
-   *   -20306  p_provider is null, unknown or has no OCR support (the message lists mistral, oci, ollama)
+   *   -20306  p_provider is null, unknown or has no OCR support (the message lists mistral, oci, ollama, tesseract)
    *   -20508  the media type is null or not supported by the provider
    *   -20503  the document is empty, or an option has the wrong shape
    *   -20502  OCI without uc_ai_oci.g_compartment_id, Ollama without p_model
@@ -67,6 +67,27 @@ as
    * leaves the UNREADABLE line out), system (system message), options, keep_alive
    * and think (passed on). pages accepts [0] only (another page raises -20508);
    * tables is accepted and ignored, the default prompt asks for tables.
+   *
+   * Tesseract: the call goes to an Apache Tika server (4.x, image apache/tika
+   * with the -full tag) that runs Tesseract. The URL is uc_ai.g_base_url, default
+   * http://localhost:9998; g_apex_web_credential is optional (Tika has no
+   * authentication, a proxy in front can have some). p_model is ignored; model is
+   * 'tesseract'. PDF, PNG, JPEG, TIFF, BMP and GIF; other types raise -20508.
+   * Without options the raw file is sent with PUT /tika/json/html. The options
+   * language (e.g. 'deu+eng'), ocr_strategy (auto, no_ocr, ocr_only,
+   * ocr_and_text_extraction; PDFs only) and config (an object: a Tika request
+   * configuration, language and ocr_strategy are set into it) send a multipart
+   * POST to /tika/config/json/html. That needs "server": {"allowPerRequestConfig":
+   * true} in the Tika configuration, else -20302 (HTTP 403). The option
+   * extra_body raises -20503. pages (0-based) filters the result; tables is
+   * accepted and ignored.
+   * A PDF with a text layer is read without OCR unless ocr_strategy says so;
+   * its tables become Markdown tables. OCR text has no tables, blocks or
+   * dimensions. A page without text has empty markdown; a document without
+   * text gives the warning 'Tesseract found no text'. A parse failure that Tika
+   * reports in a 200 response (tk:exception:container-exception, e.g. a language
+   * that is not installed) raises -20302; other tk:exception:* keys become
+   * warnings. usage has pages and bytes.
    */
   function ocr (
     p_document   in blob

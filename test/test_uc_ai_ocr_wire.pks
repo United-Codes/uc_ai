@@ -309,6 +309,67 @@ create or replace package test_uc_ai_ocr_wire as
   --%test(Ollama: the request body and the base64 never appear in the log)
   procedure ollama_body_is_not_logged;
 
+  -- Tesseract (Apache Tika server) --------------------------------------------------
+  -- The samples in test/samples/tesseract are real Tika 4 responses. The error
+  -- bodies, the entity and pipe cases and the other tk:exception key are written
+  -- out here.
+  --%test(Tesseract: without options the raw file goes with PUT to /tika/json/html on the local default, with the media type as Content-Type and the web credential)
+  procedure tesseract_default_request;
+
+  --%test(Tesseract: base_url replaces the host, a trailing slash does not double, and the config endpoint uses the same host)
+  procedure tesseract_base_url;
+
+  --%test(Tesseract: language sends a multipart POST to /tika/config/json/html with a file part and a config part)
+  procedure tesseract_multipart_language;
+
+  --%test(Tesseract: config, language and ocr_strategy are merged; the keys of config stay and the options object of the caller is not changed)
+  procedure tesseract_config_merge;
+
+  --%test(Tesseract: ocr_strategy alone and config alone send a multipart POST; the strategy is case-insensitive)
+  procedure tesseract_strategy_and_config_only;
+
+  --%test(Tesseract: options of the wrong shape raise -20503 and no request is sent)
+  procedure tesseract_invalid_options;
+
+  --%test(Tesseract: WebP raises -20508 and no request is sent)
+  procedure tesseract_webp_raises;
+
+  --%test(Tesseract: a PDF with a text layer gives one page, the text and the table as a Markdown table with a header separator)
+  procedure tesseract_text_layer_result;
+
+  --%test(Tesseract: a two page OCR response gives two pages and the pages option filters them)
+  procedure tesseract_two_pages;
+
+  --%test(Tesseract: an image gives one page with the OCR text and the umlauts; usage.pages is 1)
+  procedure tesseract_image_result;
+
+  --%test(Tesseract: a response without text gives an empty page and the warning Tesseract found no text)
+  procedure tesseract_no_text_warning;
+
+  --%test(Tesseract: a container exception in a 200 raises -20302 with the first line only)
+  procedure tesseract_container_exception;
+
+  --%test(Tesseract: HTTP 403 raises -20302 with the allowPerRequestConfig hint when options were sent, and without the hint when not)
+  procedure tesseract_http_403;
+
+  --%test(Tesseract: a plain text HTTP 500 raises -20302 with the first line of the body)
+  procedure tesseract_http_500;
+
+  --%test(Tesseract: another tk:exception key becomes a warning and the text is kept)
+  procedure tesseract_other_exception_warning;
+
+  --%test(Tesseract: entities are decoded once and pipes in table cells are escaped)
+  procedure tesseract_entities_and_pipes;
+
+  --%test(Tesseract: usage.pages is xmpTPg:NPages, else the page count, and usage.bytes is the size of the document; model is tesseract)
+  procedure tesseract_usage_and_model;
+
+  --%test(Tesseract: ocr_text returns the markdown of ocr)
+  procedure tesseract_ocr_text;
+
+  --%test(Tesseract: a URL instead of a blob raises -20508 and no request is sent)
+  procedure tesseract_url_overload_raises;
+
   --%test(Providers without OCR raise -20306 and the message lists the OCR providers, no request is sent)
   procedure unsupported_ocr_providers;
 

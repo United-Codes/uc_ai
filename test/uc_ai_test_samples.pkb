@@ -2916,6 +2916,292 @@ create or replace package body uc_ai_test_samples as
         return q'~{"model":"typesafe/jev-1.13-20260917","answers":{"department":{"type":"choice","choice":"billing","probabilities":{"billing":1,"support":0,"sales":0},"confidence":1},"severity":{"type":"score","score":1.97,"legend":{"0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue.","2":"The customer cannot continue or lost money."},"probabilities":{"0":0,"1":0.03,"2":0.97},"confidence":0.95},"wants_refund":{"type":"noul","noul":0.99}},"usage":{"input_tokens":458,"output_tokens":71,"cost":0.000019236},"id":"gen-dec-REDACTED","provider":"TypeSafe"}
 ~';
 
+      when 'tesseract/ocr-pdf-text-layer-response' then
+        return q'~{
+  "xmp:pdf:PDFVersion": "1.7",
+  "xmp:CreatorTool": "Writer",
+  "pdf:has-xfa": "false",
+  "pdf:chars-per-page": "286",
+  "dc:format": "application/pdf; version=1.7",
+  "access-permission:assemble-document": "true",
+  "pdf:num-3d-annotations": "0",
+  "pdf:docinfo:creator-tool": "Writer",
+  "tk:content-type-magic-detected": "application/pdf",
+  "pdf:unmapped-unicode-chars-per-page": "0",
+  "pdf:encrypted": "false",
+  "xmp:CreateDate": "2025-07-14T19:01:55Z",
+  "pdf:overall-percentage-unmapped-unicode-chars": "0.0",
+  "pdf:has-xmp": "true",
+  "access-permission:can-print-faithful": "true",
+  "xmp:ModifyDate": "2025-07-14T19:01:55Z",
+  "pdf:contains-damaged-font": "false",
+  "pdf:has-marked-content": "true",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "access-permission:modify-annotations": "true",
+  "access-permission:extract-for-accessibility": "true",
+  "access-permission:fill-in-form": "true",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "pdf:docinfo:producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "pdf:marked-content-pages-fallback": "0",
+  "pdf:incremental-update-count": "0",
+  "dcterms:created": "2025-07-14T19:01:55Z",
+  "dcterms:modified": "2025-07-14T19:01:55Z",
+  "pdf:has-collection": "false",
+  "pdf:eof-offsets": "34116",
+  "pdf:marked-content-pages-tagged": "1",
+  "pdf:pdf-version": "1.7",
+  "access-permission:can-modify": "true",
+  "pdf:contains-non-embedded-font": "false",
+  "access-permission:extract-content": "true",
+  "Content-Length": "34116",
+  "Content-Type": "application/pdf",
+  "tk:content-type-parser-override": "application/pdf",
+  "access-permission:can-print": "true",
+  "xmp:MetadataDate": "2025-07-14T19:01:55Z",
+  "dc:language": "en-US",
+  "pdf:producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "xmp:pdf:Producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "tk:version-count": "0",
+  "xmpTPg:NPages": "1",
+  "pdf:total-unmapped-unicode-chars": "0",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"xmp:pdf:PDFVersion\" content=\"1.7\">\n<meta name=\"xmp:CreatorTool\" content=\"Writer\">\n<meta name=\"pdf:incremental-update-count\" content=\"0\">\n<meta name=\"pdf:has-xfa\" content=\"false\">\n<meta name=\"dcterms:created\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dcterms:modified\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dc:format\" content=\"application/pdf; version=1.7\">\n<meta name=\"access-permission:assemble-document\" content=\"true\">\n<meta name=\"pdf:has-collection\" content=\"false\">\n<meta name=\"pdf:eof-offsets\" content=\"34116\">\n<meta name=\"pdf:docinfo:creator-tool\" content=\"Writer\">\n<meta name=\"tk:content-type-magic-detected\" content=\"application/pdf\">\n<meta name=\"pdf:pdf-version\" content=\"1.7\">\n<meta name=\"access-permission:can-modify\" content=\"true\">\n<meta name=\"pdf:encrypted\" content=\"false\">\n<meta name=\"xmp:CreateDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"Content-Length\" content=\"34116\">\n<meta name=\"access-permission:extract-content\" content=\"true\">\n<meta name=\"Content-Type\" content=\"application/pdf\">\n<meta name=\"pdf:has-xmp\" content=\"true\">\n<meta name=\"tk:content-type-parser-override\" content=\"application/pdf\">\n<meta name=\"access-permission:can-print-faithful\" content=\"true\">\n<meta name=\"xmp:ModifyDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"access-permission:can-print\" content=\"true\">\n<meta name=\"xmp:MetadataDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dc:language\" content=\"en-US\">\n<meta name=\"pdf:producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"xmp:pdf:Producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"tk:version-count\" content=\"0\">\n<meta name=\"xmpTPg:NPages\" content=\"1\">\n<meta name=\"pdf:has-marked-content\" content=\"true\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.pdf.PDFParser\">\n<meta name=\"access-permission:modify-annotations\" content=\"true\">\n<meta name=\"access-permission:extract-for-accessibility\" content=\"true\">\n<meta name=\"access-permission:fill-in-form\" content=\"true\">\n<meta name=\"pdf:docinfo:producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"pdf:docinfo:created\" content=\"2025-07-14T19:01:55Z\">\n<title></title>\n</head>\n<body><div class=\"page\"><p>List of users:</p>\n<table><tr>\t<td><p>First Name</p>\n</td>\t<td><p>Last Name</p>\n</td>\t<td><p>Email</p>\n</td></tr>\n<tr>\t<td><p>Michael</p>\n</td>\t<td><p>Scott</p>\n</td>\t<td><p>michael.scott@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Pam</p>\n</td>\t<td><p>Beesly</p>\n</td>\t<td><p>pam.beesly@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Jim</p>\n</td>\t<td><p>Halpert</p>\n</td>\t<td><p>jim.halpert@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Angela</p>\n</td>\t<td><p>Martin</p>\n</td>\t<td><p>angela.martin@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Dwight</p>\n</td>\t<td><p>Schrute</p>\n</td>\t<td><p>dwight.schrute@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Kevin</p>\n</td>\t<td><p>Malone</p>\n</td>\t<td><p>kevin.malone@dundermifflin.com</p>\n</td></tr>\n</table>\n</div>\n</body></html>",
+  "pdf:docinfo:created": "2025-07-14T19:01:55Z",
+  "pdf:ocr-page-count": "0",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-pdf-two-pages-response' then
+        return q'~{
+  "pdf:docinfo:title": "two",
+  "xmp:CreatorTool": "https://imagemagick.org",
+  "pdf:incremental-update-count": "0",
+  "pdf:has-xfa": "false",
+  "dc:creator": "https://imagemagick.org",
+  "pdf:chars-per-page": [
+    "0",
+    "0"
+  ],
+  "tk:resource-name": "two.pdf",
+  "dcterms:created": "2026-10-26T08:22:54Z",
+  "dcterms:modified": "2026-10-26T08:22:54Z",
+  "dc:format": "application/pdf; version=1.3",
+  "access-permission:assemble-document": "true",
+  "pdf:num-3d-annotations": "0",
+  "pdf:has-collection": "false",
+  "pdf:eof-offsets": "80635",
+  "pdf:docinfo:creator-tool": "https://imagemagick.org",
+  "tk:content-type-magic-detected": "application/pdf",
+  "pdf:docinfo:modified": "2026-10-26T08:22:54Z",
+  "pdf:pdf-version": "1.3",
+  "pdf:unmapped-unicode-chars-per-page": [
+    "0",
+    "0"
+  ],
+  "access-permission:can-modify": "true",
+  "pdf:encrypted": "false",
+  "dc:title": "two",
+  "pdf:contains-non-embedded-font": "false",
+  "Content-Length": "80635",
+  "access-permission:extract-content": "true",
+  "Content-Type": "application/pdf",
+  "pdf:has-xmp": "false",
+  "tk:content-type-parser-override": "application/pdf",
+  "access-permission:can-print-faithful": "true",
+  "pdf:docinfo:creator": "https://imagemagick.org",
+  "access-permission:can-print": "true",
+  "pdf:contains-damaged-font": "false",
+  "pdf:producer": "https://imagemagick.org",
+  "tk:version-count": "0",
+  "xmpTPg:NPages": "2",
+  "pdf:has-marked-content": "false",
+  "pdf:total-unmapped-unicode-chars": "0",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"pdf:docinfo:title\" content=\"two\">\n<meta name=\"xmp:CreatorTool\" content=\"https://imagemagick.org\">\n<meta name=\"pdf:incremental-update-count\" content=\"0\">\n<meta name=\"pdf:has-xfa\" content=\"false\">\n<meta name=\"dc:creator\" content=\"https://imagemagick.org\">\n<meta name=\"tk:resource-name\" content=\"two.pdf\">\n<meta name=\"dcterms:created\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"dcterms:modified\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"dc:format\" content=\"application/pdf; version=1.3\">\n<meta name=\"access-permission:assemble-document\" content=\"true\">\n<meta name=\"pdf:has-collection\" content=\"false\">\n<meta name=\"pdf:eof-offsets\" content=\"80635\">\n<meta name=\"pdf:docinfo:creator-tool\" content=\"https://imagemagick.org\">\n<meta name=\"tk:content-type-magic-detected\" content=\"application/pdf\">\n<meta name=\"pdf:docinfo:modified\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"pdf:pdf-version\" content=\"1.3\">\n<meta name=\"access-permission:can-modify\" content=\"true\">\n<meta name=\"pdf:encrypted\" content=\"false\">\n<meta name=\"dc:title\" content=\"two\">\n<meta name=\"Content-Length\" content=\"80635\">\n<meta name=\"access-permission:extract-content\" content=\"true\">\n<meta name=\"Content-Type\" content=\"application/pdf\">\n<meta name=\"pdf:has-xmp\" content=\"false\">\n<meta name=\"tk:content-type-parser-override\" content=\"application/pdf\">\n<meta name=\"access-permission:can-print-faithful\" content=\"true\">\n<meta name=\"pdf:docinfo:creator\" content=\"https://imagemagick.org\">\n<meta name=\"access-permission:can-print\" content=\"true\">\n<meta name=\"pdf:producer\" content=\"https://imagemagick.org\">\n<meta name=\"tk:version-count\" content=\"0\">\n<meta name=\"xmpTPg:NPages\" content=\"2\">\n<meta name=\"pdf:has-marked-content\" content=\"false\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.CompositeParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.pdf.PDFParser\">\n<meta name=\"access-permission:modify-annotations\" content=\"true\">\n<meta name=\"access-permission:extract-for-accessibility\" content=\"true\">\n<meta name=\"access-permission:fill-in-form\" content=\"true\">\n<meta name=\"pdf:docinfo:producer\" content=\"https://imagemagick.org\">\n<meta name=\"pdf:docinfo:created\" content=\"2026-10-26T08:22:54Z\">\n<title>two</title>\n</head>\n<body><div class=\"page\"><div class=\"ocr\">List of users:\n\nFirst Name Last Name Email\n\nMichael Scott michael.scott@dundermifflin.com\nPam Beesly pam.beesly@dundermifflin.com\nJim Halpert jim.halpert@dundermifflin.com\nAngela Martin angela.martin@dundermifflin.com\nDwight Schrute dwight.schrute@dundermifflin.com\nKevin Malone kevin.malone@dundermifflin.com\n\n</div>\n\n</div>\n<div class=\"page\"><div class=\"ocr\">List of users:\n\nFirst Name Last Name Email\n\nMichael Scott michael.scott@dundermifflin.com\nPam Beesly pam.beesly@dundermifflin.com\nJim Halpert jim.halpert@dundermifflin.com\nAngela Martin angela.martin@dundermifflin.com\nDwight Schrute dwight.schrute@dundermifflin.com\nKevin Malone kevin.malone@dundermifflin.com\n\n</div>\n\n</div>\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "access-permission:modify-annotations": "true",
+  "access-permission:extract-for-accessibility": "true",
+  "access-permission:fill-in-form": "true",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "pdf:docinfo:producer": "https://imagemagick.org",
+  "pdf:docinfo:created": "2026-10-26T08:22:54Z",
+  "pdf:ocr-page-count": "2",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-png-german-response' then
+        return q'~{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"1\">\n<meta name=\"img:height\" content=\"300\">\n<meta name=\"img:width\" content=\"1400\">\n<meta name=\"img:Document ImageModificationTime\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"img:tIME\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"tiff:ImageLength\" content=\"300\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"tk:resource-name\" content=\"german.png\">\n<meta name=\"img:Data BitsPerSample\" content=\"8\">\n<meta name=\"img:cHRM\" content=\"whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:bKGD bKGD_Grayscale\" content=\"255\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"GRAY\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"12541\">\n<meta name=\"tiff:BitsPerSample\" content=\"8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Chroma BackgroundColor\" content=\"red=255, green=255, blue=255\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.CompositeParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"1400\">\n<meta name=\"img:IHDR\" content=\"width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<title></title>\n</head>\n<body><div class=\"ocr\">Gr\u00f6\u00dfen\u00e4nderung f\u00fcr B\u00fcrogeb\u00e4ude\nStra\u00dfe: M\u00fcllerstra\u00dfe 12, K\u00f6ln\n\n\u00dcberm\u00e4\u00dfige Geb\u00fchren \u00e45U\u00df\n</div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-png-no-text-response' then
+        return q'~{
+  "img:Chroma NumChannels": "3",
+  "img:height": "200",
+  "img:width": "200",
+  "tiff:ImageLength": "200",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "img:Data BitsPerSample": "8 8 8",
+  "tk:content-type-magic-detected": "image/png",
+  "img:Chroma ColorSpaceType": "RGB",
+  "img:Compression CompressionTypeName": "deflate",
+  "tiff:BitsPerSample": "8 8 8",
+  "Content-Length": "32865",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:UnknownChunks UnknownChunk": "eXIf",
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"3\">\n<meta name=\"img:height\" content=\"200\">\n<meta name=\"img:width\" content=\"200\">\n<meta name=\"tiff:ImageLength\" content=\"200\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"img:Data BitsPerSample\" content=\"8 8 8\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"RGB\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"32865\">\n<meta name=\"tiff:BitsPerSample\" content=\"8 8 8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:UnknownChunks UnknownChunk\" content=\"eXIf\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"200\">\n<meta name=\"img:IHDR\" content=\"width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<meta name=\"img:sRGB\" content=\"Perceptual\">\n<title></title>\n</head>\n<body><div class=\"ocr\"></div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "200",
+  "img:IHDR": "width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "img:sRGB": "Perceptual",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-unknown-language-response' then
+        return q'~{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "tk:exception:container-exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1 err msg: Error opening data file /usr/share/tesseract-ocr/5/tessdata/xyz.traineddata\nPlease make sure the TESSDATA_PREFIX environment variable is set to your \"tessdata\" directory.\nFailed loading language 'xyz'\nTesseract couldn't load any languages!\nCould not initialize tesseract.\n\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.runOCRProcess(TesseractOCRParser.java:548)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.doOCR(TesseractOCRParser.java:501)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:389)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:289)\n\tat org.apache.tika.parser.enricher.ContentEnrichers$GuardedEnricher.parse(ContentEnrichers.java:579)\n\tat org.apache.tika.parser.image.AbstractImageParser.parse(AbstractImageParser.java:97)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.AutoDetectParser.parse(AutoDetectParser.java:201)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseConcatenated(ParseHandler.java:243)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseWithStream(ParseHandler.java:103)\n\tat org.apache.tika.pipes.core.server.PipesWorker.parseFromTuple(PipesWorker.java:533)\n\tat org.apache.tika.pipes.core.server.PipesWorker.doCall(PipesWorker.java:134)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:122)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:66)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)\n\tat java.base/java.lang.Thread.run(Thread.java:1474)\n",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
       when 'typesafe/decisions/choices_255_response' then
         return q'~{"model":"jev-1.13.0","answers":{"c":{"type":"choice","choice":"cat_0","confidence":0.99,"probabilities":{"cat_47":0.0,"cat_92":0.0,"cat_58":0.0,"cat_110":0.0,"cat_104":0.0,"cat_31":0.0,"cat_27":0.0,"cat_111":0.0,"cat_35":0.0,"cat_168":0.0,"cat_161":0.0,"cat_175":0.0,"cat_242":0.0,"cat_195":0.0,"cat_239":0.0,"cat_1":0.0,"cat_179":0.0,"cat_56":0.0,"cat_222":0.0,"cat_13":0.0,"cat_55":0.0,"cat_108":0.0,"cat_78":0.0,"cat_254":0.0,"cat_227":0.0,"cat_30":0.0,"cat_208":0.0,"cat_156":0.0,"cat_137":0.0,"cat_141":0.0,"cat_43":0.0,"cat_83":0.0,"cat_123":0.0,"cat_131":0.0,"cat_251":0.0,"cat_80":0.0,"cat_235":0.0,"cat_95":0.0,"cat_129":0.0,"cat_219":0.0,"cat_76":0.0,"cat_112":0.0,"cat_214":0.0,"cat_174":0.0,"cat_204":0.0,"cat_228":0.0,"cat_184":0.0,"cat_11":0.0,"cat_200":0.0,"cat_191":0.0,"cat_89":0.0,"cat_88":0.0,"cat_166":0.0,"cat_158":0.0,"cat_106":0.0,"cat_192":0.0,"cat_250":0.0,"cat_121":0.0,"cat_39":0.0,"cat_126":0.0,"cat_51":0.0,"cat_186":0.0,"cat_86":0.0,"cat_38":0.0,"cat_217":0.0,"cat_15":0.0,"cat_6":0.0,"cat_216":0.0,"cat_41":0.0,"cat_73":0.0,"cat_26":0.0,"cat_233":0.0,"cat_143":0.0,"cat_241":0.0,"cat_115":0.0,"cat_128":0.0,"cat_220":0.0,"cat_46":0.0,"cat_154":0.0,"cat_67":0.0,"cat_209":0.0,"cat_74":0.0,"cat_130":0.0,"cat_3":0.0,"cat_18":0.0,"cat_0":0.99,"cat_238":0.0,"cat_245":0.0,"cat_187":0.0,"cat_72":0.0,"cat_215":0.0,"cat_2":0.0,"cat_152":0.0,"cat_33":0.0,"cat_182":0.0,"cat_54":0.0,"cat_193":0.0,"cat_102":0.0,"cat_150":0.0,"cat_134":0.0,"cat_136":0.0,"cat_181":0.0,"cat_189":0.0,"cat_142":0.0,"cat_52":0.0,"cat_249":0.0,"cat_14":0.0,"cat_48":0.0,"cat_229":0.0,"cat_201":0.0,"cat_45":0.0,"cat_71":0.0,"cat_234":0.0,"cat_202":0.0,"cat_21":0.0,"cat_198":0.0,"cat_84":0.0,"cat_176":0.0,"cat_246":0.0,"cat_162":0.0,"cat_53":0.0,"cat_178":0.0,"cat_120":0.0,"cat_119":0.0,"cat_19":0.0,"cat_194":0.0,"cat_81":0.0,"cat_139":0.0,"cat_77":0.0,"cat_82":0.0,"cat_116":0.0,"cat_103":0.0,"cat_221":0.0,"cat_155":0.0,"cat_5":0.0,"cat_147":0.0,"cat_101":0.0,"cat_75":0.0,"cat_20":0.0,"cat_169":0.0,"cat_244":0.0,"cat_223":0.0,"cat_153":0.0,"cat_69":0.0,"cat_225":0.0,"cat_60":0.0,"cat_149":0.0,"cat_172":0.0,"cat_109":0.0,"cat_12":0.0,"cat_146":0.0,"cat_165":0.0,"cat_8":0.0,"cat_125":0.0,"cat_23":0.0,"cat_135":0.0,"cat_248":0.0,"cat_224":0.0,"cat_132":0.0,"cat_66":0.0,"cat_114":0.0,"cat_37":0.0,"cat_207":0.0,"cat_49":0.0,"cat_61":0.0,"cat_91":0.0,"cat_63":0.0,"cat_25":0.0,"cat_144":0.0,"cat_138":0.0,"cat_232":0.0,"cat_170":0.0,"cat_213":0.0,"cat_206":0.0,"cat_96":0.0,"cat_183":0.0,"cat_70":0.0,"cat_44":0.0,"cat_212":0.0,"cat_68":0.0,"cat_253":0.0,"cat_42":0.01,"cat_243":0.0,"cat_173":0.0,"cat_118":0.0,"cat_160":0.0,"cat_117":0.0,"cat_90":0.0,"cat_197":0.0,"cat_105":0.0,"cat_145":0.0,"cat_236":0.0,"cat_177":0.0,"cat_171":0.0,"cat_107":0.0,"cat_22":0.0,"cat_64":0.0,"cat_34":0.0,"cat_59":0.0,"cat_94":0.0,"cat_40":0.0,"cat_10":0.0,"cat_122":0.0,"cat_24":0.0,"cat_99":0.0,"cat_211":0.0,"cat_50":0.0,"cat_205":0.0,"cat_199":0.0,"cat_36":0.0,"cat_151":0.0,"cat_62":0.0,"cat_231":0.0,"cat_98":0.0,"cat_180":0.0,"cat_124":0.0,"cat_240":0.0,"cat_79":0.0,"cat_148":0.0,"cat_164":0.0,"cat_113":0.0,"cat_100":0.0,"cat_133":0.0,"cat_127":0.0,"cat_85":0.0,"cat_247":0.0,"cat_9":0.0,"cat_188":0.0,"cat_57":0.0,"cat_190":0.0,"cat_87":0.0,"cat_167":0.0,"cat_4":0.0,"cat_218":0.0,"cat_17":0.0,"cat_226":0.0,"cat_28":0.0,"cat_157":0.0,"cat_93":0.0,"cat_29":0.0,"cat_252":0.0,"cat_97":0.0,"cat_7":0.0,"cat_185":0.0,"cat_65":0.0,"cat_32":0.0,"cat_163":0.0,"cat_210":0.0,"cat_159":0.0,"cat_140":0.0,"cat_237":0.0,"cat_230":0.0,"cat_196":0.0,"cat_16":0.0,"cat_203":0.0}}},"usage":{"input_tokens":4011,"output_tokens":2714}}
 ~';

@@ -1,0 +1,55 @@
+{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "tk:exception:container-exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1 err msg: Error opening data file /usr/share/tesseract-ocr/5/tessdata/xyz.traineddata\nPlease make sure the TESSDATA_PREFIX environment variable is set to your \"tessdata\" directory.\nFailed loading language 'xyz'\nTesseract couldn't load any languages!\nCould not initialize tesseract.\n\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.runOCRProcess(TesseractOCRParser.java:548)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.doOCR(TesseractOCRParser.java:501)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:389)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:289)\n\tat org.apache.tika.parser.enricher.ContentEnrichers$GuardedEnricher.parse(ContentEnrichers.java:579)\n\tat org.apache.tika.parser.image.AbstractImageParser.parse(AbstractImageParser.java:97)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.AutoDetectParser.parse(AutoDetectParser.java:201)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseConcatenated(ParseHandler.java:243)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseWithStream(ParseHandler.java:103)\n\tat org.apache.tika.pipes.core.server.PipesWorker.parseFromTuple(PipesWorker.java:533)\n\tat org.apache.tika.pipes.core.server.PipesWorker.doCall(PipesWorker.java:134)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:122)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:66)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)\n\tat java.base/java.lang.Thread.run(Thread.java:1474)\n",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}

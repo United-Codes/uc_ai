@@ -62,6 +62,7 @@ create or replace package body uc_ai_test_http_mock as
   begin
     l_request.url        := p_url;
     l_request.body       := p_body;
+    l_request.http_method := 'POST';
     l_request.credential := p_credential_static_id;
     l_request.headers    := header_snapshot;
     g_requests(g_requests.count + 1) := l_request;
@@ -79,6 +80,56 @@ create or replace package body uc_ai_test_http_mock as
 
     return l_response.body;
   end post;
+
+
+  function send_blob(
+    p_url                  in varchar2
+  , p_http_method          in varchar2
+  , p_body_blob            in blob
+  , p_credential_static_id in varchar2
+  ) return clob
+  as
+    l_request  t_request;
+    l_response t_response;
+    l_dest     number := 1;
+    l_src      number := 1;
+    l_ctx      number := sys.dbms_lob.default_lang_ctx;
+    l_warning  number;
+  begin
+    l_request.url         := p_url;
+    l_request.http_method := p_http_method;
+    l_request.body_blob   := p_body_blob;
+    l_request.credential  := p_credential_static_id;
+    l_request.headers     := header_snapshot;
+
+    if p_body_blob is not null then
+      sys.dbms_lob.createtemporary(l_request.body, true);
+      sys.dbms_lob.converttoclob(
+        dest_lob     => l_request.body
+      , src_blob     => p_body_blob
+      , amount       => sys.dbms_lob.lobmaxsize
+      , dest_offset  => l_dest
+      , src_offset   => l_src
+      , blob_csid    => sys.dbms_lob.default_csid
+      , lang_context => l_ctx
+      , warning      => l_warning
+      );
+    end if;
+    g_requests(g_requests.count + 1) := l_request;
+
+    if not g_responses.exists(g_next) then
+      raise_application_error(-20991,
+        'uc_ai_test_http_mock: request ' || g_requests.count || ' to ' || p_url
+        || ' arrived but no response is queued');
+    end if;
+
+    l_response := g_responses(g_next);
+    g_next := g_next + 1;
+
+    apex_web_service.g_status_code := l_response.status_code;
+
+    return l_response.body;
+  end send_blob;
 
 
   function request_count return pls_integer

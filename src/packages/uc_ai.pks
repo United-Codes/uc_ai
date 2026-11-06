@@ -26,6 +26,8 @@ as
   c_provider_mistral    constant provider_type := 'mistral';
   -- not a chat provider: TypeSafe jev only answers uc_ai.decide (no generate_text)
   c_provider_typesafe   constant provider_type := 'typesafe';
+  -- not a chat provider: Tesseract (through an Apache Tika server) only answers uc_ai.ocr
+  c_provider_tesseract  constant provider_type := 'tesseract';
 
   -- not a real provider, but usable for any provider that supports Responses API
   c_provider_responses_api constant provider_type := 'responses_api';
@@ -324,7 +326,9 @@ as
    * usage (only what the provider reports), model, warnings and raw (the provider
    * response). See uc_ai_ocr for the full shape.
    *
-   * p_provider is required. p_model null uses the provider default (Mistral:
+   * p_provider is required: c_provider_mistral, c_provider_oci,
+   * c_provider_ollama or c_provider_tesseract (an Apache Tika server at
+   * g_base_url). p_model null uses the provider default (Mistral:
    * uc_ai_mistral.c_model_mistral_ocr). p_options holds provider options, passed
    * on as they are. Neutral keys: pages, tables. The key extra_body (an object)
    * is merged into the request body; the keys model and document always win.

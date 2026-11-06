@@ -16,6 +16,11 @@ create or replace package uc_ai_test_http_mock as
   type t_request is record (
     url        varchar2(4000 char)
   , body       clob
+    -- the HTTP method; POST for post(), the caller's method for send_blob()
+  , http_method varchar2(10 char)
+    -- send_blob() only: the bytes sent. body is a text copy of them (a binary
+    -- part becomes noise), good enough to instr for a multipart text part
+  , body_blob  blob
   , credential varchar2(255 char)
     -- header name -> value, as apex_web_service.g_request_headers stood at send time
   , headers    json_object_t
@@ -35,6 +40,14 @@ create or replace package uc_ai_test_http_mock as
   function post(
     p_url                  in varchar2
   , p_body                 in clob
+  , p_credential_static_id in varchar2
+  ) return clob;
+
+  -- The transport for uc_ai_http.send_blob (a file as the request body).
+  function send_blob(
+    p_url                  in varchar2
+  , p_http_method          in varchar2
+  , p_body_blob            in blob
   , p_credential_static_id in varchar2
   ) return clob;
 

@@ -20,6 +20,8 @@ Currently the framework supports the following AI providers:
 
 TypeSafe is a ninth provider. It supports [typed decisions](/products/uc-ai/docs/api/decide/) with `uc_ai.decide` only. It has no chat and no embeddings, so `uc_ai.generate_text` does not accept it. See the [TypeSafe provider page](/products/uc-ai/docs/providers/typesafe/).
 
+Tesseract is a tenth provider. It reads PDFs and images with [`uc_ai.ocr`](/products/uc-ai/docs/api/ocr/) through an Apache Tika server. It has no chat and no embeddings. See the [Tesseract provider page](/products/uc-ai/docs/providers/tesseract/).
+
 You can switch between providers without a change to your code. Each provider has its own package. All of these packages give the same interface for text generation and function calling.
 
 ## Selecting a Provider
@@ -73,6 +75,7 @@ Each provider has its own package. All of these packages have the same interface
 - **Mistral**: Uses `uc_ai_openai` (OpenAI-compatible API)
 - **OpenRouter**: Uses `uc_ai_openai` (OpenAI-compatible API)
 - **TypeSafe**: `uc_ai_typesafe` (decisions only)
+- **Tesseract**: No package. `uc_ai_ocr` calls the Tika server (OCR only)
 
 The packages hide the API differences between the providers. You can therefore change the provider with little work.
 

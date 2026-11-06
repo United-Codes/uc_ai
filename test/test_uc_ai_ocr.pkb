@@ -532,6 +532,111 @@ create or replace package body test_uc_ai_ocr as
   end ollama_unknown_model;
 
 
+  -- ---- Tesseract (Tika server) -------------------------------------------------
+
+  procedure tesseract_pdf
+  as
+    l_result json_object_t;
+  begin
+    uc_ai.g_base_url := c_tika_url;
+
+    l_result := uc_ai.ocr(uc_ai_test_utils.get_emp_pdf, 'application/pdf', uc_ai.c_provider_tesseract);
+
+    sys.dbms_output.put_line('markdown: ' || l_result.get_clob('markdown'));
+
+    ut.expect(l_result.get_clob('markdown'), 'markdown table header').to_be_like('%| First Name | Last Name | Email |' || chr(10) || '| --- | --- | --- |%');
+    ut.expect(l_result.get_clob('markdown'), 'markdown row').to_be_like('%| Dwight | Schrute | dwight.schrute@dundermifflin.com |%');
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'usage.pages').to_equal(1);
+    ut.expect(l_result.get_object('usage').get_number('bytes'), 'usage.bytes').to_be_greater_than(0);
+    ut.expect(l_result.get_string('model'), 'model').to_equal('tesseract');
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(0);
+    ut.expect(l_result.get_object('raw').has('tk:content'), 'raw is the Tika response').to_be_true();
+  end tesseract_pdf;
+
+
+  procedure tesseract_jpeg
+  as
+    l_result json_object_t;
+  begin
+    uc_ai.g_base_url := c_tika_url;
+
+    l_result := uc_ai.ocr(uc_ai_test_utils.get_emp_table_jpeg, 'image/jpeg', uc_ai.c_provider_tesseract);
+
+    sys.dbms_output.put_line('markdown: ' || l_result.get_clob('markdown'));
+
+    ut.expect(lower(l_result.get_clob('markdown')), 'first name').to_be_like('%dwight%');
+    ut.expect(lower(l_result.get_clob('markdown')), 'last name').to_be_like('%schrute%');
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'usage.pages').to_equal(1);
+  end tesseract_jpeg;
+
+
+  procedure tesseract_png_no_text
+  as
+    l_result json_object_t;
+  begin
+    uc_ai.g_base_url := c_tika_url;
+
+    l_result := uc_ai.ocr(uc_ai_test_utils.get_apple_png, 'image/png', uc_ai.c_provider_tesseract);
+
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(sys.dbms_lob.getlength(l_result.get_clob('markdown')), 'no text').to_equal(0);
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(1);
+    ut.expect(l_result.get_array('warnings').get_string(0), 'warning').to_equal('Tesseract found no text');
+  end tesseract_png_no_text;
+
+
+  procedure tesseract_pdf_ocr_only
+  as
+    l_result json_object_t;
+  begin
+    uc_ai.g_base_url := c_tika_config_url;
+
+    l_result := uc_ai.ocr(
+      p_document   => uc_ai_test_utils.get_emp_pdf
+    , p_media_type => 'application/pdf'
+    , p_provider   => uc_ai.c_provider_tesseract
+    , p_options    => json_object_t('{"ocr_strategy":"ocr_only"}')
+    );
+
+    sys.dbms_output.put_line('markdown: ' || l_result.get_clob('markdown'));
+
+    ut.expect(lower(l_result.get_clob('markdown')), 'first name').to_be_like('%dwight%');
+    ut.expect(lower(l_result.get_clob('markdown')), 'last name').to_be_like('%schrute%');
+    ut.expect(l_result.get_clob('markdown'), 'OCR text has no Markdown table').not_to_be_like('%| --- |%');
+    ut.expect(l_result.get_object('raw').get_string('pdf:ocr-page-count'), 'the page was OCR''d').to_equal('1');
+  end tesseract_pdf_ocr_only;
+
+
+  procedure tesseract_options_403
+  as
+    l_result json_object_t;
+    l_code   number;
+    l_msg    varchar2(4000 char);
+  begin
+    uc_ai.g_base_url := c_tika_url;
+
+    begin
+      l_result := uc_ai.ocr(
+        p_document   => uc_ai_test_utils.get_emp_pdf
+      , p_media_type => 'application/pdf'
+      , p_provider   => uc_ai.c_provider_tesseract
+      , p_options    => json_object_t('{"language":"deu+eng"}')
+      );
+      l_code := 0;
+    exception
+      when others then
+        l_code := sqlcode;
+        l_msg  := sqlerrm;
+    end;
+
+    ut.expect(l_code, 'code').to_equal(-20302);
+    ut.expect(l_msg, 'status').to_be_like('%HTTP 403%');
+    ut.expect(l_msg, 'hint').to_be_like('%allowPerRequestConfig%');
+  end tesseract_options_403;
+
+
   procedure cross_provider_pdf
   as
     l_mistral json_object_t;

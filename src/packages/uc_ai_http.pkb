@@ -102,5 +102,46 @@ create or replace package body uc_ai_http as
     );
   end post;
 
+
+  function send_blob(
+    p_url                  in varchar2
+  , p_http_method          in varchar2
+  , p_body_blob            in blob
+  , p_credential_static_id in varchar2 default null
+  , p_transfer_timeout     in number   default null
+  ) return clob
+  as
+    $if $$uc_ai_debug $then
+    l_scope uc_ai_logger.scope := c_scope_prefix || 'send_blob';
+    l_resp  clob;
+    l_stmt  varchar2(500 char);
+    $end
+  begin
+    $if $$uc_ai_debug $then
+
+    if g_transport is not null then
+      uc_ai_logger.log('Sending a blob through the registered transport ' || g_transport, l_scope, p_url);
+
+      -- g_transport passed dbms_assert.qualified_sql_name in set_transport
+      l_stmt := 'begin :resp := ' || g_transport
+        || '.send_blob(p_url => :url, p_http_method => :method, p_body_blob => :body, p_credential_static_id => :cred); end;';
+
+      execute immediate l_stmt
+        using out l_resp, in p_url, in p_http_method, in p_body_blob, in p_credential_static_id;
+
+      return l_resp;
+    end if;
+
+    $end
+
+    return apex_web_service.make_rest_request(
+      p_url                  => p_url
+    , p_http_method          => p_http_method
+    , p_body_blob            => p_body_blob
+    , p_credential_static_id => p_credential_static_id
+    , p_transfer_timeout     => coalesce(p_transfer_timeout, c_default_transfer_timeout)
+    );
+  end send_blob;
+
 end uc_ai_http;
 /
