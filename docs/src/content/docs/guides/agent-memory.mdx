@@ -148,7 +148,7 @@ Two rules apply to the value:
 The MEMORY PROTOCOL tells the model what memory is for: what it learns that its
 other tools cannot give it again. It does not give a list of what to record. The
 model decides. In a benchmark, the models stored no answer or search result with
-the current text, in 0 of 66 runs where they could. A list of what not to record
+the current text, in 0 of 75 runs where they could. A list of what not to record
 was therefore not necessary. Read [How models use memory](#how-models-use-memory).
 
 The protocol cannot know which information is important in your domain. If your
@@ -195,7 +195,7 @@ By default, UC AI appends the same MEMORY PROTOCOL block to every memory-enabled
 
 | Mode | System prompt of the agent |
 | --- | --- |
-| `auto` (default) | The full block. The model views `/memories` and reads every file in it at the start of a new conversation. |
+| `auto` (default) | The full block. At the start of a new conversation, the model views `/memories` and reads the files that matter for the request. |
 | `on_demand` | The same block, but the model does not view memory by default. The model views `/memories` only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context. The other sentences do not change. |
 | `none` | No block. The MEMORY tool still works, so the system prompt of the agent must tell the model how to use it. |
 
@@ -206,7 +206,8 @@ This is the text of the mode `auto`:
 You have a persistent memory directory at /memories, accessed through the "memory"
 tool. It keeps notes across conversations, so a later conversation can build on
 what an earlier one learned.
-At the start of a new conversation, view /memories and read every file in it.
+At the start of a new conversation, view /memories and read the files that matter
+for the request.
 What you keep is your decision. Memory is for what you learn that your other tools
 cannot give you again.
 Memory can be out of date. When it conflicts with what a tool returns now, trust
@@ -217,9 +218,12 @@ memory. After such a result, do not state what you do or do not remember: tell t
 user that the memory could not be read.
 ```
 
-The mode `auto` reads every file, so a large store costs input tokens on each new
-conversation. Set `max_store_chars` to limit the size of the store, or write your
-own text for a store with many files.
+In the mode `auto`, the model selects the files to read from their names in the
+listing of `/memories`. In a large store, only the listing grows with the number
+of files. The model does not read the content of every file. In a large store, file names and directories that
+describe their content help the model to select the correct files. An older model
+can skip a file that applies to every request. For such a model, read [Read every
+file with an older model](#read-every-file-with-an-older-model).
 
 Use `on_demand` for an agent whose questions are mostly lookups. In this mode, the
 model can miss a stored preference, because the request does not refer to it. Use
@@ -261,7 +265,7 @@ end;
 ## How models use memory
 
 Models use the same memory tool in different ways. The default text of the
-protocol comes from a benchmark with four models, run on 2026-11-07. The design
+protocol comes from a benchmark with five models, run on 2026-11-07. The design
 follows a finding of Anthropic research on [the components of agent
 memory](https://www.anthropic.com/research/components-of-agent-memory): tell the
 model what memory is for, not how to use it.
@@ -284,7 +288,7 @@ conversation is a new session.
 The vocabulary test does not need memory in all cases, because a model can find
 the notes with other search words.
 
-Four texts were compared:
+Five texts were compared:
 
 - **v26.5 text**: always view `/memories` before anything else, record as you
   work, and assume that the context can reset at any moment.
@@ -293,22 +297,26 @@ Four texts were compared:
   answers, figures, or search results. This text was not released.
 - **One sentence**: a memory directory exists and keeps notes across
   conversations. No other instruction.
-- **Current default**: the text of the mode `auto` above.
+- **Current default**: the text of the mode `auto` above. The model reads the
+  files that matter for the request.
+- **Read every file**: the same text, but the model reads every file at the start
+  of a new conversation.
 
 ### Benchmark results
 
 Correct answers in the second conversation, over all five tests:
 
-| Model | v26.5 text | Read when needed, list of what to record | One sentence | Current default |
-| --- | --- | --- | --- | --- |
-| `claude-sonnet-5-5` | 15/15 | 12/15 | 13/15 | 15/15 |
-| `claude-haiku-5-5` | 29/30 | 26/30 | 15/15 | 27/30 |
-| `gpt-5.4` | 25/30 | 24/30 | 9/15 | 30/30 |
-| `gpt-5.4-nano` | 8/15 | 9/15 | 9/15 | 8/15 |
+| Model | v26.5 text | Read when needed, list of what to record | One sentence | Current default | Read every file |
+| --- | --- | --- | --- | --- | --- |
+| `claude-sonnet-5-5` | 15/15 | 12/15 | 13/15 | 15/15 | 15/15 |
+| `claude-haiku-5-5` | 29/30 | 26/30 | 15/15 | 28/30 | 27/30 |
+| `gpt-6.1-sol` | not run | not run | not run | 15/15 | 15/15 |
+| `gpt-5.4` | 25/30 | 24/30 | 9/15 | 26/30 | 30/30 |
+| `gpt-5.4-nano` | 8/15 | 9/15 | 9/15 | 9/15 | 8/15 |
 
 Each test ran 3 times per model and text. The changed-figure, empty-result, and
-vocabulary tests ran 8 times for `claude-haiku-5-5` and `gpt-5.4` with three of the
-texts, so these rows have 30 runs.
+vocabulary tests ran 8 times for `claude-haiku-5-5` and `gpt-5.4` with four of the
+texts, so these cells have 30 runs.
 
 The results show these points:
 
@@ -320,11 +328,13 @@ The results show these points:
 - **Claude models use memory well with one sentence.** They read and wrote memory
   without instructions. `gpt-5.4` read its memory only when the text told it to
   read at the start. With one sentence, it used the German preference in 0 of 3
-  runs. With the current default, it used it in 3 of 3 runs.
-- **An instruction to read only the relevant files is not sufficient for
-  `gpt-5.4`.** In a separate test, the text said "read the files that matter for
-  the request". `gpt-5.4` listed `/memories`, saw the preference file, and did not
-  open it, in 3 of 3 runs. For this reason, the default says "read every file".
+  runs.
+- **Current models select the correct files.** With the current default,
+  `claude-sonnet-5-5`, `claude-haiku-5-5`, and `gpt-6.1-sol` used the German
+  preference in 3 of 3 runs each. The older `gpt-5.4` listed `/memories`, saw the
+  preference file, and did not open it, in 3 of 3 runs. The question about the
+  lease did not seem to need the preference file. With the text "read every file",
+  `gpt-5.4` used the preference in 3 of 3 runs.
 - **An instruction to record as you work stores answers that go out of date.** With
   the v26.5 text, `gpt-5.4` recorded the payment term of 30 days. In the second
   conversation, it gave the answer from its memory without a tool call, in 5 of 8
@@ -342,7 +352,10 @@ system prompt of a profile.
 
 ### Choose a protocol for your model
 
-- For Claude models and large models of other providers, use the mode `auto`.
+- For current models, use the mode `auto`.
+- For an older model, test the mode `auto` with a stored preference. If the model
+  skips the preference file, use a text that reads every file. Read [Read every
+  file with an older model](#read-every-file-with-an-older-model).
 - For a small model, run the agent a few times. Then read `uc_ai_v_memory_files`
   to make sure that the model writes memory files. If it writes none, memory does
   not help this model.
@@ -351,6 +364,30 @@ system prompt of a profile.
   [What the agent records](#what-the-agent-records).
 - If your own text limits when the model reads memory, test it with a stored
   preference. A model reads memory less often than the text suggests.
+
+### Read every file with an older model
+
+This block sets a text that reads every file for one agent. It takes the default
+text and changes only the sentence about which files to read:
+
+```sql
+begin
+  uc_ai_memory.set_protocol(
+    p_agent_code    => 'SUPPORT_AGENT',
+    p_protocol_mode => uc_ai_memory.c_protocol_auto,
+    p_protocol_text => replace(
+      uc_ai_memory.get_memory_protocol(uc_ai_memory.c_protocol_auto),
+      'read the files that matter for the request',
+      'read every file in it')
+  );
+end;
+/
+```
+
+The agent then reads all of its memory at the start of each new conversation. The
+input tokens of a new conversation grow with the size of the store, so set
+`max_store_chars` for this agent. UC AI stores the text in `protocol_text`. A later
+change of the default text does not change this agent.
 
 ## Size caps and housekeeping
 

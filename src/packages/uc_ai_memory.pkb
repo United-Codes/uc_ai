@@ -1572,15 +1572,17 @@ create or replace package body uc_ai_memory as
     end if;
 
     -- The block says what memory is for and when to read it, not what to write:
-    -- the model judges what is worth keeping. A fixed list of what (not) to record
-    -- cost recall in the 2026-11 benchmark, and an explicit read at the start is
-    -- what made models other than Claude use a stored preference at all. The read
+    -- the model judges what is worth keeping, and which files matter for the
+    -- request, so the read scales with a large store. A list of what (not) to
+    -- record was not needed in the 2026-11 benchmark, and a rule that limits WHEN
+    -- to read lost stored preferences. Older models (gpt-5.4) skipped a preference
+    -- file by its name: the guide shows a read-every-file text for them. The read
     -- sentence is the only one that differs between the modes.
     l_rule_1 := case l_mode_lc
       when c_protocol_on_demand then
         'Do not view memory by default. View /memories only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context.'
       else
-        'At the start of a new conversation, view /memories and read every file in it.'
+        'At the start of a new conversation, view /memories and read the files that matter for the request.'
     end;
 
     return '# MEMORY PROTOCOL' || chr(10)

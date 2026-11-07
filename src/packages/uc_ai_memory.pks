@@ -197,8 +197,8 @@ as
    * agents' system prompts by augment_system_prompt; exposed publicly so it can
    * also be pasted into a prompt profile template manually.
    *
-   * @param p_mode 'auto' (default): view /memories and read every file at the start
-   *               of a new conversation. 'on_demand': the same block, but memory is
+   * @param p_mode 'auto' (default): view /memories and read the files that matter
+   *               for the request at the start of a new conversation. 'on_demand': the same block, but memory is
    *               viewed only when the user refers to earlier context or the task
    *               needs it. 'none': returns null. Any other value raises
    *               c_err_config_invalid.
