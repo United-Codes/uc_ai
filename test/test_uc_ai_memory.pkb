@@ -1536,7 +1536,13 @@ create or replace package body test_uc_ai_memory as
   begin
     ut.expect(instr(l_protocol, 'ALWAYS check') > 0).to_be_false();
     ut.expect(instr(l_protocol, 'ASSUME INTERRUPTION') > 0).to_be_false();
-    ut.expect(instr(l_protocol, 'Do NOT record answers') > 0).to_be_true();
+    -- what to record is the model's decision: no fixed list of what (not) to write
+    ut.expect(instr(l_protocol, 'Record only') > 0).to_be_false();
+    ut.expect(instr(l_protocol, 'Do NOT record') > 0).to_be_false();
+    ut.expect(instr(l_protocol, 'What you keep is your decision') > 0).to_be_true();
+    -- one read at the start of a conversation, so a stored preference reaches the model
+    ut.expect(instr(l_protocol, 'At the start of a new conversation, view /memories') > 0).to_be_true();
+    ut.expect(instr(l_protocol, 'trust the tool') > 0).to_be_true();
   end protocol_has_no_forced_view;
 
 
@@ -1613,8 +1619,8 @@ create or replace package body test_uc_ai_memory as
     uc_ai_memory.set_protocol(gc_agent_a, uc_ai_memory.c_protocol_on_demand);
     l_prompt := augmented();
     ut.expect(instr(l_prompt, 'Do not view memory by default') > 0).to_be_true();
-    ut.expect(instr(l_prompt, '3. Do NOT record answers') > 0).to_be_true();
-    ut.expect(instr(l_prompt, 'Check memory when the task can depend') > 0).to_be_false();
+    ut.expect(instr(l_prompt, 'trust the tool and correct the memory') > 0).to_be_true();
+    ut.expect(instr(l_prompt, 'At the start of a new conversation') > 0).to_be_false();
   end protocol_on_demand_text;
 
 

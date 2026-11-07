@@ -191,14 +191,14 @@ as
   -- ==========================================================================
 
   /*
-   * The MEMORY PROTOCOL instruction block (check memory when the task can
-   * depend on an earlier conversation, record only lasting knowledge, never
-   * answers or search results, trust a tool over a stale note). Appended to memory-
-   * enabled agents' system prompts by augment_system_prompt; exposed publicly
-   * so it can also be pasted into a prompt profile template manually.
+   * The MEMORY PROTOCOL instruction block: what memory is for, when to read it,
+   * trust a tool over a stale note, and how to read a store failure. It leaves
+   * the choice of what to record to the model. Appended to memory-enabled
+   * agents' system prompts by augment_system_prompt; exposed publicly so it can
+   * also be pasted into a prompt profile template manually.
    *
-   * @param p_mode 'auto' (default): check memory when the task can depend on an
-   *               earlier conversation. 'on_demand': the same block, but memory is
+   * @param p_mode 'auto' (default): view /memories and read every file at the start
+   *               of a new conversation. 'on_demand': the same block, but memory is
    *               viewed only when the user refers to earlier context or the task
    *               needs it. 'none': returns null. Any other value raises
    *               c_err_config_invalid.

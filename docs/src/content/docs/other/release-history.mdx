@@ -14,12 +14,13 @@ To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/pro
 - **UC AI writes a usage log row for every provider call.** After the upgrade, each call of `generate_text`, `generate_embeddings`, `embed`, `ocr`, `ocr_text`, and `decide` writes a row to `uc_ai_usage_log`. UC AI commits the row in an autonomous transaction. To turn the usage log off, set `uc_ai.g_usage_log` to `off`. To delete old rows, call `uc_ai_usage_api.purge`. See [Usage log](/products/uc-ai/docs/guides/usage-log/).
 - **A call for a tool that was not offered returns an error result.** This applies to an inactive tool, a tool outside the tag set, a tool that a gate hides, and an unknown tool name. UC AI no longer raises `ORA-20504` and no longer stops the run. UC AI does not run the tool. The model receives a JSON result that says the tool is not available anymore, and the run goes on. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
 - **The `before_tool_call` hook fires only for a call that runs.** If the model calls a tool that the run did not offer, UC AI does not call the hook. Audit, budget, and rate-limit hooks see only the calls that run. See [`before_tool_call`](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional).
-- **The default MEMORY PROTOCOL tells the model when to read memory and what to record.** The text that UC AI adds to the system prompt of an agent with memory changed in these ways:
-  - The model no longer must view `/memories` before anything else. It checks memory when the task can depend on an earlier conversation.
-  - The model records only lasting knowledge, such as preferences, decisions, and corrections. It does not record answers, figures, totals, search results, or negative results.
-  - If memory and a tool disagree, the model trusts the tool.
-  - The rule that the model must assume an interruption is removed.
+- **The default MEMORY PROTOCOL tells the model what memory is for, and leaves the choice of what to record to the model.** The text that UC AI adds to the system prompt of an agent with memory changed in these ways:
+  - The model views `/memories` and reads every file at the start of a new conversation. Before, it had to view `/memories` before anything else.
+  - The rules to record context continuously and to assume an interruption are removed. The text says that memory is for what the model learns that its other tools cannot give it again. The model decides what to record.
+  - If memory and a tool disagree, the model trusts the tool and corrects the memory.
   - The description of the `MEMORY` tool no longer tells the model to view `/memories` first. It describes the commands only.
+
+  A benchmark with four models selected this text. With the v26.5 text, `gpt-5.4` stored an answer and repeated it after the source changed, in 5 of 8 runs. With the new text, this occurred in 0 of 8 runs. See [How models use memory](/products/uc-ai/docs/guides/agent-memory/#how-models-use-memory).
 
   Existing memory stores are not changed. Entries that the model wrote under the old rules, for example stored answers, stay in the store until you delete them. See [Agent memory](/products/uc-ai/docs/guides/agent-memory/).
 - **A response schema keeps the model configuration of the profile.** Before, `execute_agent` with `p_response_schema` replaced the `model_config_json` of a profile agent with the schema alone. The run then lost the credential, the reasoning settings, the base URL, and the tool tags of the profile. Now UC AI adds the schema to the configuration of the profile.

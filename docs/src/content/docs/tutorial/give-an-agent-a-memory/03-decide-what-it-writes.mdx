@@ -62,33 +62,31 @@ end;
 ```
 
 ```
-Length: 1287 characters.
+Length: 794
 # MEMORY PROTOCOL
-You have a persistent memory directory at /memories, accessed through the
-"memory" tool. It keeps notes across conversations.
-1. Check memory when the task can depend on an earlier conversation, for example
-   user preferences, earlier decisions or unfinished work: view /memories and
-   read the relevant files. A request that your other tools answer directly does
-   not need a memory check first.
-2. Record only lasting knowledge: user preferences, decisions, corrections, and
-   facts about the user or the work that stay true. Record it when you learn it.
-3. Do NOT record answers, figures, totals, search results, or the absence of a
-   result (for example "no files found"). That data changes and your tools can
-   get it again; a stored answer can hide a newer one.
-4. Memory can be out of date. When it conflicts with what a tool returns now,
-   trust the tool and correct the memory.
-5. Keep memory organized: small focused files; update or delete stale content
-   instead of adding new files.
-6. A memory command can report that it could not determine your memory store,
-   rather than that a file is missing. That is a failure to reach your memory,
-   NOT an empty memory. After such a result, do not state what you do or do not
-   remember: tell the user that the memory could not be read.
+You have a persistent memory directory at /memories, accessed through the "memory"
+tool. It keeps notes across conversations, so a later conversation can build on
+what an earlier one learned.
+At the start of a new conversation, view /memories and read every file in it.
+What you keep is your decision. Memory is for what you learn that your other tools
+cannot give you again.
+Memory can be out of date. When it conflicts with what a tool returns now, trust
+the tool and correct the memory.
+A memory command can report that it could not determine your memory store, rather
+than that a file is missing. That is a failure to reach your memory, NOT an empty
+memory. After such a result, do not state what you do or do not remember: tell the
+user that the memory could not be read.
 ```
 
-Rule 5 says "keep memory organized". It cannot say what organized means at your
-plant, because it does not know your plant.
+The output shows the lines of the block wrapped. The block tells the model what
+memory is for, and leaves the choice of what to record to the model. It says
+nothing about file names, because it does not know your plant.
 
-That block is 1287 characters. It is the default text of the mode `auto`. The
+The runs of lessons 1 and 2 were recorded on 2026-08-25 with an earlier text of
+this block. That text told the model to view `/memories` before anything else and
+to record what it learns as it works. With the current text, a run can record less.
+
+That block is 794 characters. It is the default text of the mode `auto`. The
 guide [Change the MEMORY
 PROTOCOL block](/products/uc-ai/docs/guides/agent-memory/#change-the-memory-protocol-block)
 describes the other modes and your own text. None of them knows your plant, so the
@@ -261,7 +259,7 @@ For external content stored in memory, read
 
 ## Key takeaways
 
-- The default `MEMORY PROTOCOL` is 1287 characters. The protocol mode and
+- The default `MEMORY PROTOCOL` is 794 characters. The protocol mode and
   `protocol_text` change it, but your file layout still has to come from your own
   prompt profile.
 - Change a profile by reading the row with `get_prompt_profile`, setting the one

@@ -1571,22 +1571,24 @@ create or replace package body uc_ai_memory as
       return null;
     end if;
 
-    -- Rule 1 is the only rule that differs between the modes.
+    -- The block says what memory is for and when to read it, not what to write:
+    -- the model judges what is worth keeping. A fixed list of what (not) to record
+    -- cost recall in the 2026-11 benchmark, and an explicit read at the start is
+    -- what made models other than Claude use a stored preference at all. The read
+    -- sentence is the only one that differs between the modes.
     l_rule_1 := case l_mode_lc
       when c_protocol_on_demand then
-        '1. Do not view memory by default. View /memories only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context.'
+        'Do not view memory by default. View /memories only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context.'
       else
-        '1. Check memory when the task can depend on an earlier conversation, for example user preferences, earlier decisions or unfinished work: view /memories and read the relevant files. A request that your other tools answer directly does not need a memory check first.'
+        'At the start of a new conversation, view /memories and read every file in it.'
     end;
 
     return '# MEMORY PROTOCOL' || chr(10)
-      || 'You have a persistent memory directory at /memories, accessed through the "memory" tool. It keeps notes across conversations.' || chr(10)
+      || 'You have a persistent memory directory at /memories, accessed through the "memory" tool. It keeps notes across conversations, so a later conversation can build on what an earlier one learned.' || chr(10)
       || l_rule_1 || chr(10)
-      || '2. Record only lasting knowledge: user preferences, decisions, corrections, and facts about the user or the work that stay true. Record it when you learn it.' || chr(10)
-      || '3. Do NOT record answers, figures, totals, search results, or the absence of a result (for example "no files found"). That data changes and your tools can get it again; a stored answer can hide a newer one.' || chr(10)
-      || '4. Memory can be out of date. When it conflicts with what a tool returns now, trust the tool and correct the memory.' || chr(10)
-      || '5. Keep memory organized: small focused files; update or delete stale content instead of adding new files.' || chr(10)
-      || '6. A memory command can report that it could not determine your memory store, rather than that a file is missing. That is a failure to reach your memory, NOT an empty memory. After such a result, do not state what you do or do not remember: tell the user that the memory could not be read.';
+      || 'What you keep is your decision. Memory is for what you learn that your other tools cannot give you again.' || chr(10)
+      || 'Memory can be out of date. When it conflicts with what a tool returns now, trust the tool and correct the memory.' || chr(10)
+      || 'A memory command can report that it could not determine your memory store, rather than that a file is missing. That is a failure to reach your memory, NOT an empty memory. After such a result, do not state what you do or do not remember: tell the user that the memory could not be read.';
   end get_memory_protocol;
 
 

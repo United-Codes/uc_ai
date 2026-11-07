@@ -278,7 +278,7 @@ create or replace package test_uc_ai_memory as
   --%test(the MEMORY PROTOCOL tells the model not to read a store failure as an empty memory)
   procedure protocol_separates_failure_from_empty;
 
-  --%test(the protocol has no forced first view and no interruption rule)
+  --%test(the protocol reads once at the start, leaves what to record to the model, and has no interruption rule)
   procedure protocol_has_no_forced_view;
 
   --%test(the MEMORY tool description has no forced first view)
