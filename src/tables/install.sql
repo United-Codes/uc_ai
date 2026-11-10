@@ -757,7 +757,10 @@ create table uc_ai_chat_messages (
     turn_status is null
     or (role = 'user' and turn_status in ('pending', 'processing', 'done', 'error', 'cancelled'))
   )
-);
+)
+-- Oracle caches a LOB with an IS JSON check in some cases; set it explicitly so
+-- a fresh install and an upgrade always agree
+lob (parts) store as (cache);
 
 create index uc_ai_chat_msg_session_idx on uc_ai_chat_messages(session_id, created_at);
 create index uc_ai_chat_msg_exec_idx on uc_ai_chat_messages(execution_id);

@@ -957,6 +957,18 @@ end;]';
     ensure_constraint('uc_ai_chat_messages', 'uc_ai_chat_msg_parts_ck', q'[check (parts is json)
   enable novalidate]');
 
+    -- Oracle caches a LOB with an IS JSON check in some cases. install.sql sets
+    -- PARTS to cache explicitly, so bring every upgraded schema in line.
+    for r in (select 1 from user_lobs
+               where table_name = 'UC_AI_CHAT_MESSAGES'
+                 and column_name = 'PARTS'
+                 and cache = 'NO') loop
+      run_ddl(
+        'alter table uc_ai_chat_messages modify lob (parts) (cache)',
+        'set uc_ai_chat_messages.parts to cache'
+      );
+    end loop;
+
     ensure_index('uc_ai_chat_msg_session_idx', 'create index uc_ai_chat_msg_session_idx on uc_ai_chat_messages(session_id, created_at)');
     ensure_index('uc_ai_chat_msg_exec_idx', 'create index uc_ai_chat_msg_exec_idx on uc_ai_chat_messages(execution_id)');
     ensure_index('uc_ai_chat_msg_session_user_idx', 'create index uc_ai_chat_msg_session_user_idx on uc_ai_chat_messages(session_id, created_by)');
