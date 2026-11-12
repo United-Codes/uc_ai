@@ -112,7 +112,7 @@ create or replace package body test_uc_ai_decisions as
     expect_error(json_object_t.parse(c_valid_questions), -20306, '%nope%openai, typesafe%', 'unknown', p_provider => 'nope');
     -- providers that chat but have no decision API
     expect_error(json_object_t.parse(c_valid_questions), -20306, '%anthropic%openai, typesafe%', 'anthropic', p_provider => uc_ai.c_provider_anthropic);
-    expect_error(json_object_t.parse(c_valid_questions), -20306, '%google%openai, typesafe%', 'google', p_provider => uc_ai.c_provider_google);
+    expect_error(json_object_t.parse(c_valid_questions), -20306, '%mistral%openai, typesafe%google%', 'mistral', p_provider => uc_ai.c_provider_mistral);
   end unknown_provider;
 
 

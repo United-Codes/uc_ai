@@ -43,6 +43,10 @@ as
   c_model_gemini_1_5_flash_8b         constant uc_ai.model_type := 'gemini-1.5-flash-8b';
   c_model_gemini_1_5_pro              constant uc_ai.model_type := 'gemini-1.5-pro';
 
+  -- Decision model. Use with uc_ai.decide (the default model of the provider google there).
+  -- It cannot chat: uc_ai.generate_text does not accept it. See https://aistudio.google.com/docs/decisions-api
+  c_model_gemini_decision_1    constant uc_ai.model_type := 'gemini-decision-1';
+
   -- Embedding models
   -- See https://ai.google.dev/gemini-api/docs/embeddings#model-versions
   c_model_gemini_embedding_2   constant uc_ai.model_type := 'gemini-embedding-2-preview';

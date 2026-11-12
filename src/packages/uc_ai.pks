@@ -403,7 +403,8 @@ as
    * keyed by question id; each question has a type (boolean, choice or score),
    * instructions and criteria (see uc_ai_decisions for the full shape). p_files
    * holds uc_ai_message_api.create_file_content objects; only images (png, jpeg,
-   * webp) are supported, by OpenAI (png, jpeg, webp) and TypeSafe jev (png, jpeg). OpenRouter takes text only.
+   * webp) are supported, by OpenAI (png, jpeg, webp) and TypeSafe jev (png, jpeg). Google also takes
+   * heic, heif, gif, bmp, tiff and PDF. OpenRouter takes text only.
    *
    * Returns a provider-neutral JSON object: answers (keyed by question id, with
    * probabilities), usage, model, provider_metadata (confidence), warnings and raw
@@ -412,10 +413,10 @@ as
    * raise; check the answer type before you read choice, score or probability.
    *
    * p_provider is required; the supported providers are c_provider_openai,
-   * c_provider_typesafe and c_provider_openrouter. p_model null uses the provider
+   * c_provider_typesafe, c_provider_openrouter and c_provider_google. p_model null uses the provider
    * default (OpenAI: uc_ai_openai.c_model_gpt_6_luna, TypeSafe:
    * uc_ai_typesafe.c_model_jev_latest, OpenRouter:
-   * uc_ai_openrouter.c_decision_model_jev).
+   * uc_ai_openrouter.c_decision_model_jev, Google: uc_ai_google.c_model_gemini_decision_1).
    * p_options: safety_identifier (OpenAI only) and extra_body (an object merged
    * into the request; the keys model, input/state and questions always win). Other
    * keys are ignored with a warning.

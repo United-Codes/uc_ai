@@ -2904,6 +2904,18 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'google/decisions/error_unknown_model_response' then
+        return q'~{"error":{"message":"Requested model not found. See https://ai.google.dev/gemini-api/docs/models for a list of available models.","code":"not_found"}}
+~';
+
+      when 'google/decisions/triage_request' then
+        return q'~{"model":"gemini-decision-1","input":"I was charged twice for my order. Please refund the extra charge.","questions":{"department":{"type":"choice","instructions":"Which team should handle this message?","criteria":{"billing":"Payments, invoices, and refunds.","support":"Product usage and technical problems.","sales":"New purchases and pricing questions."}},"severity":{"type":"score","instructions":"How severe is the problem described?","criteria":["Appearance only; no lost functionality.","Something is broken but the customer can continue.","The customer cannot continue or lost money."]},"wants_refund":{"type":"noul","instructions":"Does the customer ask for money back?","criteria":{"true_description":"The customer asks for a refund or a reimbursement.","false_description":"The customer does not ask for money back."}}}}
+~';
+
+      when 'google/decisions/triage_response' then
+        return q'~{"answers":{"department":{"confidence":0.9932013373440453,"choice":"billing","probabilities":{"support":0.003315737502853652,"billing":0.9932013373440453,"sales":0.003482925153101102},"type":"choice"},"severity":{"confidence":0.9541396746347317,"score":1.9518807851325264,"probabilities":{"2":0.9541396746347317,"1":0.043601435863063025,"0":0.0022588895022052466},"legend":{"2":"The customer cannot continue or lost money.","0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue."},"type":"score"},"wants_refund":{"confidence":0.9742790210788969,"noul":0.9742790210788969,"type":"noul"}},"usage":{"total_tokens":287,"total_input_tokens":287,"input_tokens_by_modality":[{"modality":"text","tokens":287}],"total_output_tokens":0}}
+~';
+
       when 'openrouter/decisions/error_unknown_model_response' then
         return q'~{"error":{"code":400,"message":"Model typesafe/jev-nope does not exist"}}
 ~';

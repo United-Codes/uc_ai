@@ -19,6 +19,9 @@ create or replace package body test_uc_ai_decisions_wire as
 
   c_or_prefix constant varchar2(100 char) := 'openrouter/decisions/';
 
+  c_go_url    constant varchar2(100 char) := 'https://generativelanguage.googleapis.com/v1beta/decisions';
+  c_go_prefix constant varchar2(100 char) := 'google/decisions/';
+
   c_triage_state constant varchar2(200 char) := 'I was charged twice for my order. Please refund the extra charge.';
 
   -- one question of each type, with the ids of the simple hand written responses
@@ -2725,6 +2728,322 @@ create or replace package body test_uc_ai_decisions_wire as
     ut.expect(l_msg, 'message').to_be_like('%text only%');
     ut.expect(uc_ai_test_http_mock.request_count, 'no request is sent').to_equal(0);
   end or_files_unsupported;
+
+  -- ---- Google Gemini Decisions ------------------------------------------------------------------
+  -- The answers have the TypeSafe shape, so the neutral mapping is covered by the TypeSafe tests
+  -- above. These tests cover what is Gemini's own: the request shape, URL, credential and key
+  -- header, and the usage names. triage_response and error_unknown_model_response were recorded
+  -- from the API on 2026-11-12.
+
+  procedure go_enqueue(p_sample in varchar2 default 'triage_response', p_status in pls_integer default 200)
+  as
+  begin
+    uc_ai_test_http_mock.enqueue(uc_ai_test_samples.get(c_go_prefix || p_sample), p_status);
+  end go_enqueue;
+
+
+  function go_decide(
+    p_state     in clob
+  , p_questions in json_object_t
+  , p_options   in json_object_t default null
+  , p_files     in json_array_t default null
+  , p_model     in varchar2 default null
+  ) return json_object_t
+  as
+  begin
+    return uc_ai.decide(
+      p_state     => p_state
+    , p_questions => p_questions
+    , p_provider  => uc_ai.c_provider_google
+    , p_model     => p_model
+    , p_options   => p_options
+    , p_files     => p_files
+    );
+  end go_decide;
+
+
+  procedure go_url_model_and_request_shape
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    go_enqueue;
+
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+
+    test_uc_ai_wire.expect_url(1, c_go_url);
+    test_uc_ai_wire.expect_request(1, c_go_prefix || 'triage_request');
+    l_body := uc_ai_test_http_mock.request_json(1);
+    ut.expect(l_body.get_string('model'), 'default model').to_equal('gemini-decision-1');
+    ut.expect(l_body.get_string('input'), 'input is the state as a string').to_equal(c_triage_state);
+    ut.expect(uc_ai_test_http_mock.request_header(1, 'Content-Type'), 'Content-Type').to_equal('application/json');
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential name').to_equal(c_credential);
+    ut.expect(uc_ai_test_http_mock.request_header(1, 'x-goog-api-key'), 'no key header when a credential is named').to_be_null();
+    test_uc_ai_wire.expect_all_consumed(1);
+  end go_url_model_and_request_shape;
+
+
+  procedure go_base_url_maps_to_decisions
+  as
+    l_result json_object_t;
+  begin
+    go_enqueue;
+    go_enqueue;
+    go_enqueue;
+
+    -- the chat base URL ends in /models
+    uc_ai.g_base_url := 'https://proxy.example.test/google/v1beta/models';
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+
+    uc_ai.g_base_url := 'https://proxy.example.test/google/v1beta/models/';
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+
+    uc_ai.g_base_url := 'https://proxy.example.test/google/v1beta';
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+
+    test_uc_ai_wire.expect_url(1, 'https://proxy.example.test/google/v1beta/decisions');
+    test_uc_ai_wire.expect_url(2, 'https://proxy.example.test/google/v1beta/decisions');
+    test_uc_ai_wire.expect_url(3, 'https://proxy.example.test/google/v1beta/decisions');
+    test_uc_ai_wire.expect_all_consumed(3);
+  end go_base_url_maps_to_decisions;
+
+
+  procedure go_response_mapping
+  as
+    l_result  json_object_t;
+    l_answers json_object_t;
+    l_meta    json_object_t;
+  begin
+    go_enqueue;
+
+    l_result  := go_decide(c_triage_state, ts_triage_questions);
+    l_answers := l_result.get_object('answers');
+    l_meta    := l_result.get_object('provider_metadata');
+
+    ut.expect(l_answers.get_object('department').get_string('choice'), 'choice').to_equal('billing');
+    ut.expect(l_answers.get_object('department').get_object('probabilities').get_number('billing'), 'choice probability').to_equal(0.9932013373440453);
+    ut.expect(l_answers.get_object('severity').get_number('score'), 'score').to_equal(1.9518807851325264);
+    ut.expect(l_answers.get_object('severity').get_object('probabilities').get_size, 'one probability per level').to_equal(3);
+    ut.expect(l_answers.get_object('wants_refund').get_string('type'), 'boolean type').to_equal('boolean');
+    ut.expect(l_answers.get_object('wants_refund').get_number('probability'), 'boolean probability').to_equal(0.9742790210788969);
+    ut.expect(l_result.get_string('model'), 'the requested model, the response has none').to_equal('gemini-decision-1');
+    ut.expect(l_result.get_object('usage').get_number('input_tokens'), 'input tokens').to_equal(287);
+    ut.expect(l_result.get_object('usage').get_number('output_tokens'), 'output tokens').to_equal(0);
+    ut.expect(l_result.get_object('usage').get_number('total_tokens'), 'total tokens').to_equal(287);
+    ut.expect(l_meta.get_object('usage').get_array('input_tokens_by_modality').get_size, 'modality counts stay in provider_metadata').to_equal(1);
+    ut.expect(l_meta.get_object('confidence').get_number('severity'), 'confidence').to_equal(0.9541396746347317);
+    ut.expect(l_meta.get_object('confidence').has('wants_refund'), 'noul has no confidence').to_be_false();
+    ut.expect(warnings_of(l_result).get_size, 'no warnings').to_equal(0);
+  end go_response_mapping;
+
+
+  procedure go_error_body
+  as
+    l_code    number := 0;
+    l_message varchar2(4000 char);
+    l_result  json_object_t;
+  begin
+    go_enqueue('error_unknown_model_response', 404);
+
+    begin
+      l_result := go_decide('state', json_object_t.parse(c_q_pred), p_model => 'gemini-decision-nope');
+    exception
+      when others then
+        l_code    := sqlcode;
+        l_message := sqlerrm;
+    end;
+
+    ut.expect(l_code, 'code').to_equal(uc_ai_error.c_err_provider_response);
+    ut.expect(l_message, 'message').to_be_like('%provider Google: HTTP 404: Requested model not found%');
+  end go_error_body;
+
+
+  procedure go_criteria_shapes
+  as
+    l_result json_object_t;
+    l_wire   json_object_t;
+    l_crit   json_object_t;
+
+    -- the three triage ids, so the recorded response fits; p_bool_criteria is the criteria of wants_refund
+    function questions(p_bool_criteria in varchar2) return json_object_t
+    as
+    begin
+      return json_object_t.parse(
+        '{"department":{"type":"choice","instructions":"Which team?","criteria":{"billing":"","support":null,"sales":"Sales."}}'
+        || ',"severity":{"type":"score","instructions":"How severe?","criteria":["", "Some.", " "]}'
+        || ',"wants_refund":{"type":"boolean","instructions":"Refund?"' || p_bool_criteria || '}}');
+    end questions;
+  begin
+    go_enqueue;
+    go_enqueue;
+
+    -- an option and a level without text, a boolean without criteria
+    l_result := go_decide(c_triage_state, questions(null));
+    l_wire   := uc_ai_test_http_mock.request_json(1).get_object('questions');
+    l_crit   := l_wire.get_object('department').get_object('criteria');
+    ut.expect(l_crit.get('billing').is_string, 'empty option text is an empty string').to_be_true();
+    ut.expect(l_crit.get_string('billing') is null, 'it is empty').to_be_true();
+    ut.expect(l_crit.get('support').is_string, 'null option text is an empty string').to_be_true();
+    ut.expect(l_crit.get_string('sales'), 'option text').to_equal('Sales.');
+    ut.expect(l_wire.get_object('severity').get_array('criteria').get_string(0), 'blank level 0').to_equal('Level 0');
+    ut.expect(l_wire.get_object('severity').get_array('criteria').get_string(1), 'level 1').to_equal('Some.');
+    ut.expect(l_wire.get_object('severity').get_array('criteria').get_string(2), 'blank level 2').to_equal('Level 2');
+    ut.expect(l_wire.get_object('wants_refund').has('criteria'), 'a boolean without criteria sends none').to_be_false();
+
+    -- a boolean with one text sends one key
+    l_result := go_decide(c_triage_state, questions(',"criteria":{"true":"Anger."}'));
+    l_crit   := uc_ai_test_http_mock.request_json(2).get_object('questions').get_object('wants_refund').get_object('criteria');
+    ut.expect(l_crit.get_string('true_description'), 'true_description').to_equal('Anger.');
+    ut.expect(l_crit.has('false_description'), 'no false_description').to_be_false();
+    ut.expect(l_crit.has('true'), 'the neutral key is not sent').to_be_false();
+  end go_criteria_shapes;
+
+
+  procedure go_files_as_content_blocks
+  as
+    l_files  json_array_t := json_array_t();
+    l_result json_object_t;
+    l_input  json_array_t;
+  begin
+    go_enqueue;
+    l_files.append(uc_ai_message_api.create_file_content('image/JPG', 'AAAA' || chr(10) || 'BBBB', 'a.jpg'));
+    l_files.append(uc_ai_message_api.create_file_content('application/pdf', 'CCCC', 'b.pdf'));
+
+    l_result := go_decide(c_triage_state, ts_triage_questions, p_files => l_files);
+
+    l_input := uc_ai_test_http_mock.request_json(1).get_array('input');
+    ut.expect(l_input.get_size, 'text block and two files').to_equal(3);
+    ut.expect(treat(l_input.get(0) as json_object_t).get_string('type'), 'text block').to_equal('text');
+    ut.expect(treat(l_input.get(0) as json_object_t).get_string('text'), 'the state').to_equal(c_triage_state);
+    ut.expect(treat(l_input.get(1) as json_object_t).get_string('type'), 'image block').to_equal('image');
+    ut.expect(treat(l_input.get(1) as json_object_t).get_string('mime_type'), 'normalized media type').to_equal('image/jpeg');
+    ut.expect(treat(l_input.get(1) as json_object_t).get_string('data'), 'base64 in one line').to_equal('AAAABBBB');
+    ut.expect(treat(l_input.get(2) as json_object_t).get_string('type'), 'a PDF is a document').to_equal('document');
+    ut.expect(treat(l_input.get(2) as json_object_t).get_string('mime_type'), 'PDF media type').to_equal('application/pdf');
+
+    -- an empty state sends the file blocks only
+    go_enqueue;
+    l_result := go_decide(null, ts_triage_questions, p_files => l_files);
+    ut.expect(uc_ai_test_http_mock.request_json(2).get_array('input').get_size, 'files only').to_equal(2);
+  end go_files_as_content_blocks;
+
+
+  procedure go_extra_body_and_options
+  as
+    l_result json_object_t;
+    l_body   json_object_t;
+  begin
+    go_enqueue;
+
+    l_result := go_decide(
+      c_triage_state
+    , ts_triage_questions
+    , json_object_t.parse(
+        '{"safety_identifier":"user-4711","extra_body":{"labels":{"team":"x"},"model":"evil","input":"evil","questions":[]}}'));
+
+    l_body := uc_ai_test_http_mock.request_json(1);
+    ut.expect(l_body.get_object('labels').get_string('team'), 'extra_body key').to_equal('x');
+    ut.expect(l_body.get_string('model'), 'model wins').to_equal('gemini-decision-1');
+    ut.expect(l_body.get_string('input'), 'input wins').to_equal(c_triage_state);
+    ut.expect(key_count(l_body.get_object('questions')), 'questions win').to_equal(3);
+    ut.expect(l_body.has('safety_identifier'), 'safety_identifier is OpenAI only').to_be_false();
+    ut.expect(warnings_of(l_result).get_size, 'one warning').to_equal(1);
+    ut.expect(warnings_of(l_result).get_string(0), 'warning').to_be_like('%safety_identifier%not supported for provider google%');
+  end go_extra_body_and_options;
+
+
+  procedure go_credential_resolution
+  as
+    l_result json_object_t;
+  begin
+    go_enqueue;
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'common credential').to_equal(c_credential);
+
+    uc_ai.g_apex_web_credential := null;
+    uc_ai_google.g_apex_web_credential := 'GO_WIRE_CREDENTIAL';
+    go_enqueue;
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+    ut.expect(uc_ai_test_http_mock.request(2).credential, 'Google credential').to_equal('GO_WIRE_CREDENTIAL');
+    ut.expect(uc_ai_test_http_mock.request_header(2, 'x-goog-api-key'), 'no key header with a credential').to_be_null();
+
+    uc_ai.g_apex_web_credential := c_credential;
+    go_enqueue;
+    l_result := go_decide(c_triage_state, ts_triage_questions);
+    ut.expect(uc_ai_test_http_mock.request(3).credential, 'both set').to_equal(c_credential);
+  end go_credential_resolution;
+
+
+  /*
+   * The one test that reads uc_ai_get_key for Google, because the header is only built when
+   * no credential is named. The key is never printed: a failure shows true or false. Without
+   * a google branch in the schema's uc_ai_get_key the lookup fails and the call must fail
+   * with that error before any request.
+   */
+  procedure go_key_header
+  as
+    l_result  json_object_t;
+    l_key     varchar2(4000 char);
+    l_has_key boolean := false;
+    l_code    number := 0;
+    l_message varchar2(4000 char);
+  begin
+    begin
+      l_key     := uc_ai_get_key(uc_ai.c_provider_google);
+      l_has_key := l_key is not null;
+    exception
+      when others then
+        l_has_key := false;
+    end;
+    l_key := null;
+
+    uc_ai.g_apex_web_credential := null;
+    uc_ai_google.g_apex_web_credential := null;
+    go_enqueue;
+
+    if l_has_key then
+      l_result := go_decide(c_triage_state, ts_triage_questions);
+
+      ut.expect(uc_ai_test_http_mock.request(1).credential, 'no credential named').to_be_null();
+      ut.expect(uc_ai_test_http_mock.request_header(1, 'x-goog-api-key') is not null, 'the key is in x-goog-api-key').to_be_true();
+      ut.expect(uc_ai_test_http_mock.request_header(1, 'Authorization'), 'no Authorization header').to_be_null();
+    else
+      begin
+        l_result := go_decide(c_triage_state, ts_triage_questions);
+      exception
+        when others then
+          l_code    := sqlcode;
+          l_message := sqlerrm;
+      end;
+
+      ut.expect(l_code, 'no key: code').to_equal(-20001);
+      ut.expect(l_message, 'no key: message names the provider').to_be_like('%google%');
+      ut.expect(uc_ai_test_http_mock.request_count, 'no key: no request sent').to_equal(0);
+    end if;
+  end go_key_header;
+
+
+  procedure go_media_type_rejected
+  as
+    l_files  json_array_t := json_array_t();
+    l_code   number := 0;
+    l_msg    varchar2(4000 char);
+    l_result json_object_t;
+  begin
+    l_files.append(uc_ai_message_api.create_file_content('audio/mpeg', 'AAAA', 'a.mp3'));
+
+    begin
+      l_result := go_decide('state', json_object_t.parse(c_q_pred), p_files => l_files);
+    exception
+      when others then
+        l_code := sqlcode;
+        l_msg  := sqlerrm;
+    end;
+
+    ut.expect(l_code, 'code').to_equal(-20508);
+    ut.expect(l_msg, 'message').to_be_like('%audio/mpeg%');
+    ut.expect(uc_ai_test_http_mock.request_count, 'no request is sent').to_equal(0);
+  end go_media_type_rejected;
 
 end test_uc_ai_decisions_wire;
 /

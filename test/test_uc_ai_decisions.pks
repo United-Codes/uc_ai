@@ -20,7 +20,7 @@ create or replace package test_uc_ai_decisions as
   procedure reset_state;
 
   -- provider ---------------------------------------------------------------------
-  --%test(A null, unknown or chat-only provider raises -20306 and names the decision providers openai and typesafe)
+  --%test(A null, unknown or chat-only provider raises -20306 and names the decision providers)
   procedure unknown_provider;
 
   --%test(TypeSafe cannot chat: generate_text raises -20306 and the provider and model are not in the utils lists)

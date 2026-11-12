@@ -129,8 +129,8 @@ as
    * @param p_agent        Agent rowtype record
    * @param p_input_params Input parameters; fill the {name} placeholders of state_template
    * @param p_exec_id      Execution ID for tracking
-   * @param p_files        Optional images, sent with the state (OpenAI and TypeSafe;
-   *                       OpenRouter raises -20508)
+   * @param p_files        Optional files, sent with the state (images for OpenAI and
+   *                       TypeSafe; images and PDF for Google; OpenRouter raises -20508)
    * @param p_run_context  Run context of this run (JSON object as a CLOB). Fills the
    *                       placeholders the input parameters do not supply.
    * @return JSON result of the decision
