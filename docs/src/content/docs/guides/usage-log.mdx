@@ -5,7 +5,7 @@ sidebar:
   order: 75
 ---
 
-The usage log records one row in the table `uc_ai_usage_log` for each provider call: `generate_text`, `generate_embeddings`, `embed`, `ocr`, and `decide`, inside and outside agent runs. The row holds metadata only. Use the usage log to read the token usage of your application. To read the record of one agent run, use the agent tables.
+The usage log records one row in the table `uc_ai_usage_log` for each provider call: `generate_text`, `generate_embeddings`, `embed`, `ocr`, `transcribe`, and `decide`, inside and outside agent runs. The row holds metadata only. Use the usage log to read the token usage of your application. To read the record of one agent run, use the agent tables.
 
 The usage log is on by default. UC AI writes each row in an autonomous transaction.
 
@@ -17,7 +17,8 @@ The usage log and the agent tables answer different questions. The agent tables 
 | --- | --- |
 | How many tokens did the application use this month? | `uc_ai_usage_log` |
 | Which document, collection, or user caused the tokens? | `uc_ai_usage_log`, `run_context` |
-| How many tokens did embeddings and OCR use? | `uc_ai_usage_log`. The agent tables do not record these calls. |
+| How many tokens did embeddings, OCR, and transcription use? | `uc_ai_usage_log`. The agent tables do not record these calls. |
+| How many seconds of audio did transcription process? | `uc_ai_usage_log`, `audio_seconds` |
 | What did one run do, and how many tokens did it use? | `uc_ai_agent_executions` |
 | How many tokens did one conversation use? | `uc_ai_agent_sessions` |
 
@@ -71,6 +72,7 @@ UC AI writes one row for each public call. The `call_type` column holds the kind
 | `generate_text` | `uc_ai.generate_text`, all overloads |
 | `embed` | `uc_ai.embed` and `uc_ai.generate_embeddings` |
 | `ocr` | `uc_ai.ocr` and `uc_ai.ocr_text` |
+| `transcribe` | `uc_ai.transcribe` and `uc_ai.transcribe_text` |
 | `decide` | `uc_ai.decide` and the run of a [decision agent](/products/uc-ai/docs/guides/multi-agent-systems/decision-agents/) |
 
 A `generate_text` call that runs a tool loop can send several requests to the provider. UC AI writes one row for the whole call. The token counts in the row are the sums that the call returns in `usage`.
@@ -83,9 +85,10 @@ A failure to write the row never breaks the call. UC AI writes the failure to th
 
 | Column | Content |
 | --- | --- |
-| `call_type`, `provider`, `model` | The kind of call, the provider constant, and the model. For `ocr` and `decide` without a model argument, the model that the provider reports. |
+| `call_type`, `provider`, `model` | The kind of call, the provider constant, and the model. For `ocr`, `transcribe` and `decide` without a model argument, the model that the provider reports. |
 | `input_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` | The token counts, as far as the provider reports them. `embed` has no output tokens. |
 | `pages` | The pages that the OCR provider processed. |
+| `audio_seconds` | The seconds of audio, if the provider reports them. `transcribe` only. |
 | `finish_reason` | The finish reason of the last round trip (`generate_text` only). |
 | `duration_ms` | The time of the whole call in milliseconds, tool calls included. |
 | `status`, `error_code` | `success` or `error`, and the SQL code of an error. |
@@ -124,7 +127,7 @@ l_vectors := uc_ai.generate_embeddings(
 );
 ```
 
-`ocr`, `ocr_text`, and `decide` take `p_run_context` as their last parameter.
+`ocr`, `ocr_text`, `transcribe`, `transcribe_text`, and `decide` take `p_run_context` as their last parameter.
 
 ### Nested calls in an agent run
 
@@ -174,7 +177,7 @@ select created_at, call_type, model, total_tokens
  order by created_at;
 ```
 
-The view `uc_ai_v_usage_daily` holds the totals for each day, provider, model, call type, and agent code.
+The view `uc_ai_v_usage_daily` holds the totals for each day, provider, model, call type, and agent code. The view has the column `audio_seconds`, the sum of the seconds of audio.
 
 ## Delete old rows
 

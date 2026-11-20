@@ -1,0 +1,124 @@
+{
+  "task": "transcribe",
+  "language": "english",
+  "duration": 3.9700000286102295,
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "segments": [
+    {
+      "id": 0,
+      "seek": 0,
+      "start": 0,
+      "end": 1.940000057220459,
+      "text": " The quarterly report is due on Friday.",
+      "tokens": [
+        50364,
+        440,
+        38633,
+        2275,
+        307,
+        3462,
+        322,
+        6984,
+        13,
+        50478
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    },
+    {
+      "id": 1,
+      "seek": 0,
+      "start": 2.4600000381469727,
+      "end": 3.880000114440918,
+      "text": " Please send it to Michael Scott.",
+      "tokens": [
+        50478,
+        2555,
+        2845,
+        309,
+        281,
+        5116,
+        6659,
+        13,
+        50562
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    }
+  ],
+  "words": [
+    {
+      "word": "The",
+      "start": 0,
+      "end": 0.2199999988079071
+    },
+    {
+      "word": "quarterly",
+      "start": 0.2199999988079071,
+      "end": 0.5799999833106995
+    },
+    {
+      "word": "report",
+      "start": 0.5799999833106995,
+      "end": 1
+    },
+    {
+      "word": "is",
+      "start": 1,
+      "end": 1.2200000286102295
+    },
+    {
+      "word": "due",
+      "start": 1.2200000286102295,
+      "end": 1.3600000143051147
+    },
+    {
+      "word": "on",
+      "start": 1.3600000143051147,
+      "end": 1.6200000047683716
+    },
+    {
+      "word": "Friday",
+      "start": 1.6200000047683716,
+      "end": 1.940000057220459
+    },
+    {
+      "word": "Please",
+      "start": 2.4600000381469727,
+      "end": 2.619999885559082
+    },
+    {
+      "word": "send",
+      "start": 2.619999885559082,
+      "end": 2.8399999141693115
+    },
+    {
+      "word": "it",
+      "start": 2.8399999141693115,
+      "end": 2.9600000381469727
+    },
+    {
+      "word": "to",
+      "start": 2.9600000381469727,
+      "end": 3.1600000858306885
+    },
+    {
+      "word": "Michael",
+      "start": 3.1600000858306885,
+      "end": 3.4800000190734863
+    },
+    {
+      "word": "Scott",
+      "start": 3.4800000190734863,
+      "end": 3.880000114440918
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}

@@ -75,6 +75,14 @@ as
   g_apex_web_credential varchar2(255 char);
 
   -- Embedding models: https://platform.openai.com/docs/guides/embeddings#embedding-models
+  -- Transcription models: use with uc_ai.transcribe, not with generate_text
+  -- See https://platform.openai.com/docs/guides/speech-to-text
+  c_model_whisper_1                 constant uc_ai.model_type := 'whisper-1';
+  c_model_gpt_4o_transcribe         constant uc_ai.model_type := 'gpt-4o-transcribe';
+  c_model_gpt_4o_mini_transcribe    constant uc_ai.model_type := 'gpt-4o-mini-transcribe';
+  c_model_gpt_4o_transcribe_diarize constant uc_ai.model_type := 'gpt-4o-transcribe-diarize';
+  c_model_gpt_transcribe            constant uc_ai.model_type := 'gpt-transcribe';
+
   c_model_text_embedding_3_small constant uc_ai.model_type := 'text-embedding-3-small';
   c_model_text_embedding_3_large constant uc_ai.model_type := 'text-embedding-3-large';
   c_model_text_embedding_ada_002 constant uc_ai.model_type := 'text-embedding-ada-002';

@@ -395,6 +395,78 @@ as
   ) return clob;
 
   /*
+   * Transcription: turn speech in an audio file into text.
+   *
+   * Returns a provider-neutral JSON object: text, segments (text, start, end in
+   * seconds, speaker), words (only when the provider returns word timings),
+   * language (ISO-639-1 or null), duration_seconds, usage (only what the provider
+   * reports: audio_seconds, input_tokens, output_tokens, total_tokens), model,
+   * warnings and raw (the provider response). See uc_ai_transcription for the full
+   * shape.
+   *
+   * p_provider is required: c_provider_openai, c_provider_mistral, c_provider_xai
+   * or c_provider_google. OpenAI also serves OpenAI-compatible Whisper servers
+   * (whisper.cpp server, speaches) through g_base_url. p_model null uses the
+   * provider default (OpenAI: uc_ai_openai.c_model_gpt_4o_transcribe, Mistral:
+   * uc_ai_mistral.c_model_voxtral_mini_transcribe_3_0, xAI:
+   * uc_ai_xai.c_model_grok_voice_transcribe_2_0, Google:
+   * uc_ai_google.c_model_gemini_3_5_transcribe).
+   *
+   * p_media_type: audio/mpeg, audio/wav, audio/mp4, audio/ogg, audio/flac or
+   * audio/webm (aliases such as audio/mp3 and audio/x-wav are normalised). Null or
+   * application/octet-stream: the type is detected from the first bytes. A type
+   * the provider does not support raises -20508 before any request is sent.
+   *
+   * p_options holds neutral options: language (ISO-639-1), prompt (context text),
+   * keywords (array of terms), timestamps (array of 'word' and / or 'segment'),
+   * diarize (boolean) and extra_body (an object that is added to the request: form
+   * fields for OpenAI, Mistral and xAI, JSON keys for Google; the keys model and
+   * file, for Google model and input, always win). An option the provider or model
+   * does not support adds a text to warnings. A value with the wrong shape raises
+   * -20503, as does an empty audio file or a file over the limit of the provider
+   * (OpenAI: 25 MB).
+   *
+   * A provider error (for example an unknown model) raises -20302.
+   *
+   * Settings such as g_apex_web_credential come from the package globals, like in
+   * generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
+   */
+  function transcribe (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return json_object_t;
+
+  /*
+   * Same as transcribe, returns only the text (result.text).
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
+   */
+  function transcribe_text (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return clob;
+
+  /*
    * EXPERIMENTAL. Decide typed answers to named questions against one shared
    * state. The provider APIs behind it are in beta, so the shape of the result can
    * still change.

@@ -7,11 +7,11 @@ sidebar:
 
 ## v26.6
 
-To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`. It creates the table `uc_ai_usage_log`.
+To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`. It creates the table `uc_ai_usage_log`. If the table exists without the column `audio_seconds`, the script adds the column. It also allows the `call_type` value `transcribe`.
 
 **Behavior notes**:
 
-- **UC AI writes a usage log row for every provider call.** After the upgrade, each call of `generate_text`, `generate_embeddings`, `embed`, `ocr`, `ocr_text`, and `decide` writes a row to `uc_ai_usage_log`. UC AI commits the row in an autonomous transaction. To turn the usage log off, set `uc_ai.g_usage_log` to `off`. To delete old rows, call `uc_ai_usage_api.purge`. See [Usage log](/products/uc-ai/docs/guides/usage-log/).
+- **UC AI writes a usage log row for every provider call.** After the upgrade, each call of `generate_text`, `generate_embeddings`, `embed`, `ocr`, `ocr_text`, `transcribe`, `transcribe_text`, and `decide` writes a row to `uc_ai_usage_log`. UC AI commits the row in an autonomous transaction. To turn the usage log off, set `uc_ai.g_usage_log` to `off`. To delete old rows, call `uc_ai_usage_api.purge`. See [Usage log](/products/uc-ai/docs/guides/usage-log/).
 - **A call for a tool that was not offered returns an error result.** This applies to an inactive tool, a tool outside the tag set, a tool that a gate hides, and an unknown tool name. UC AI no longer raises `ORA-20504` and no longer stops the run. UC AI does not run the tool. The model receives a JSON result that says the tool is not available anymore, and the run goes on. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
 - **The `before_tool_call` hook fires only for a call that runs.** If the model calls a tool that the run did not offer, UC AI does not call the hook. Audit, budget, and rate-limit hooks see only the calls that run. See [`before_tool_call`](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional).
 - **The default MEMORY PROTOCOL tells the model what memory is for, and leaves the choice of what to record to the model.** The text that UC AI adds to the system prompt of an agent with memory changed in these ways:
@@ -59,6 +59,10 @@ Usage log:
 Embeddings:
 
 - **[Get the token usage of embeddings](/products/uc-ai/docs/api/generate_embeddings/#get-token-usage-with-embed).** The new function `uc_ai.embed` has the same parameters as `generate_embeddings`. It returns a JSON object with the keys `embeddings`, `usage`, `provider`, and `model`. `usage` holds `prompt_tokens` and `total_tokens`. If the provider does not report a count, the value is `null`. `generate_embeddings` is not changed. The overloads of `generate_embeddings` and `embed` with `p_config` have the new parameter `p_run_context`, and so do `ocr`, `ocr_text`, and `decide`. UC AI stores the values in the usage log. The overloads without `p_config` do not have this parameter.
+
+Transcription:
+
+- **[Transcribe audio](/products/uc-ai/docs/api/transcribe/).** The new functions `uc_ai.transcribe` and `uc_ai.transcribe_text` turn speech in an audio file into text. They support OpenAI, Mistral, xAI, and Google, and OpenAI-compatible Whisper servers through `uc_ai.g_base_url`. The result is the same for all providers. It has the keys `text`, `segments`, `words`, `language`, `duration_seconds`, `usage`, `model`, `warnings`, and `raw`. The options `language`, `prompt`, `keywords`, `timestamps`, `diarize`, and `extra_body` have the same meaning for all providers. An option that a provider does not support adds a text to `warnings`. The usage log has the new `call_type` `transcribe` and the new column `audio_seconds`.
 
 OCR:
 

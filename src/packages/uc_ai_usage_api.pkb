@@ -78,6 +78,7 @@ as
     , reasoning_tokens
     , total_tokens
     , pages
+    , audio_seconds
     , finish_reason
     , duration_ms
     , status
@@ -96,6 +97,7 @@ as
     , p_row.reasoning_tokens
     , p_row.total_tokens
     , p_row.pages
+    , p_row.audio_seconds
     , p_row.finish_reason
     , p_row.duration_ms
     , p_row.status
@@ -158,7 +160,7 @@ as
     l_row.run_context        := clean_run_context(p_settings.usage_run_context);
 
     if p_result is not null then
-      -- ocr and decide report the model they used when the caller passed none
+      -- ocr, decide and transcribe report the model they used when the caller passed none
       if l_row.model is null and p_result.has('model') and p_result.get('model').is_string then
         l_row.model := p_result.get_string('model');
       end if;
@@ -174,6 +176,7 @@ as
         l_row.output_tokens     := coalesce(number_of(l_usage, 'completion_tokens'), number_of(l_usage, 'output_tokens'));
         l_row.reasoning_tokens  := number_of(l_usage, 'reasoning_tokens');
         l_row.pages             := number_of(l_usage, 'pages');
+        l_row.audio_seconds     := number_of(l_usage, 'audio_seconds');
         l_row.total_tokens      := coalesce(
                                      number_of(l_usage, 'total_tokens')
                                    , case

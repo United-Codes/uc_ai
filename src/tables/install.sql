@@ -811,6 +811,7 @@ create table uc_ai_usage_log (
   reasoning_tokens     number,
   total_tokens         number,
   pages                number,
+  audio_seconds        number,
   finish_reason        varchar2(255 char),
   duration_ms          number,
   status               varchar2(10 char)  not null,
@@ -823,7 +824,7 @@ create table uc_ai_usage_log (
   created_by           varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
   created_at           timestamp          default on null systimestamp not null,
   constraint uc_ai_usage_log_pk primary key (id),
-  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide')),
+  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide', 'transcribe')),
   constraint uc_ai_usage_log_status_ck check (status in ('success', 'error')),
   constraint uc_ai_usage_log_ctx_ck check (run_context is json)
 );
@@ -832,14 +833,15 @@ create index uc_ai_usage_log_created_idx on uc_ai_usage_log(created_at);
 create index uc_ai_usage_log_exec_idx on uc_ai_usage_log(agent_execution_id);
 
 comment on table  uc_ai_usage_log is 'One metadata-only row per provider call. On by default (autonomous transaction); uc_ai.g_usage_log = off turns it off, transaction writes in the caller''s transaction. The place to read token spend of every provider call, inside and outside agent runs. Holds no prompt, message, result, file, tool argument or error message';
-comment on column uc_ai_usage_log.call_type is 'generate_text | embed | ocr | decide';
+comment on column uc_ai_usage_log.call_type is 'generate_text | embed | ocr | decide | transcribe';
 comment on column uc_ai_usage_log.provider is 'Provider constant of the call, for example openai';
-comment on column uc_ai_usage_log.model is 'Model of the call. For ocr and decide with no model passed, the model the provider reports';
+comment on column uc_ai_usage_log.model is 'Model of the call. For ocr, decide and transcribe with no model passed, the model the provider reports';
 comment on column uc_ai_usage_log.input_tokens is 'Input tokens. For generate_text the sum over all provider round trips of the call. Null when the provider reports none';
 comment on column uc_ai_usage_log.output_tokens is 'Output tokens (generate_text: summed over all round trips). Null for embed and when the provider reports none';
 comment on column uc_ai_usage_log.reasoning_tokens is 'Reasoning tokens as far as the provider reports them separately (generate_text only)';
 comment on column uc_ai_usage_log.total_tokens is 'Total tokens as reported or, when the provider reports only the parts, their sum';
 comment on column uc_ai_usage_log.pages is 'Pages processed (ocr only, when the provider reports it)';
+comment on column uc_ai_usage_log.audio_seconds is 'Seconds of audio processed (transcribe only, when the provider reports it)';
 comment on column uc_ai_usage_log.finish_reason is 'Finish reason of the last round trip (generate_text only)';
 comment on column uc_ai_usage_log.duration_ms is 'Wall-clock time of the whole call in milliseconds, tool calls included';
 comment on column uc_ai_usage_log.status is 'success | error. The provider may have charged for an error call';

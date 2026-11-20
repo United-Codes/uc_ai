@@ -1032,6 +1032,7 @@ end;]';
   reasoning_tokens     number,
   total_tokens         number,
   pages                number,
+  audio_seconds        number,
   finish_reason        varchar2(255 char),
   duration_ms          number,
   status               varchar2(10 char)  not null,
@@ -1044,12 +1045,19 @@ end;]';
   created_by           varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
   created_at           timestamp          default on null systimestamp not null,
   constraint uc_ai_usage_log_pk primary key (id),
-  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide')),
+  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide', 'transcribe')),
   constraint uc_ai_usage_log_status_ck check (status in ('success', 'error')),
   constraint uc_ai_usage_log_ctx_ck check (run_context is json)
 )]');
     ensure_index('uc_ai_usage_log_created_idx', 'create index uc_ai_usage_log_created_idx on uc_ai_usage_log(created_at)');
     ensure_index('uc_ai_usage_log_exec_idx', 'create index uc_ai_usage_log_exec_idx on uc_ai_usage_log(agent_execution_id)');
+
+    step('v26.6: transcription in the usage log');
+
+    -- A schema that ran a pre-release v26.6 upgrade has the table without them.
+    ensure_column('uc_ai_usage_log', 'audio_seconds', 'number');
+    ensure_check('uc_ai_usage_log', 'uc_ai_usage_log_type_ck', '''transcribe''', q'[check (call_type in
+      ('generate_text', 'embed', 'ocr', 'decide', 'transcribe'))]');
   end release_v26_6;
 begin
   say('Upgrading the UC AI schema objects...');

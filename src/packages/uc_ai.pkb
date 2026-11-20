@@ -558,6 +558,77 @@ create or replace package body uc_ai as
     ).get_clob('markdown');
   end ocr_text;
 
+  function transcribe (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
+  begin
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
+    l_result := uc_ai_transcription.transcribe(
+      p_audio      => p_audio
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_settings   => l_settings
+    );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'transcribe'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'transcribe'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
+  end transcribe;
+
+  function transcribe_text (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return clob
+  as
+  begin
+    return transcribe(
+      p_audio      => p_audio
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_run_context => p_run_context
+    ).get_clob('text');
+  end transcribe_text;
+
   function decide (
     p_state     in clob
   , p_questions in json_object_t

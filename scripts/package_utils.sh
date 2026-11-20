@@ -36,6 +36,9 @@ declare -a API_PACKAGES=(
     # ocr is called by the uc_ai body (bodies of API packages precede it) and its
     # body uses the mistral constants (all specs exist before any body).
     "uc_ai_ocr"
+    # transcription is called by the uc_ai body like ocr and uses the provider model
+    # constants (all specs exist before any body).
+    "uc_ai_transcription"
     # decisions is called by the uc_ai body like ocr and uses the openai constants
     # (all specs exist before any body).
     "uc_ai_decisions"
@@ -158,6 +161,9 @@ get_package_description() {
             ;;
         "uc_ai_ocr")
             echo "OCR Package"
+            ;;
+        "uc_ai_transcription")
+            echo "Transcription Package"
             ;;
         "uc_ai_decisions")
             echo "Decisions Package"

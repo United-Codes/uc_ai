@@ -56,6 +56,22 @@ uc_ai.ocr(p_url => 'https://...', p_provider => uc_ai.c_provider_mistral) return
 uc_ai.ocr_text(l_blob, 'application/pdf', uc_ai.c_provider_mistral) return clob;
 ```
 
+The next call turns speech into text. See [Transcription](/products/uc-ai/docs/api/transcribe/).
+
+```sql
+-- Transcribe: text, segments, words and speakers of an audio file
+uc_ai.transcribe(
+  p_audio      => l_blob,
+  p_media_type => 'audio/mpeg',               -- null: UC AI detects the type
+  p_provider   => uc_ai.c_provider_openai,    -- or c_provider_mistral, c_provider_xai, c_provider_google
+  p_model      => null,                       -- optional. The provider default is used
+  p_options    => json_object_t('{"language":"en","timestamps":["segment"],"diarize":true}')  -- optional
+) return json_object_t;   -- text, segments, words, language, duration_seconds, usage, model, warnings, raw
+
+-- Only the text (result.text)
+uc_ai.transcribe_text(l_blob, 'audio/mpeg', uc_ai.c_provider_openai) return clob;
+```
+
 The next call is experimental. It answers questions about a text with choices, scores, and probabilities. See [Decide](/products/uc-ai/docs/api/decide/).
 
 ```sql
@@ -101,6 +117,22 @@ dbms_output.put_line( l_result.get_clob('final_message') );
 | `markdown` | CLOB | The text of all pages, joined with a blank line. |
 | `pages` | array | `index` (from 0), `markdown`, and optional `blocks`, `dimensions`, `confidence`. |
 | `usage` | object | `pages` and `bytes` (Mistral), `pages` (OCI), `input_tokens` and `output_tokens` (Ollama), `pages` and `bytes` (Tesseract). |
+| `warnings` | array | Problems that did not stop the call. |
+| `raw` | object | The response of the provider. |
+
+## Reading a transcription result
+
+`uc_ai.transcribe` returns a `json_object_t`. Keys:
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `text` | CLOB | The transcript. |
+| `segments` | array | `text`, `start`, `end` in seconds, and optional `speaker`. Empty if the provider returns no segments. |
+| `words` | array | `text`, `start`, `end`, and optional `speaker`. Only if the provider returns word timings. |
+| `language` | string | The ISO-639-1 code, or null. |
+| `duration_seconds` | number | The length of the audio, or null. |
+| `usage` | object | `audio_seconds`, `input_tokens`, `output_tokens` and `total_tokens`, where the provider reports them. |
+| `model` | string | The model that the provider reports, or the requested model. |
 | `warnings` | array | Problems that did not stop the call. |
 | `raw` | object | The response of the provider. |
 

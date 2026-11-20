@@ -1,0 +1,488 @@
+---
+title: Transcription
+description: Reference for uc_ai.transcribe and uc_ai.transcribe_text. Turn speech in an audio file into text, with segments, word timings and speakers, using OpenAI, Mistral, xAI or Google.
+sidebar:
+  order: 15.5
+---
+
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+
+`uc_ai.transcribe` reads an audio file and returns the spoken words as text. It also returns the segments, the word timings, the speakers, the usage, and the response of the provider. All providers return the same result shape, so the code that reads the result does not depend on the provider.
+
+Four providers support transcription:
+
+| Provider | Constant | Endpoint |
+| --- | --- | --- |
+| OpenAI | `uc_ai.c_provider_openai` | `/audio/transcriptions` (multipart) |
+| Mistral | `uc_ai.c_provider_mistral` | `/audio/transcriptions` (multipart) |
+| xAI | `uc_ai.c_provider_xai` | `/stt` (multipart) |
+| Google | `uc_ai.c_provider_google` | `/interactions` (Interactions API, JSON) |
+
+Transcription does not go through `generate_text`. The transcription models do not work with `generate_text`.
+
+## Choose between transcription and a chat model
+
+A Gemini chat model accepts audio files in a message. See [File analysis](/products/uc-ai/docs/guides/file_analysis/) if you want an answer about the audio. The model returns text about the audio, and the text can differ between calls.
+
+Use `uc_ai.transcribe` when the transcript is the result that you need. Examples are the storage of the text, search over the text, and subtitles with timings. A transcription call returns the words of the audio without a task or an interpretation.
+
+## Signatures
+
+```sql
+-- The audio of a blob, with all result keys
+function transcribe (
+  p_audio      in blob
+, p_media_type in varchar2
+, p_provider   in provider_type
+, p_model      in model_type default null
+, p_options    in json_object_t default null
+, p_run_context in json_object_t default null
+) return json_object_t;
+
+-- Only the text
+function transcribe_text (
+  p_audio      in blob
+, p_media_type in varchar2
+, p_provider   in provider_type
+, p_model      in model_type default null
+, p_options    in json_object_t default null
+, p_run_context in json_object_t default null
+) return clob;
+```
+
+`transcribe_text` returns the `text` key of the result.
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `p_audio` | `blob` | Yes | The audio file. An empty or null blob raises `ORA-20503`. |
+| `p_media_type` | `varchar2` | No | For example `audio/mpeg` or `audio/wav`. If the value is null or `application/octet-stream`, UC AI detects the type. See [Media types](#media-types). |
+| `p_provider` | `provider_type` | Yes | `uc_ai.c_provider_openai`, `uc_ai.c_provider_mistral`, `uc_ai.c_provider_xai` or `uc_ai.c_provider_google`. |
+| `p_model` | `model_type` | No | `null` selects the default model of the provider. See [Providers](#providers). |
+| `p_options` | `json_object_t` | No | Options for the call. See [Options](#options). |
+| `p_run_context` | `json_object_t` | No | Name/value pairs that UC AI stores in the `run_context` column of the [usage log](/products/uc-ai/docs/guides/usage-log/#attribute-a-call-to-your-own-data). UC AI does not send them to the provider. |
+
+Transcription gets the credential, the base URL and the other values from the same package variables as `generate_text`. These include `uc_ai.g_apex_web_credential` and `uc_ai.g_base_url`.
+
+UC AI checks the provider, the media type, the size and the options before it sends a request. UC AI never writes the request body to the log, because the body holds the whole audio file.
+
+## Result
+
+`transcribe` returns a `json_object_t` with these keys:
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `text` | CLOB | The transcript. |
+| `segments` | array | Objects with `text`, `start` and `end` in seconds, and `speaker` when the provider labels speakers. The array is empty when the provider returns no segments. |
+| `words` | array | Objects with `text`, `start` and `end` in seconds, and `speaker`. The key exists only when the provider returns word timings. |
+| `language` | string | The ISO-639-1 code of the language. The value is null when the provider reports none. OpenAI Whisper reports a name such as `english`, and UC AI maps it to the code. |
+| `duration_seconds` | number | The length of the audio. The value is null when the provider reports none. |
+| `usage` | object | Only the values that the provider reports. See [Usage](#usage). |
+| `model` | string | The model that the provider reports. If the provider reports none, the requested model. |
+| `warnings` | array of strings | Problems that did not stop the call. The array is empty when there are none. |
+| `raw` | object | The response of the provider as it came back. |
+
+`raw` is the only place for data that the neutral shape does not carry. Test for optional keys with `has` before you read them.
+
+### Usage
+
+`usage` holds a key only when the provider reports it. The possible keys are `audio_seconds`, `input_tokens`, `output_tokens` and `total_tokens`. If the provider reports no audio seconds but reports a duration, `audio_seconds` is the duration.
+
+### Warnings
+
+A warning describes a problem that did not stop the call. The call still returns a result. UC AI adds a warning in these cases:
+
+- An option is not supported by the provider or by the model. UC AI leaves the option out.
+- `p_options` has a key that UC AI does not know.
+- A combination of options is not possible for the provider. See the sections of the providers below.
+
+A value with the wrong shape is not a warning. It raises `ORA-20503`.
+
+## Media types
+
+UC AI normalizes the media type. It uses lower case and removes parameters such as `; charset=binary`. It also maps these aliases:
+
+| Alias | Normalized type |
+| --- | --- |
+| `audio/mp3` | `audio/mpeg` |
+| `audio/x-wav`, `audio/wave`, `audio/vnd.wave` | `audio/wav` |
+| `audio/x-m4a`, `audio/m4a`, `audio/x-mp4`, `video/mp4` | `audio/mp4` |
+| `audio/x-flac` | `audio/flac` |
+| `audio/opus` | `audio/ogg` |
+| `video/webm` | `audio/webm` |
+
+If `p_media_type` is null or `application/octet-stream`, UC AI detects the type from the first bytes of the file:
+
+| First bytes | Type |
+| --- | --- |
+| An ID3 tag or an MPEG frame | `audio/mpeg` |
+| `RIFF` with `WAVE` | `audio/wav` |
+| `OggS` | `audio/ogg` |
+| `fLaC` | `audio/flac` |
+| `ftyp` at offset 4 | `audio/mp4` |
+| An EBML header | `audio/webm` |
+
+If UC AI does not recognize the file, the call raises `ORA-20508`. The file name of the upload is `audio.mp3`, `audio.wav`, `audio.m4a`, `audio.ogg`, `audio.flac` or `audio.webm`.
+
+| Provider | Media types |
+| --- | --- |
+| OpenAI | `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/webm`, `audio/ogg`, `audio/flac` |
+| Mistral | `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac` |
+| xAI | `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac` |
+| Google | `audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/flac` |
+
+## Providers
+
+| | OpenAI | Mistral | xAI | Google |
+| --- | --- | --- | --- | --- |
+| Default model | `uc_ai_openai.c_model_gpt_4o_transcribe` | `uc_ai_mistral.c_model_voxtral_mini_transcribe_3_0` | `uc_ai_xai.c_model_grok_voice_transcribe_2_0` | `uc_ai_google.c_model_gemini_3_5_transcribe` |
+| Segments | `whisper-1` and the diarize model | If you request timestamps or diarization | No | No |
+| Words | `whisper-1`, if you request them | No | Always | If you request them |
+| Speakers | Diarize model | If you request diarization | If you request diarization | If you request diarization |
+| Language in result | `whisper-1` | No | Yes | No |
+| Duration in result | `whisper-1` and the diarize model | Yes | Yes | No |
+| Size limit | 25 MB, checked by UC AI | None checked by UC AI | None checked by UC AI | About 20 MB per request, not checked by UC AI |
+
+A transcription request has a default HTTP timeout of 300 seconds. For long recordings, set `uc_ai.g_transfer_timeout` to a larger number of seconds.
+
+The table shows what the recorded responses of the UC AI tests contain. A server or a model that is not listed can differ. Read the keys with `has` and test for null.
+
+Select a provider to see its models, the mapping of the options, and the cases that produce warnings.
+
+<Tabs syncKey="transcribe-provider">
+<TabItem label="OpenAI">
+
+UC AI sends a multipart request to `{base}/audio/transcriptions`. The default base is `https://api.openai.com/v1`.
+
+| Constant | Model |
+| --- | --- |
+| `uc_ai_openai.c_model_gpt_4o_transcribe` (default) | `gpt-4o-transcribe` |
+| `uc_ai_openai.c_model_gpt_4o_mini_transcribe` | `gpt-4o-mini-transcribe` |
+| `uc_ai_openai.c_model_gpt_4o_transcribe_diarize` | `gpt-4o-transcribe-diarize` |
+| `uc_ai_openai.c_model_gpt_transcribe` | `gpt-transcribe` |
+| `uc_ai_openai.c_model_whisper_1` | `whisper-1` |
+
+The response format follows the model:
+
+| Model | Response format | Result |
+| --- | --- | --- |
+| `whisper-1` | `verbose_json` | Segments, language and duration. Timestamps `word` and `segment` work. |
+| A model with the ending `-diarize` | `diarized_json`, with `chunking_strategy` set to `auto` | Segments with `speaker`. No word timings. |
+| `gpt-transcribe`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` | `json` | Text and usage only. Timestamps give a warning. |
+| An unknown model id, for example on a local server | None. UC AI sends `verbose_json` if you request timestamps. | Depends on the server. |
+
+| Option | Mapping |
+| --- | --- |
+| `language` | The field `language`. For `gpt-transcribe`, the field `languages[]`. |
+| `keywords` | The field `keywords[]`. Only `gpt-transcribe` supports it. Other models give a warning. |
+| `diarize` | Works with the diarize model only. Other models give a warning. |
+| `prompt` | The field `prompt`. The diarize models do not accept it. UC AI leaves it out and adds a warning. |
+| `timestamps` | See the table of response formats. |
+
+The usage has `audio_seconds` if the model bills by duration, or the token counts. A call with `whisper-1` or `gpt-transcribe` returned `audio_seconds`. A call with `gpt-4o-transcribe` returned token counts.
+
+</TabItem>
+<TabItem label="Mistral">
+
+UC AI sends a multipart request to `{base}/audio/transcriptions`. The default base is `https://api.mistral.ai/v1`. The default model is `uc_ai_mistral.c_model_voxtral_mini_transcribe_3_0`.
+
+| Option | Mapping |
+| --- | --- |
+| `language` | The field `language`. |
+| `keywords` | The field `context_bias`. |
+| `timestamps` | The field `timestamp_granularities`. |
+| `diarize` | The field `diarize`. UC AI adds the segment granularity, because Mistral needs it for diarization. |
+| `prompt` | Not supported. UC AI adds a warning. |
+
+Mistral supports segment timestamps only. If you request the timestamp `word`, UC AI adds a warning and requests segment timestamps.
+
+The models `voxtral-mini-latest`, `voxtral-mini-2507` and `voxtral-mini-2602` cannot combine `language` with timestamps. UC AI leaves the timestamps out and adds a warning.
+
+The usage has `audio_seconds` (from `prompt_audio_seconds`) and the token counts. Each segment has the `speaker_id` of Mistral as `speaker`.
+
+</TabItem>
+<TabItem label="xAI">
+
+UC AI sends a multipart request to `{base}/stt`. The default base is `https://api.x.ai/v1`. The file is the last field of the request. The default model is `uc_ai_xai.c_model_grok_voice_transcribe_2_0`.
+
+| Option | Mapping |
+| --- | --- |
+| `language` | The field `language`. |
+| `keywords` | The field `keyterm`. |
+| `diarize` | The field `diarize`. |
+| `prompt` | Not supported. UC AI adds a warning. |
+| `timestamps` | The timestamp `segment` gives a warning. xAI always returns word timings. |
+
+xAI always returns word timings. They are in `words`, and `segments` is empty. The speaker is a number, which UC AI returns as text.
+
+</TabItem>
+<TabItem label="Google">
+
+UC AI sends a JSON request to `{base}/interactions` (Interactions API). The default base is `https://generativelanguage.googleapis.com/v1beta`. If `uc_ai.g_base_url` ends in `/models`, UC AI shortens it. The default model is `uc_ai_google.c_model_gemini_3_5_transcribe`.
+
+UC AI sends the audio inline as Base64. The size of one request is limited by the API to about 20 MB. UC AI does not check the size.
+
+| Option | Mapping |
+| --- | --- |
+| `language` | `transcription_config.language_codes`. |
+| `keywords` | `custom_vocabulary`. |
+| `diarize` | `mode.diarization_mode`. |
+| `timestamps` | The timestamp `word` goes to `mode.timestamp_granularities`. The timestamp `segment` gives a warning. |
+| `prompt` | Not supported. UC AI adds a warning. |
+
+Google does not accept `custom_vocabulary` together with word timestamps. UC AI leaves the keywords out and adds a warning.
+
+The words with timings come back as annotations. They are in `words`, and `segments` is empty. Google reports no language and no duration. The usage has the token counts.
+
+</TabItem>
+</Tabs>
+
+## Options
+
+`p_options` is one JSON object. A key that the provider or the model does not support adds a text to `warnings`. It does not fail the call. A value with the wrong shape raises `ORA-20503`. A key that UC AI does not know adds a warning.
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `language` | string | The ISO-639-1 code of the spoken language. |
+| `prompt` | string | Text with context or spelling hints. |
+| `keywords` | array of strings | Names and terms that the provider must recognize. |
+| `timestamps` | array | `word`, `segment`, or both. |
+| `diarize` | boolean | Label the speakers. The labels are in `speaker` of the segments and the words. |
+| `extra_body` | object | Fields that UC AI adds to the request. See [Extra request body](#extra-request-body). |
+
+The support for each option differs between the providers. See the tables in [Providers](#providers).
+
+### Extra request body
+
+Use `extra_body` for a parameter that the neutral options do not cover.
+
+For OpenAI, Mistral and xAI, each key becomes a form field. The field replaces a field of the same name that UC AI set. UC AI converts the values this way:
+
+| Value | Form field |
+| --- | --- |
+| A string, a number or a boolean | The value as text |
+| An array | A repeated field. For OpenAI, the name is `key[]`. |
+| An object | JSON text |
+
+For Google, UC AI merges the keys into the JSON body. A top-level key replaces the key from UC AI. The key `generation_config` replaces the whole object. The keys `model` and `file` always keep the value from UC AI. For Google, the keys are `model` and `input`.
+
+```sql
+l_result := uc_ai.transcribe(
+  p_audio      => l_blob
+, p_media_type => 'audio/mpeg'
+, p_provider   => uc_ai.c_provider_openai
+, p_options    => json_object_t('{"extra_body": {"temperature": 0}}')
+);
+```
+
+## Self-hosted Whisper servers
+
+The OpenAI adapter also works with servers that offer the OpenAI-compatible endpoint `/audio/transcriptions`, for example the whisper.cpp server and speaches. Set `uc_ai.g_base_url` to the URL of the server, up to the part before `/audio/transcriptions`. Then call `uc_ai.transcribe` with `uc_ai.c_provider_openai` and the name of the model of the server in `p_model`.
+
+UC AI sends the same `Authorization` header as for a chat call. The header comes from a web credential, or from the key that `uc_ai_get_key('openai')` returns. A local server without authentication still needs a key function that returns any text.
+
+UC AI checks the limit of 25 MB only if `uc_ai.g_base_url` is null. A model id that UC AI does not know gets no `response_format`. If you request timestamps, UC AI sends `verbose_json`.
+
+```sql
+declare
+  l_text clob;
+begin
+  uc_ai.g_base_url := 'http://your-server:8000/v1';
+
+  l_text := uc_ai.transcribe_text(
+    p_audio      => l_blob
+  , p_media_type => 'audio/wav'
+  , p_provider   => uc_ai.c_provider_openai
+  , p_model      => 'name-of-your-model'
+  );
+end;
+/
+```
+
+For the general setup of an OpenAI-compatible server, see [Using OpenAI API compliant providers](/products/uc-ai/docs/providers/openai/#using-openai-api-compliant-providers).
+
+## Errors
+
+| Code | Cause |
+| --- | --- |
+| `ORA-20306` | `p_provider` is null, unknown, or has no transcription support. The message lists `openai`, `mistral`, `xai` and `google`. |
+| `ORA-20508` | The media type is not supported by the provider. Or the media type is null or `application/octet-stream`, and UC AI does not recognize the file from its first bytes. UC AI raises it before any request. |
+| `ORA-20503` | The audio is null or empty. Or the audio is larger than the limit of the provider (OpenAI: 25 MB). Or an option has the wrong shape, for example `extra_body` that is not an object. |
+| `ORA-20302` | The provider returned an error, for example for an unknown model. The message holds the message of the provider. |
+
+## Usage log
+
+UC AI writes one row to the [usage log](/products/uc-ai/docs/guides/usage-log/) for each call. The `call_type` is `transcribe`. The column `audio_seconds` holds the seconds of audio, if the provider reports them. Only `transcribe` and `transcribe_text` fill this column.
+
+## Examples
+
+The outputs below come from recorded responses of the providers. The UC AI tests use the same files. The audio says: "The quarterly report is due on Friday. Please send it to Michael Scott." The outputs show the result that UC AI builds from the recorded response. They are not the output of a live call of the code on this page. Segment times are rounded to 2 decimals by the code.
+
+### Transcribe an uploaded file
+
+The example reads a file that a user uploaded in APEX. `P10_AUDIO` is a file upload item. The query reads the blob and the MIME type from `apex_application_temp_files`. If the browser sends no MIME type, UC AI detects the type.
+
+```sql
+declare
+  l_blob      blob;
+  l_mime_type varchar2(255 char);
+  l_text      clob;
+begin
+  select blob_content, mime_type
+    into l_blob, l_mime_type
+    from apex_application_temp_files
+   where name = :P10_AUDIO;
+
+  l_text := uc_ai.transcribe_text(
+    p_audio      => l_blob
+  , p_media_type => l_mime_type
+  , p_provider   => uc_ai.c_provider_openai
+  );
+
+  sys.dbms_output.put_line(l_text);
+end;
+/
+```
+
+Output of the recorded response of `gpt-4o-transcribe`, the default model of OpenAI:
+
+```text
+The quarterly report is due on Friday. Please send it to Michael Scott.
+```
+
+### Read the full result
+
+The example transcribes with xAI and reads the keys of the result. xAI returns word timings and the language.
+
+```sql
+declare
+  l_result json_object_t;
+  l_words  json_array_t;
+  l_word   json_object_t;
+begin
+  l_result := uc_ai.transcribe(
+    p_audio      => l_blob
+  , p_media_type => 'audio/wav'
+  , p_provider   => uc_ai.c_provider_xai
+  );
+
+  sys.dbms_output.put_line('language: ' || l_result.get_string('language'));
+  sys.dbms_output.put_line('duration_seconds: ' || l_result.get_number('duration_seconds'));
+  sys.dbms_output.put_line('usage: ' || l_result.get_object('usage').to_string);
+  sys.dbms_output.put_line('model: ' || l_result.get_string('model'));
+
+  if l_result.has('words') then
+    l_words := l_result.get_array('words');
+    sys.dbms_output.put_line('words: ' || l_words.get_size);
+    <<word_loop>>
+    for i in 0 .. least(l_words.get_size, 3) - 1 loop
+      l_word := treat(l_words.get(i) as json_object_t);
+      sys.dbms_output.put_line(
+        l_word.get_string('text')
+        || ' ' || to_char(l_word.get_number('start'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+        || '-' || to_char(l_word.get_number('end'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+      );
+    end loop word_loop;
+  end if;
+end;
+/
+```
+
+Output of the recorded response of `grok-voice-transcribe-2.0`. The response has no usage and no model. UC AI uses the duration as `audio_seconds` and the requested model:
+
+```text
+language: en
+duration_seconds: 4.068
+usage: {"audio_seconds":4.068}
+model: grok-voice-transcribe-2.0
+words: 13
+The 0.06-0.14
+quarterly 0.20-0.64
+report 0.72-1.06
+```
+
+`segments` is empty for this provider. The words keep the punctuation that xAI returns, for example `Friday.`.
+
+### Request segment timestamps
+
+The example requests segment and word timestamps from `whisper-1`.
+
+```sql
+declare
+  l_result   json_object_t;
+  l_segments json_array_t;
+  l_segment  json_object_t;
+begin
+  l_result := uc_ai.transcribe(
+    p_audio      => l_blob
+  , p_media_type => 'audio/wav'
+  , p_provider   => uc_ai.c_provider_openai
+  , p_model      => uc_ai_openai.c_model_whisper_1
+  , p_options    => json_object_t('{"timestamps": ["segment", "word"]}')
+  );
+
+  l_segments := l_result.get_array('segments');
+  <<segment_loop>>
+  for i in 0 .. l_segments.get_size - 1 loop
+    l_segment := treat(l_segments.get(i) as json_object_t);
+    sys.dbms_output.put_line(
+      to_char(l_segment.get_number('start'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+      || '-' || to_char(l_segment.get_number('end'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+      || ' ' || trim(l_segment.get_string('text'))
+    );
+  end loop segment_loop;
+
+  sys.dbms_output.put_line('language: ' || l_result.get_string('language'));
+  sys.dbms_output.put_line('usage: ' || l_result.get_object('usage').to_string);
+end;
+/
+```
+
+Output of the recorded response of `whisper-1`. Whisper reports the language as `english`, and UC AI returns `en`:
+
+```text
+0.00-1.94 The quarterly report is due on Friday.
+2.46-3.88 Please send it to Michael Scott.
+language: en
+usage: {"audio_seconds":4}
+```
+
+### Label the speakers
+
+The option `diarize` labels the speakers. The example uses Mistral, which returns segments with the speaker.
+
+```sql
+declare
+  l_result   json_object_t;
+  l_segments json_array_t;
+  l_segment  json_object_t;
+begin
+  l_result := uc_ai.transcribe(
+    p_audio      => l_blob
+  , p_media_type => 'audio/mpeg'
+  , p_provider   => uc_ai.c_provider_mistral
+  , p_options    => json_object_t('{"diarize": true}')
+  );
+
+  l_segments := l_result.get_array('segments');
+  <<segment_loop>>
+  for i in 0 .. l_segments.get_size - 1 loop
+    l_segment := treat(l_segments.get(i) as json_object_t);
+    sys.dbms_output.put_line(
+      '[' || l_segment.get_string('speaker') || '] '
+      || to_char(l_segment.get_number('start'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+      || '-' || to_char(l_segment.get_number('end'), 'FM0.00', 'NLS_NUMERIC_CHARACTERS=''.,''')
+      || ' ' || trim(l_segment.get_string('text'))
+    );
+  end loop segment_loop;
+end;
+/
+```
+
+Output of the recorded response of `voxtral-mini-transcribe-3-0`. The audio has one speaker:
+
+```text
+[speaker_1] 0.00-2.00 The quarterly report is due on Friday.
+[speaker_1] 2.30-3.90 Please send it to Michael Scott.
+```

@@ -984,6 +984,221 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'google/decisions/error_unknown_model_response' then
+        return q'~{"error":{"message":"Requested model not found. See https://ai.google.dev/gemini-api/docs/models for a list of available models.","code":"not_found"}}
+~';
+
+      when 'google/decisions/triage_request' then
+        return q'~{"model":"gemini-decision-1","input":"I was charged twice for my order. Please refund the extra charge.","questions":{"department":{"type":"choice","instructions":"Which team should handle this message?","criteria":{"billing":"Payments, invoices, and refunds.","support":"Product usage and technical problems.","sales":"New purchases and pricing questions."}},"severity":{"type":"score","instructions":"How severe is the problem described?","criteria":["Appearance only; no lost functionality.","Something is broken but the customer can continue.","The customer cannot continue or lost money."]},"wants_refund":{"type":"noul","instructions":"Does the customer ask for money back?","criteria":{"true_description":"The customer asks for a refund or a reimbursement.","false_description":"The customer does not ask for money back."}}}}
+~';
+
+      when 'google/decisions/triage_response' then
+        return q'~{"answers":{"department":{"confidence":0.9932013373440453,"choice":"billing","probabilities":{"support":0.003315737502853652,"billing":0.9932013373440453,"sales":0.003482925153101102},"type":"choice"},"severity":{"confidence":0.9541396746347317,"score":1.9518807851325264,"probabilities":{"2":0.9541396746347317,"1":0.043601435863063025,"0":0.0022588895022052466},"legend":{"2":"The customer cannot continue or lost money.","0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue."},"type":"score"},"wants_refund":{"confidence":0.9742790210788969,"noul":0.9742790210788969,"type":"noul"}},"usage":{"total_tokens":287,"total_input_tokens":287,"input_tokens_by_modality":[{"modality":"text","tokens":287}],"total_output_tokens":0}}
+~';
+
+      when 'google/transcription_gemini' then
+        return q'~{
+  "id": "v1_ChdkX25fYXRpbkdiS0JrZFVQeDlQSC1RZxIXZF9uX2F0aW5HYktCa2RVUHg5UEgtUWc",
+  "status": "completed",
+  "usage": {
+    "total_tokens": 116,
+    "total_input_tokens": 101,
+    "input_tokens_by_modality": [
+      {
+        "modality": "text",
+        "tokens": 1
+      },
+      {
+        "modality": "audio",
+        "tokens": 100
+      }
+    ],
+    "total_cached_tokens": 0,
+    "total_output_tokens": 15,
+    "total_tool_use_tokens": 0,
+    "total_thought_tokens": 0,
+    "initial_input_tokens": 101
+  },
+  "created": "2026-11-20T07:40:39Z",
+  "updated": "2026-11-20T07:40:39Z",
+  "service_tier": "standard",
+  "steps": [
+    {
+      "content": [
+        {
+          "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+          "type": "text"
+        }
+      ],
+      "type": "model_output"
+    }
+  ],
+  "object": "interaction",
+  "model": "gemini-3.5-transcribe"
+}
+~';
+
+      when 'google/transcription_gemini_words_diarized' then
+        return q'~{
+  "id": "v1_Chdldm5fYXRqUUZZNi14TjhQb2Z6UnFRTRIXZXZuX2F0alFGWTYteE44UG9melJxUU0",
+  "status": "completed",
+  "usage": {
+    "total_tokens": 116,
+    "total_input_tokens": 101,
+    "input_tokens_by_modality": [
+      {
+        "modality": "audio",
+        "tokens": 100
+      },
+      {
+        "modality": "text",
+        "tokens": 1
+      }
+    ],
+    "total_cached_tokens": 0,
+    "total_output_tokens": 15,
+    "total_tool_use_tokens": 0,
+    "total_thought_tokens": 0,
+    "initial_input_tokens": 101
+  },
+  "created": "2026-11-20T07:40:43Z",
+  "updated": "2026-11-20T07:40:43Z",
+  "service_tier": "standard",
+  "steps": [
+    {
+      "content": [
+        {
+          "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+          "annotations": [
+            {
+              "start_index": 0,
+              "end_index": 3,
+              "text": "The",
+              "start_offset": "0.100s",
+              "end_offset": "0.200s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 4,
+              "end_index": 13,
+              "text": "quarterly",
+              "start_offset": "0.200s",
+              "end_offset": "0.700s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 14,
+              "end_index": 20,
+              "text": "report",
+              "start_offset": "0.700s",
+              "end_offset": "1s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 21,
+              "end_index": 23,
+              "text": "is",
+              "start_offset": "1s",
+              "end_offset": "1.100s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 24,
+              "end_index": 27,
+              "text": "due",
+              "start_offset": "1.100s",
+              "end_offset": "1.300s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 28,
+              "end_index": 30,
+              "text": "on",
+              "start_offset": "1.300s",
+              "end_offset": "1.500s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 31,
+              "end_index": 38,
+              "text": "Friday.",
+              "start_offset": "1.500s",
+              "end_offset": "2.200s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 39,
+              "end_index": 45,
+              "text": "Please",
+              "start_offset": "2.300s",
+              "end_offset": "2.600s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 46,
+              "end_index": 50,
+              "text": "send",
+              "start_offset": "2.600s",
+              "end_offset": "2.800s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 51,
+              "end_index": 53,
+              "text": "it",
+              "start_offset": "2.800s",
+              "end_offset": "2.900s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 54,
+              "end_index": 56,
+              "text": "to",
+              "start_offset": "2.900s",
+              "end_offset": "3s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 57,
+              "end_index": 64,
+              "text": "Michael",
+              "start_offset": "3s",
+              "end_offset": "3.400s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 65,
+              "end_index": 71,
+              "text": "Scott.",
+              "start_offset": "3.400s",
+              "end_offset": "3.800s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "type": "model_output"
+    }
+  ],
+  "object": "interaction",
+  "model": "gemini-3.5-transcribe"
+}
+~';
+
       when 'mistral/ocr-invalid-model-response' then
         return q'~{"object":"error","message":"Invalid model: no-such-ocr-model","type":"invalid_model","param":null,"code":"1500","raw_status_code":400}
 ~';
@@ -1002,6 +1217,63 @@ create or replace package body uc_ai_test_samples as
 
       when 'mistral/ocr-webp-empty-response' then
         return q'~{"pages":[{"index":0,"markdown":"","images":[],"tables":[],"hyperlinks":[],"header":null,"footer":null,"dimensions":{"dpi":200,"height":130,"width":130},"confidence_scores":null,"blocks":[]}],"model":"mistral-ocr-latest","document_annotation":null,"usage_info":{"pages_processed":1,"doc_size_bytes":1906}}
+~';
+
+      when 'mistral/transcription_voxtral' then
+        return q'~{
+  "model": "voxtral-mini-transcribe-3-0",
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": null,
+  "segments": [],
+  "usage": {
+    "prompt_audio_seconds": 3,
+    "prompt_tokens": 3,
+    "total_tokens": 395,
+    "completion_tokens": 17,
+    "prompt_tokens_details": {
+      "cached_tokens": 1,
+      "audio_tokens": 375
+    },
+    "service_tier": "standard"
+  },
+  "finish_reason": null
+}
+~';
+
+      when 'mistral/transcription_voxtral_diarized' then
+        return q'~{
+  "model": "voxtral-mini-transcribe-3-0",
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": null,
+  "segments": [
+    {
+      "type": "transcription_segment",
+      "text": "The quarterly report is due on Friday.",
+      "start": 0,
+      "end": 2,
+      "speaker_id": "speaker_1"
+    },
+    {
+      "type": "transcription_segment",
+      "text": " Please send it to Michael Scott.",
+      "start": 2.3,
+      "end": 3.9,
+      "speaker_id": "speaker_1"
+    }
+  ],
+  "usage": {
+    "prompt_audio_seconds": 3,
+    "prompt_tokens": 5,
+    "total_tokens": 415,
+    "completion_tokens": 35,
+    "prompt_tokens_details": {
+      "cached_tokens": 1,
+      "audio_tokens": 375
+    },
+    "service_tier": "standard"
+  },
+  "finish_reason": null
+}
 ~';
 
       when 'oci/ocr-pdf-tables-response' then
@@ -2780,6 +3052,200 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'openai/transcription_diarized' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "task": "transcribe",
+  "duration": 3.971125,
+  "segments": [
+    {
+      "type": "transcript.text.segment",
+      "text": " The quarterly report is due on Friday.",
+      "speaker": "A",
+      "start": 0,
+      "end": 1.8499999999999999,
+      "id": "seg_0"
+    },
+    {
+      "type": "transcript.text.segment",
+      "text": " Please send it to Michael Scott.",
+      "speaker": "A",
+      "start": 2.3,
+      "end": 3.6499999999999995,
+      "id": "seg_1"
+    }
+  ],
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 196,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 157
+  }
+}
+~';
+
+      when 'openai/transcription_gpt_4o_transcribe' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 56,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 17
+  }
+}
+~';
+
+      when 'openai/transcription_gpt_transcribe' then
+        return q'~{
+  "text": "The quarterly report is due on Friday, please send it to Michael Scott.",
+  "languages": [
+    {
+      "code": "en"
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}
+~';
+
+      when 'openai/transcription_whisper_1_verbose_timestamps' then
+        return q'~{
+  "task": "transcribe",
+  "language": "english",
+  "duration": 3.9700000286102295,
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "segments": [
+    {
+      "id": 0,
+      "seek": 0,
+      "start": 0,
+      "end": 1.940000057220459,
+      "text": " The quarterly report is due on Friday.",
+      "tokens": [
+        50364,
+        440,
+        38633,
+        2275,
+        307,
+        3462,
+        322,
+        6984,
+        13,
+        50478
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    },
+    {
+      "id": 1,
+      "seek": 0,
+      "start": 2.4600000381469727,
+      "end": 3.880000114440918,
+      "text": " Please send it to Michael Scott.",
+      "tokens": [
+        50478,
+        2555,
+        2845,
+        309,
+        281,
+        5116,
+        6659,
+        13,
+        50562
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    }
+  ],
+  "words": [
+    {
+      "word": "The",
+      "start": 0,
+      "end": 0.2199999988079071
+    },
+    {
+      "word": "quarterly",
+      "start": 0.2199999988079071,
+      "end": 0.5799999833106995
+    },
+    {
+      "word": "report",
+      "start": 0.5799999833106995,
+      "end": 1
+    },
+    {
+      "word": "is",
+      "start": 1,
+      "end": 1.2200000286102295
+    },
+    {
+      "word": "due",
+      "start": 1.2200000286102295,
+      "end": 1.3600000143051147
+    },
+    {
+      "word": "on",
+      "start": 1.3600000143051147,
+      "end": 1.6200000047683716
+    },
+    {
+      "word": "Friday",
+      "start": 1.6200000047683716,
+      "end": 1.940000057220459
+    },
+    {
+      "word": "Please",
+      "start": 2.4600000381469727,
+      "end": 2.619999885559082
+    },
+    {
+      "word": "send",
+      "start": 2.619999885559082,
+      "end": 2.8399999141693115
+    },
+    {
+      "word": "it",
+      "start": 2.8399999141693115,
+      "end": 2.9600000381469727
+    },
+    {
+      "word": "to",
+      "start": 2.9600000381469727,
+      "end": 3.1600000858306885
+    },
+    {
+      "word": "Michael",
+      "start": 3.1600000858306885,
+      "end": 3.4800000190734863
+    },
+    {
+      "word": "Scott",
+      "start": 3.4800000190734863,
+      "end": 3.880000114440918
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}
+~';
+
       when 'openrouter/1-simple-request' then
         return q'~{
   "model": "amazon/nova-2-lite-v1:free",
@@ -2902,18 +3368,6 @@ create or replace package body uc_ai_test_samples as
   "provider": "DeepInfra",
   "id": "gen-emb-1765236007-KLtNq1uuZ8ZNQPb2ncvv"
 }
-~';
-
-      when 'google/decisions/error_unknown_model_response' then
-        return q'~{"error":{"message":"Requested model not found. See https://ai.google.dev/gemini-api/docs/models for a list of available models.","code":"not_found"}}
-~';
-
-      when 'google/decisions/triage_request' then
-        return q'~{"model":"gemini-decision-1","input":"I was charged twice for my order. Please refund the extra charge.","questions":{"department":{"type":"choice","instructions":"Which team should handle this message?","criteria":{"billing":"Payments, invoices, and refunds.","support":"Product usage and technical problems.","sales":"New purchases and pricing questions."}},"severity":{"type":"score","instructions":"How severe is the problem described?","criteria":["Appearance only; no lost functionality.","Something is broken but the customer can continue.","The customer cannot continue or lost money."]},"wants_refund":{"type":"noul","instructions":"Does the customer ask for money back?","criteria":{"true_description":"The customer asks for a refund or a reimbursement.","false_description":"The customer does not ask for money back."}}}}
-~';
-
-      when 'google/decisions/triage_response' then
-        return q'~{"answers":{"department":{"confidence":0.9932013373440453,"choice":"billing","probabilities":{"support":0.003315737502853652,"billing":0.9932013373440453,"sales":0.003482925153101102},"type":"choice"},"severity":{"confidence":0.9541396746347317,"score":1.9518807851325264,"probabilities":{"2":0.9541396746347317,"1":0.043601435863063025,"0":0.0022588895022052466},"legend":{"2":"The customer cannot continue or lost money.","0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue."},"type":"score"},"wants_refund":{"confidence":0.9742790210788969,"noul":0.9742790210788969,"type":"noul"}},"usage":{"total_tokens":287,"total_input_tokens":287,"input_tokens_by_modality":[{"modality":"text","tokens":287}],"total_output_tokens":0}}
 ~';
 
       when 'openrouter/decisions/error_unknown_model_response' then
@@ -3917,6 +4371,169 @@ create or replace package body uc_ai_test_samples as
     "num_sources_used": 0
   },
   "system_fingerprint": "fp_adbb3573fd"
+}
+~';
+
+      when 'xai/transcription_grok' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": "en",
+  "duration": 4.068,
+  "words": [
+    {
+      "text": "The",
+      "start": 0.06,
+      "end": 0.14
+    },
+    {
+      "text": "quarterly",
+      "start": 0.2,
+      "end": 0.641
+    },
+    {
+      "text": "report",
+      "start": 0.721,
+      "end": 1.062
+    },
+    {
+      "text": "is",
+      "start": 1.122,
+      "end": 1.202
+    },
+    {
+      "text": "due",
+      "start": 1.242,
+      "end": 1.403
+    },
+    {
+      "text": "on",
+      "start": 1.463,
+      "end": 1.543
+    },
+    {
+      "text": "Friday.",
+      "start": 1.623,
+      "end": 2.064
+    },
+    {
+      "text": "Please",
+      "start": 2.365,
+      "end": 2.645
+    },
+    {
+      "text": "send",
+      "start": 2.685,
+      "end": 2.886
+    },
+    {
+      "text": "it",
+      "start": 2.926,
+      "end": 3.006
+    },
+    {
+      "text": "to",
+      "start": 3.046,
+      "end": 3.106
+    },
+    {
+      "text": "Michael",
+      "start": 3.166,
+      "end": 3.507
+    },
+    {
+      "text": "Scott.",
+      "start": 3.587,
+      "end": 3.968
+    }
+  ]
+}
+~';
+
+      when 'xai/transcription_grok_diarized' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": "en",
+  "duration": 4.068,
+  "words": [
+    {
+      "text": "The",
+      "start": 0.06,
+      "end": 0.14,
+      "speaker": 0
+    },
+    {
+      "text": "quarterly",
+      "start": 0.2,
+      "end": 0.641,
+      "speaker": 0
+    },
+    {
+      "text": "report",
+      "start": 0.721,
+      "end": 1.062,
+      "speaker": 0
+    },
+    {
+      "text": "is",
+      "start": 1.122,
+      "end": 1.202,
+      "speaker": 0
+    },
+    {
+      "text": "due",
+      "start": 1.242,
+      "end": 1.403,
+      "speaker": 0
+    },
+    {
+      "text": "on",
+      "start": 1.463,
+      "end": 1.543,
+      "speaker": 0
+    },
+    {
+      "text": "Friday.",
+      "start": 1.623,
+      "end": 2.064,
+      "speaker": 0
+    },
+    {
+      "text": "Please",
+      "start": 2.365,
+      "end": 2.645,
+      "speaker": 0
+    },
+    {
+      "text": "send",
+      "start": 2.685,
+      "end": 2.886,
+      "speaker": 0
+    },
+    {
+      "text": "it",
+      "start": 2.926,
+      "end": 3.006,
+      "speaker": 0
+    },
+    {
+      "text": "to",
+      "start": 3.046,
+      "end": 3.106,
+      "speaker": 0
+    },
+    {
+      "text": "Michael",
+      "start": 3.166,
+      "end": 3.507,
+      "speaker": 0
+    },
+    {
+      "text": "Scott.",
+      "start": 3.587,
+      "end": 3.968,
+      "speaker": 0
+    }
+  ]
 }
 ~';
 

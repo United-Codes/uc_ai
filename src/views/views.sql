@@ -41,6 +41,7 @@ select trunc(created_at) as usage_date,
        sum(reasoning_tokens) as reasoning_tokens,
        sum(total_tokens) as total_tokens,
        sum(pages) as pages,
+       sum(audio_seconds) as audio_seconds,
        round(avg(duration_ms)) as avg_duration_ms
   from uc_ai_usage_log
  -- @dblinter ignore(g-3183): an alias in GROUP BY is not portable to databases before 23ai
