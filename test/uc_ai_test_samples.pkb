@@ -1199,6 +1199,10 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'mistral/chat-thinking-chunks-response' then
+        return q'~{"model":"mistral-large-4","usage":{"prompt_tokens":50,"total_tokens":134,"completion_tokens":84,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":75}},"object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","tool_calls":null,"content":[{"type":"thinking","thinking":[{"type":"text","text":"The user wants me to return ..."}],"closed":true},{"type":"text","text":"{\"a\": 1}"}]}}]}
+~';
+
       when 'mistral/ocr-invalid-model-response' then
         return q'~{"object":"error","message":"Invalid model: no-such-ocr-model","type":"invalid_model","param":null,"code":"1500","raw_status_code":400}
 ~';

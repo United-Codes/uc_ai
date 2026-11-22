@@ -85,6 +85,10 @@ Agent memory:
 
   If `protocol_text` is set, your text replaces the built-in block. `uc_ai_memory.enable_for_agent` has the new parameters `p_protocol_mode` and `p_protocol_text`. To change the values of an agent that has memory, call the new procedure `uc_ai_memory.set_protocol(p_agent_code, p_protocol_mode, p_protocol_text)`. `uc_ai_memory.get_memory_protocol` has the new optional parameter `p_mode`. See [Change the MEMORY PROTOCOL block](/products/uc-ai/docs/guides/agent-memory/#change-the-memory-protocol-block).
 
+**Fixes**:
+
+- **Mistral reasoning models return their answer.** A reasoning model such as `mistral-large-4` sends the content of its answer as a list of parts, not as one text. Before, `final_message` was `null` for these models, and a call with a response schema got no JSON. Now UC AI joins the text parts into `final_message`. The thinking goes into a `reasoning` part of the assistant message in `messages`. This also applies to text that the model sends together with a tool call. See [Reasoning / Thinking](/products/uc-ai/docs/providers/mistral/#reasoning--thinking).
+
 ## v26.5
 
 To upgrade, run the `upgrade_uc_ai.sql` script attached to the [GitHub release](https://github.com/United-Codes/uc_ai/releases). The script changes the tables, the triggers, the packages, and the views in one run. It replaces `upgrade_packages.sql` and the migration scripts. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).

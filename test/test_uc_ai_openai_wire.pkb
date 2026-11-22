@@ -500,5 +500,143 @@ create or replace package body test_uc_ai_openai_wire as
     test_uc_ai_wire.expect_all_consumed(1);
   end missing_choices_raises;
 
+
+  -- ---- Mistral content chunks ------------------------------------------------
+
+  /*
+   * Mistral reasoning models (mistral-large-4 always reasons) send the assistant
+   * content as an array of chunks, not as a string. get_clob('content') returned
+   * NULL for that array, so final_message was NULL and a structured-output caller
+   * found no JSON. The sample is a real response recorded on 2026-11-21; only the
+   * thinking text is shortened.
+   *
+   * The second call replays result.messages: the request must send the assistant
+   * turn as plain text, without the reasoning part.
+   */
+  procedure mistral_content_chunks_answer
+  as
+    l_result    json_object_t;
+    l_messages  json_array_t;
+    l_assistant json_object_t;
+    l_content   json_array_t;
+    l_part      json_object_t;
+    l_wire_msgs json_array_t;
+    l_wire_msg  json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(uc_ai_test_samples.get('mistral/chat-thinking-chunks-response'));
+
+    uc_ai.g_apex_web_credential := c_credential;
+
+    l_result := uc_ai.generate_text(
+      p_user_prompt => 'Return the JSON object {"a": 1} and nothing else.'
+    , p_provider    => uc_ai.c_provider_mistral
+    , p_model       => 'mistral-large-4'
+    );
+
+    test_uc_ai_wire.expect_url(1, 'https://api.mistral.ai/v1/chat/completions');
+    ut.expect(l_result.get_clob('final_message'), 'final_message').to_equal(to_clob('{"a": 1}'));
+    test_uc_ai_wire.expect_usage(l_result, 50, 84, 134, 75);
+
+    -- user, assistant (reasoning + text)
+    l_messages := test_uc_ai_wire.messages_of(l_result);
+    ut.expect(l_messages.get_size, 'user, assistant').to_equal(2);
+
+    l_assistant := treat(l_messages.get(1) as json_object_t);
+    l_content := treat(l_assistant.get('content') as json_array_t);
+    ut.expect(l_content.get_size, 'reasoning part plus text part').to_equal(2);
+
+    l_part := treat(l_content.get(0) as json_object_t);
+    ut.expect(l_part.get_string('type'), 'first content part').to_equal('reasoning');
+    ut.expect(l_part.get_clob('text'), 'thinking text').to_equal(to_clob('The user wants me to return ...'));
+
+    l_part := treat(l_content.get(1) as json_object_t);
+    ut.expect(l_part.get_string('type'), 'second content part').to_equal('text');
+    ut.expect(l_part.get_clob('text'), 'answer text').to_equal(to_clob('{"a": 1}'));
+
+    -- turn 2: replay the history
+    l_messages.append(uc_ai_message_api.create_simple_user_message('And now {"b": 2}.'));
+    uc_ai_test_http_mock.enqueue(text_response('mistral-large-4', 'Done.'));
+
+    l_result := uc_ai.generate_text(
+      p_messages => l_messages
+    , p_provider => uc_ai.c_provider_mistral
+    , p_model    => 'mistral-large-4'
+    );
+
+    ut.expect(l_result.get_clob('final_message'), 'final_message of turn 2').to_equal(to_clob('Done.'));
+
+    l_wire_msgs := uc_ai_test_http_mock.request_json(2).get_array('messages');
+    ut.expect(l_wire_msgs.get_size, 'user, assistant, user on the wire').to_equal(3);
+    l_wire_msg := treat(l_wire_msgs.get(1) as json_object_t);
+    ut.expect(l_wire_msg.get_string('role'), 'role of message 2 on the wire').to_equal('assistant');
+    ut.expect(l_wire_msg.get('content').is_string, 'assistant content is a string').to_be_true();
+    ut.expect(l_wire_msg.get_clob('content'), 'assistant content on the wire').to_equal(to_clob('{"a": 1}'));
+
+    test_uc_ai_wire.expect_all_consumed(2);
+  end mistral_content_chunks_answer;
+
+
+  /*
+   * The tool-call turn of a Mistral reasoning model carries the same chunks next
+   * to tool_calls. The preamble used to be read with get_clob('content') too, so
+   * the text was lost from result.messages. This response uses the plain-string
+   * form of a thinking chunk and a JSON-null text, which read_message_content also
+   * reads (a JSON null must not turn into the text 'null').
+   */
+  procedure mistral_content_chunks_tool_call
+  as
+    l_result    json_object_t;
+    l_messages  json_array_t;
+    l_assistant json_object_t;
+    l_content   json_array_t;
+    l_part      json_object_t;
+  begin
+    register_echo_tool;
+
+    uc_ai_test_http_mock.enqueue('{"id":"wire-mistral-1","object":"chat.completion","model":"mistral-large-4"'
+      || ',"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant"'
+      || ',"content":[{"type":"thinking","thinking":"I need the weather tool.","closed":true}'
+      || ',{"type":"text","text":null},{"type":"text","text":"Let me check."}]'
+      || ',"tool_calls":[{"id":"call_wire_m_1","type":"function","function":{"name":"' || c_echo_tool_code || '"'
+      || ',"arguments":"{\"city\":\"Berlin\",\"unit\":\"celsius\"}"}}]}}]'
+      || ',"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"completion_tokens_details":{"reasoning_tokens":4}}}');
+    uc_ai_test_http_mock.enqueue(text_response('mistral-large-4', 'It is 21 degrees in Berlin.'));
+
+    uc_ai.g_apex_web_credential := c_credential;
+    uc_ai.g_enable_tools := true;
+    uc_ai.g_tool_tags := apex_t_varchar2(c_tool_tag);
+
+    l_result := uc_ai.generate_text(
+      p_user_prompt => c_tool_prompt
+    , p_provider    => uc_ai.c_provider_mistral
+    , p_model       => 'mistral-large-4'
+    );
+
+    ut.expect(l_result.get_clob('final_message'), 'final_message').to_equal(to_clob('It is 21 degrees in Berlin.'));
+    test_uc_ai_wire.expect_usage(l_result, 110, 17, 127, 4);
+
+    -- user, assistant (reasoning + text + tool call), tool, assistant (answer)
+    l_messages := test_uc_ai_wire.messages_of(l_result);
+    ut.expect(l_messages.get_size, 'user, assistant, tool, assistant').to_equal(4);
+
+    l_assistant := treat(l_messages.get(1) as json_object_t);
+    l_content := treat(l_assistant.get('content') as json_array_t);
+    ut.expect(l_content.get_size, 'reasoning, text and tool call parts').to_equal(3);
+
+    l_part := treat(l_content.get(0) as json_object_t);
+    ut.expect(l_part.get_string('type'), 'first content part').to_equal('reasoning');
+    ut.expect(l_part.get_clob('text'), 'thinking text').to_equal(to_clob('I need the weather tool.'));
+
+    l_part := treat(l_content.get(1) as json_object_t);
+    ut.expect(l_part.get_string('type'), 'second content part').to_equal('text');
+    ut.expect(l_part.get_clob('text'), 'the preamble the model sent').to_equal(to_clob('Let me check.'));
+
+    l_part := treat(l_content.get(2) as json_object_t);
+    ut.expect(l_part.get_string('type'), 'third content part').to_equal('tool_call');
+    ut.expect(l_part.get_string('toolCallId'), 'tool call id').to_equal('call_wire_m_1');
+
+    test_uc_ai_wire.expect_all_consumed(2);
+  end mistral_content_chunks_tool_call;
+
 end test_uc_ai_openai_wire;
 /
