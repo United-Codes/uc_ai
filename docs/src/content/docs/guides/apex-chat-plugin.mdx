@@ -199,6 +199,10 @@ the name of the tool that runs now.
 The send button becomes a Stop button while the agent runs. A stop before the
 job starts costs no tokens.
 
+A conversation runs one turn at a time. While a turn runs, the plug-in refuses
+a new send with `ORA-20006`. This is also true for a send from a second browser
+tab, and for a send after **Stop** until the job of the stopped turn ends.
+
 ## Region attributes
 
 The plug-in has 20 attributes. **Agent Code** is the only one that you must fill
@@ -297,9 +301,11 @@ that can read any table. Give the agent only the tools it needs.
 | **Resource Allow List** | Textarea | — | More origins for the value `allow_list` of **Resource Policy**. Enter one origin on each line. Needs UC AI 26.6. |
 
 When the region renders, it opens the conversation in **Session Item** only if
-two conditions are true:
+three conditions are true:
 
 - The current user owns the conversation.
+- A region with the same **Agent Code** and **Agent Version** started the
+  conversation.
 - The conversation is bound to the same value for each key of the current
   **Agent Run Context**. A conversation that did not bind a key does not match.
   If **Run Context Drift** is `ignore`, the region does not compare the run
@@ -509,6 +515,11 @@ enforcer. The notices give no figure, no percentage, and no name of a limit.
   the request against the region's own attribute and refuses a request that names
   a different agent. Without this check, a user of the application can make the
   region run any agent in the schema.
+- **A conversation belongs to the agent of its region.** A region opens only
+  the conversations that a region with the same **Agent Code** and **Agent
+  Version** started. The Ajax calls refuse another conversation with `ORA-20002`.
+  Thus a second region cannot show the tool calls of the conversation with its
+  own debug flags, or add turns of its own agent.
 - **One user owns one conversation.** After the first message, only the user who
   sent it can read the conversation or add to it. If a conversation has messages
   of two users, neither user can open it. If **Session Item** holds the ID of a

@@ -120,6 +120,27 @@ function execute_tool(
 ) return clob;
 ```
 
+`execute_tool` checks no gate, no tag, no `active` flag and no approval mode — only a call that a model requests goes through those checks.
+
+### Gates: offer a tool only when a condition is true (UC AI 26.6+)
+
+A tool can have two gates. UC AI offers it only when each gate that is set lets it through; the authorization scheme is checked first.
+
+- `p_server_condition` — body of a PL/SQL function that returns `BOOLEAN`. The only bind variable is `:CTX`, the run context as JSON text (`{}` without a context). Registration checks the syntax and rejects other binds with `ORA-20503`. `null`, `false`, or an error hide the tool (the error goes to the log).
+- `p_authorization_schema` — an APEX authorization scheme, checked with `apex_authorization.is_authorized`. It never grants access without an APEX session or in the technical session `UC_AI_AGENT_EXEC` of a background run (chat plug-in, A2A, scheduler). There, gate on the run context instead.
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code        => 'ACME_PRICE_LIST'
+, p_description      => 'Get the price list of ACME'
+, p_function_call    => 'return my_pkg.price_list(:parameters);'
+, p_json_schema      => l_schema
+, p_server_condition => q'[return json_value(:ctx, '$.tenant_id') = 'ACME';]'
+);
+```
+
+A call for a tool that the run did not offer (inactive, outside the tags, hidden by a gate, unknown name) does not raise: the model gets `{"error": "The tool NAME is not available anymore. Do not call it again."}` and the run goes on. The `before_tool_call` hook does not fire for such a call. A merge that omits `p_server_condition` removes the stored condition.
+
 ## Enabling tools in a call
 
 Tools are off by default. Enable them per session via globals (globals are session-scoped — call `uc_ai.reset_globals;` before configuring):

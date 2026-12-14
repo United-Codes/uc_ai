@@ -168,9 +168,19 @@ end;
 
 A config-driven overload `generate_embeddings(p_input, p_provider, p_model, p_config)` exists as well.
 
+To get the token usage too, call `uc_ai.embed` (UC AI 26.6+). It takes the same parameters and returns a `json_object_t` with `embeddings`, `usage` (`prompt_tokens`, `total_tokens`; `null` when the provider reports no count), `provider` and `model`. The overloads with `p_config` of both functions take an optional last `p_run_context` (stored in the usage log only).
+
 ## OCR
 
-`uc_ai.ocr(p_document, p_media_type, p_provider, ...)` and `uc_ai.ocr_text(...)` extract text from a PDF or image with Mistral, OCI or Ollama, without a chat model. See the `uc-ai-file-analysis` skill.
+`uc_ai.ocr(p_document, p_media_type, p_provider, ...)` and `uc_ai.ocr_text(...)` extract text from a PDF or image with Mistral, OCI, Ollama or Tesseract (through an Apache Tika server), without a chat model. See the `uc-ai-file-analysis` skill.
+
+## Transcription
+
+`uc_ai.transcribe(p_audio, p_media_type, p_provider, p_model, p_options, p_run_context)` (UC AI 26.6+) turns speech in an audio BLOB into text with OpenAI, Mistral, xAI or Google, and OpenAI-compatible Whisper servers through `uc_ai.g_base_url`. It returns a `json_object_t` with `text`, `segments`, `words`, `language`, `duration_seconds`, `usage`, `model`, `warnings` and `raw`. `uc_ai.transcribe_text` returns only the text. See https://www.united-codes.com/products/uc-ai/docs/api/transcribe/
+
+## Usage log
+
+Since UC AI 26.6 each call of `generate_text`, `generate_embeddings`, `embed`, `ocr`, `ocr_text`, `transcribe`, `transcribe_text` and `decide` writes one metadata row to `uc_ai_usage_log` (provider, model, token counts, duration, status; never prompts or results). `uc_ai.g_usage_log` (or the key `g_usage_log` in `p_config` / a profile configuration) sets the mode: `uc_ai.c_usage_log_autonomous` (default, own committed transaction), `c_usage_log_transaction` (the caller's transaction, no commit) or `c_usage_log_off`. Delete old rows with `uc_ai_usage_api.purge(p_older_than)`. See https://www.united-codes.com/products/uc-ai/docs/guides/usage-log/
 
 ## Pitfalls
 
