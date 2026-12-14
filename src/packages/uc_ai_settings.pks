@@ -109,9 +109,6 @@ as
   , or_apex_web_credential         varchar2(255 char)
     -- mistral
   , ms_apex_web_credential         varchar2(255 char)
-    -- zai
-  , za_reasoning_effort            varchar2(32 char)
-  , za_apex_web_credential         varchar2(255 char)
     -- typesafe
   , ts_apex_web_credential         varchar2(255 char)
     -- responses api (populated by openai/ollama/oci before delegating)

@@ -29,7 +29,6 @@ as
     l_rec.provider_name := 'xAI'; l_rec.provider_id := uc_ai.c_provider_xai; pipe row (l_rec);
     l_rec.provider_name := 'OpenRouter'; l_rec.provider_id := uc_ai.c_provider_openrouter; pipe row (l_rec);
     l_rec.provider_name := 'Mistral'; l_rec.provider_id := uc_ai.c_provider_mistral; pipe row (l_rec);
-    l_rec.provider_name := 'Z.ai'; l_rec.provider_id := uc_ai.c_provider_zai; pipe row (l_rec);
     return;
   end get_providers;
 
@@ -216,24 +215,6 @@ as
       l_rec.provider := 'mistral'; l_rec.model_id := uc_ai_mistral.c_model_pixtral_large; l_rec.model_type := c_chat; pipe row (l_rec);
       l_rec.provider := 'mistral'; l_rec.model_id := uc_ai_mistral.c_model_mistral_embed; l_rec.model_type := c_embedding; pipe row (l_rec);
       l_rec.provider := 'mistral'; l_rec.model_id := uc_ai_mistral.c_model_codestral_embed; l_rec.model_type := c_embedding; pipe row (l_rec);
-    end if;
-
-    -- Z.ai
-    if p_provider is null or p_provider = uc_ai.c_provider_zai then
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5_3; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5_2; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5_1; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_7; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_7_flashx; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_7_flash; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_6; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_5; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_5_air; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_5_flash; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5_3_flash; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_5_3_flashx; l_rec.model_type := c_chat; pipe row (l_rec);
-      l_rec.provider := 'zai'; l_rec.model_id := uc_ai_zai.c_model_glm_4_6v; l_rec.model_type := c_chat; pipe row (l_rec);
     end if;
 
     return;

@@ -165,9 +165,6 @@ create or replace package test_uc_ai_wire_2 as
   --%test(Mistral uses the parameters key and unwraps wrapped arguments before binding)
   procedure mistral_tool_round_trip;
 
-  --%test(Z.ai uses the paas/v4 chat endpoint, sends thinking and reads reasoning_content)
-  procedure zai_reasoning_round_trip;
-
   -- conversation continuation --------------------------------------------------
   --%test(OpenAI Responses API replays the recorded history as input items, without previous_response_id)
   procedure responses_continue_conversation;

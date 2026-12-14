@@ -19,7 +19,6 @@ provider_display_name() {
     oci)        echo "OCI" ;;
     xai)        echo "xAI" ;;
     openrouter) echo "OpenRouter" ;;
-    zai)        echo "Z.ai" ;;
     *)          echo "$1" | awk '{print toupper(substr($0,1,1)) tolower(substr($0,2))}' ;;
   esac
 }

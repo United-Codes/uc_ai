@@ -75,7 +75,6 @@ declare -a PROVIDER_PACKAGES=(
     "uc_ai_typesafe"
     "uc_ai_xai"
     "uc_ai_openrouter"
-    "uc_ai_zai"
     "uc_ai_responses_api"
 )
 
@@ -166,9 +165,6 @@ get_package_description() {
             ;;
         "uc_ai_mistral")
             echo "Mistral AI Provider Package"
-            ;;
-        "uc_ai_zai")
-            echo "Z.ai GLM AI Provider Package"
             ;;
         "uc_ai_typesafe")
             echo "TypeSafe Decisions Provider Package"

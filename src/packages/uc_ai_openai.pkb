@@ -73,8 +73,7 @@ create or replace package body uc_ai_openai as
     end string_member;
   begin
     po_text := null;
-    -- Z.ai (GLM) sends its thinking in a separate reasoning_content string
-    po_reasoning := string_member(p_message, 'reasoning_content');
+    po_reasoning := null;
     if not p_message.has('content') or p_message.get('content').is_null then
       return;
     end if;
@@ -420,8 +419,6 @@ create or replace package body uc_ai_openai as
          l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.or_apex_web_credential);
       when uc_ai.c_provider_mistral then
          l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.ms_apex_web_credential);
-      when uc_ai.c_provider_zai then
-         l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.za_apex_web_credential);
       else
          l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.oa_apex_web_credential);
     end case;
@@ -762,11 +759,6 @@ create or replace package body uc_ai_openai as
       end if;
     end if;
 
-    if l_settings.provider_override = uc_ai.c_provider_zai and not l_settings.enable_reasoning then
-      -- Not honoured by models that force thinking (glm-5.3, glm-4.7)
-      l_input_obj.put('thinking', json_object_t('{"type":"disabled"}'));
-    end if;
-
     if l_settings.enable_reasoning then
       case l_settings.provider_override
         when uc_ai.c_provider_xai then
@@ -808,15 +800,6 @@ create or replace package body uc_ai_openai as
           -- Mistral has no reasoning effort parameter; the magistral models reason
           -- by default and unknown body parameters are rejected by the API.
           uc_ai_logger.log('Ignoring reasoning settings for Mistral provider; magistral models reason by default', l_scope);
-        when uc_ai.c_provider_zai then
-          -- Z.ai: thinking is on by default. reasoning_effort only takes effect on
-          -- glm-5.2 and above (max/high/low; glm-5.2 also none/minimal/medium).
-          -- Only send a value the user set explicitly through g_reasoning_effort;
-          -- the generic reasoning_level (e.g. "medium") would be rejected by some models.
-          l_input_obj.put('thinking', json_object_t('{"type":"enabled"}'));
-          if l_settings.za_reasoning_effort is not null then
-            l_input_obj.put('reasoning_effort', l_settings.za_reasoning_effort);
-          end if;
         else
           l_input_obj.put('reasoning_effort', coalesce(l_settings.oa_reasoning_effort, l_settings.reasoning_level));
       end case;
@@ -879,9 +862,9 @@ create or replace package body uc_ai_openai as
       l_settings := uc_ai_settings.build_from_globals;
     end if;
 
-    -- Mistral and Z.ai offer no Responses API, so they always use the Chat Completions API
+    -- Mistral offers no Responses API, so it always uses the Chat Completions API
     if l_settings.oa_use_responses_api
-      and coalesce(l_settings.provider_override, uc_ai.c_provider_openai) not in (uc_ai.c_provider_mistral, uc_ai.c_provider_zai)
+      and coalesce(l_settings.provider_override, uc_ai.c_provider_openai) != uc_ai.c_provider_mistral
     then
       -- Build a settings copy for the Responses API delegate. No package globals
       -- are mutated, so a nested call cannot corrupt this caller.

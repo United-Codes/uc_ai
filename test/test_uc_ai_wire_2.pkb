@@ -1403,34 +1403,6 @@ create or replace package body test_uc_ai_wire_2 as
   end mistral_tool_round_trip;
 
 
-  procedure zai_reasoning_round_trip
-  as
-    l_result json_object_t;
-    l_body   json_object_t;
-  begin
-    enqueue(
-      '{"id":"chatcmpl-wire","model":"glm-5.2","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"Four.","reasoning_content":"2 + 2 is 4."}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}'
-    );
-
-    l_result := uc_ai.generate_text(
-      p_user_prompt => 'What is 2 + 2?'
-    , p_provider    => uc_ai.c_provider_zai
-    , p_model       => uc_ai_zai.c_model_glm_5_2
-    , p_config      => config('{"g_enable_reasoning":true,"zai":{"g_reasoning_effort":"high"}}')
-    );
-
-    -- no Responses API: always Chat Completions on the paas/v4 base
-    expect_url(1, 'https://api.z.ai/api/paas/v4/chat/completions');
-    l_body := request_json(1);
-    ut.expect(l_body.get_object('thinking').get_string('type')).to_equal('enabled');
-    ut.expect(l_body.get_string('reasoning_effort')).to_equal('high');
-
-    ut.expect(l_result.get_clob('final_message')).to_equal(to_clob('Four.'));
-    ut.expect(l_result.get_string('model')).to_equal('glm-5.2');
-    expect_all_consumed(1);
-  end zai_reasoning_round_trip;
-
-
   -- ---- conversation continuation -----------------------------------------------
 
   procedure responses_continue_conversation
