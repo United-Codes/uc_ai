@@ -12,7 +12,8 @@ create or replace package body uc_ai_transcription as
   c_google_base_url  constant varchar2(100 char) := 'https://generativelanguage.googleapis.com/v1beta';
 
   -- Default model of each provider
-  c_default_model_openai  constant varchar2(100 char) := uc_ai_openai.c_model_gpt_4o_transcribe;
+  -- gpt-4o-transcribe shuts down on 2027-02-26 (OpenAI deprecations)
+  c_default_model_openai  constant varchar2(100 char) := uc_ai_openai.c_model_gpt_transcribe;
   c_default_model_mistral constant varchar2(100 char) := uc_ai_mistral.c_model_voxtral_mini_transcribe_3_0;
   c_default_model_xai     constant varchar2(100 char) := uc_ai_xai.c_model_grok_voice_transcribe_2_0;
   c_default_model_google  constant varchar2(100 char) := uc_ai_google.c_model_gemini_3_5_transcribe;
@@ -1341,10 +1342,11 @@ create or replace package body uc_ai_transcription as
       l_array.append(p_opts.language);
       l_config.put('language_codes', l_array);
     end if;
-    if p_opts.keywords.count > 0 and nvl(p_opts.word_ts, false) then
-      -- the API answers HTTP 400 "custom_vocabulary is incompatible with word timestamps"
-      add_warning(pio_warnings, 'Google transcription cannot combine keywords (custom_vocabulary) with word timestamps.'
-        || ' The keywords were left out');
+    if p_opts.keywords.count > 0 and (nvl(p_opts.word_ts, false) or nvl(p_opts.diarize, false)) then
+      -- the API answers HTTP 400 "custom_vocabulary is incompatible with timestamps"
+      -- (and "... with diarization")
+      add_warning(pio_warnings, 'Google transcription cannot combine keywords (custom_vocabulary) with word timestamps'
+        || ' or diarization. The keywords were left out');
     elsif p_opts.keywords.count > 0 then
       l_array := json_array_t();
       <<keyword_loop>>

@@ -818,6 +818,7 @@ create or replace package body uc_ai_prompt_profiles_api as
           , uc_ai.c_provider_xai
           , uc_ai.c_provider_openrouter
           , uc_ai.c_provider_mistral
+          , uc_ai.c_provider_zai
           ) and l_value.is_object then
             null;
           else
@@ -1013,6 +1014,31 @@ create or replace package body uc_ai_prompt_profiles_api as
                 );
             end case;
           end loop mistral_keys_loop;
+        end if;
+
+      when uc_ai.c_provider_zai then
+        if p_config.has(uc_ai.c_provider_zai) and p_config.get(uc_ai.c_provider_zai).is_object then
+          l_provider_obj := treat(p_config.get(uc_ai.c_provider_zai) as json_object_t);
+          l_provider_key_arr := l_provider_obj.get_keys;
+
+          <<zai_keys_loop>>
+          for i in 1 .. l_provider_key_arr.count loop
+            l_key := l_provider_key_arr(i);
+            case l_key
+              when 'g_reasoning_effort' then
+                uc_ai_zai.g_reasoning_effort := l_provider_obj.get_string(l_key);
+              when 'g_apex_web_credential' then
+                uc_ai_zai.g_apex_web_credential := l_provider_obj.get_string(l_key);
+              else
+                uc_ai_error.raise_error(
+                  p_error_code => uc_ai_error.c_err_invalid_config
+                , p_scope      => l_scope
+                , p0           => 'Z.ai provider config key'
+                , p1           => l_key
+                , p_extra      => p_config.to_clob
+                );
+            end case;
+          end loop zai_keys_loop;
         end if;
 
       when uc_ai.c_provider_oci then

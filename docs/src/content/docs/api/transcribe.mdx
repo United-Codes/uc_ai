@@ -157,10 +157,10 @@ UC AI sends a multipart request to `{base}/audio/transcriptions`. The default ba
 
 | Constant | Model |
 | --- | --- |
-| `uc_ai_openai.c_model_gpt_4o_transcribe` (default) | `gpt-4o-transcribe` |
+| `uc_ai_openai.c_model_gpt_4o_transcribe` | `gpt-4o-transcribe` |
 | `uc_ai_openai.c_model_gpt_4o_mini_transcribe` | `gpt-4o-mini-transcribe` |
 | `uc_ai_openai.c_model_gpt_4o_transcribe_diarize` | `gpt-4o-transcribe-diarize` |
-| `uc_ai_openai.c_model_gpt_transcribe` | `gpt-transcribe` |
+| `uc_ai_openai.c_model_gpt_transcribe` (default) | `gpt-transcribe` |
 | `uc_ai_openai.c_model_whisper_1` | `whisper-1` |
 
 The response format follows the model:
@@ -345,10 +345,10 @@ end;
 /
 ```
 
-Output of the recorded response of `gpt-4o-transcribe`, the default model of OpenAI:
+Output of the recorded response of `gpt-transcribe`, the default model of OpenAI:
 
 ```text
-The quarterly report is due on Friday. Please send it to Michael Scott.
+The quarterly report is due on Friday, please send it to Michael Scott.
 ```
 
 ### Read the full result

@@ -1,0 +1,14 @@
+{
+  "name": "uc-ai-chat-plugin-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "mock": "node mock-llm/server.mjs",
+    "build-app": "node app/build-app.mjs",
+    "install-app": "bash install.sh",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0"
+  }
+}

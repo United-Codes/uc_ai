@@ -24,6 +24,7 @@ as
   c_provider_xai        constant provider_type := 'xai';
   c_provider_openrouter constant provider_type := 'openrouter';
   c_provider_mistral    constant provider_type := 'mistral';
+  c_provider_zai        constant provider_type := 'zai';
   -- not a chat provider: TypeSafe jev only answers uc_ai.decide (no generate_text)
   c_provider_typesafe   constant provider_type := 'typesafe';
   -- not a chat provider: Tesseract (through an Apache Tika server) only answers uc_ai.ocr

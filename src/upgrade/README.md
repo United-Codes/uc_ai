@@ -1,8 +1,8 @@
 # Upgrade script
 
-`scripts/generate_upgrade_script.sh` writes `upgrade_uc_ai.sql`. The script upgrades any
-release from **v25.7** on to the working tree. It is safe to run more than once: a second run
-prints `Nothing to change`. It stops at the first failed schema step.
+`scripts/generate_upgrade_script.sh` writes `upgrade_uc_ai.sql`. The generated script upgrades an installation
+of **v25.7 or later** to the version in your current checkout. You can run it more than once.
+If no schema changes are necessary, the schema phase prints `Nothing to change`. It stops at the first failed schema step.
 
 ```bash
 bash scripts/generate_upgrade_script.sh   # or: make upgrade_uc_ai.sql
@@ -21,7 +21,7 @@ make test-upgrade TAGS="v26.3"            # one baseline
 | verify | every table, column, sequence, index and named constraint of a fresh install exists; fails with `WARNING missing ...` lines when not | [verify_schema.sql](verify_schema.sql), filled from `install.sql` by `scripts/list_install_objects.awk` |
 
 The verify phase also runs at a customer site. It finds a DDL change that has no guarded step,
-and a schema that a step could not bring into shape.
+and objects that are still missing after an upgrade step.
 
 ## Does a change need a step in `upgrade_schema.sql`?
 

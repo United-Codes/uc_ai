@@ -57,6 +57,7 @@ create or replace package body test_uc_ai_reset_globals as
     uc_ai_oci.g_region             := 'eu-frankfurt-1';
     uc_ai_oci.g_apex_web_credential := 'DIRTY';
     uc_ai_oci.g_use_responses_api  := false;
+    uc_ai_oci.g_max_tokens         := 1;
 
     -- xAI
     uc_ai_xai.g_reasoning_effort   := 'high';
@@ -142,6 +143,7 @@ create or replace package body test_uc_ai_reset_globals as
     ut.expect(uc_ai_oci.g_region).to_equal('us-ashburn-1');
     ut.expect(uc_ai_oci.g_apex_web_credential).to_be_null();
     ut.expect(uc_ai_oci.g_use_responses_api).to_be_true();
+    ut.expect(uc_ai_oci.g_max_tokens).to_equal(4096);
 
     -- xAI
     ut.expect(uc_ai_xai.g_reasoning_effort).to_equal('low');

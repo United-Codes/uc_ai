@@ -190,12 +190,25 @@ create or replace package body uc_ai_agents_api as
    */
   procedure set_execution_hook(p_package_name in varchar2 default null)
   as
+    l_name varchar2(261 char);
+    l_dot  pls_integer;
   begin
     if p_package_name is null then
       g_hook_override := null;
     else
       -- validates SCHEMA.PACKAGE syntax (raises ORA-44003 on bad input); no existence check
-      g_hook_override := sys.dbms_assert.qualified_sql_name(p_package_name);
+      l_name := sys.dbms_assert.qualified_sql_name(p_package_name);
+      -- Drop a schema prefix that names the owner of this package: the dispatch
+      -- resolves a bare name in this schema anyway. In a schema that has the name
+      -- of one of its packages (UC_AI), "UC_AI.X" resolves to the package UC_AI
+      -- and every dispatch fails with PLS-00302.
+      l_dot := instr(l_name, '.');
+      if l_dot > 0
+         and upper(trim(both '"' from substr(l_name, 1, l_dot - 1))) = $$plsql_unit_owner
+      then
+        l_name := substr(l_name, l_dot + 1);
+      end if;
+      g_hook_override := l_name;
     end if;
     -- force convention re-resolution on next dispatch
     g_hook_resolved  := false;
@@ -203,6 +216,13 @@ create or replace package body uc_ai_agents_api as
     g_hook_tool_cb   := null;
     g_hook_prompt_cb := null;
   end set_execution_hook;
+
+
+  function get_execution_hook return varchar2
+  as
+  begin
+    return resolve_hook_pkg();
+  end get_execution_hook;
 
 
   /*

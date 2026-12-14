@@ -480,6 +480,326 @@ create or replace package body uc_ai_agent_workflow_api as
 
 
   /*
+   * Role of the message at p_idx, null if the element is not a message object
+   * (conversation and handoff trails hold {agent, response} objects: no role).
+   */
+  function message_role(
+    p_history in json_array_t,
+    p_idx     in pls_integer
+  ) return varchar2
+  as
+    l_element json_element_t;
+  begin
+    l_element := p_history.get(p_idx);
+    if l_element is null or not l_element.is_object then
+      return null;
+    end if;
+    return treat(l_element as json_object_t).get_string('role');
+  end message_role;
+
+
+  /*
+   * Number of system messages at the start of the history
+   */
+  function leading_system_count(
+    p_history in json_array_t
+  ) return pls_integer
+  as
+    l_count pls_integer := 0;
+  begin
+    <<count_loop>>
+    for i in 0 .. p_history.get_size - 1 loop
+      exit count_loop when coalesce(message_role(p_history, i), '-') <> 'system';
+      l_count := l_count + 1;
+    end loop count_loop;
+
+    return l_count;
+  end leading_system_count;
+
+
+  /*
+   * Appends the messages p_from .. p_to_excl - 1 of p_source to p_target
+   */
+  procedure append_range(
+    pio_target  in out nocopy json_array_t,
+    p_source    in json_array_t,
+    p_from      in pls_integer,
+    p_to_excl   in pls_integer
+  )
+  as
+  begin
+    <<range_loop>>
+    for i in p_from .. p_to_excl - 1 loop
+      pio_target.append(p_source.get(i));
+    end loop range_loop;
+  end append_range;
+
+
+  /*
+   * Text of a system message without the summary prefix
+   */
+  function summary_text(
+    p_message in json_object_t
+  ) return clob
+  as
+    l_content clob;
+    c_prefix_len constant pls_integer := length(c_summary_prefix);
+    l_length     pls_integer;
+    l_result     clob;
+  begin
+    l_content := p_message.get_clob('content');
+    l_length  := coalesce(sys.dbms_lob.getlength(l_content), 0);
+
+    if l_length >= c_prefix_len
+      and sys.dbms_lob.substr(l_content, c_prefix_len, 1) = c_summary_prefix
+    then
+      if l_length = c_prefix_len then
+        return null;
+      end if;
+      sys.dbms_lob.createtemporary(l_result, true);
+      sys.dbms_lob.copy(l_result, l_content, l_length - c_prefix_len, 1, c_prefix_len + 1);
+      return l_result;
+    end if;
+
+    return l_content;
+  end summary_text;
+
+
+  function is_summary_message(
+    p_message in json_object_t
+  ) return boolean
+  as
+    l_element json_element_t;
+  begin
+    if p_message is null then
+      return false;
+    end if;
+
+    if p_message.has(c_summary_marker_key) then
+      l_element := p_message.get(c_summary_marker_key);
+      if l_element.is_true then
+        return true;
+      end if;
+    end if;
+
+    if p_message.has('role') and p_message.get_string('role') = 'system' and p_message.has('content') then
+      l_element := p_message.get('content');
+      if l_element.is_string then
+        return sys.dbms_lob.substr(p_message.get_clob('content'), length(c_summary_prefix), 1) = c_summary_prefix;
+      end if;
+    end if;
+
+    return false;
+  end is_summary_message;
+
+
+  function exchange_start_index(
+    p_history   in json_array_t,
+    p_start_idx in pls_integer,
+    p_floor_idx in pls_integer default 0
+  ) return pls_integer
+  as
+    l_size pls_integer;
+    l_idx  pls_integer;
+  begin
+    l_size := p_history.get_size;
+    l_idx  := greatest(p_start_idx, 0);
+    if l_idx >= l_size then
+      return l_idx;
+    end if;
+
+    -- Drop the front of an exchange that the window cuts: skip its tool messages
+    <<forward_loop>>
+    while l_idx < l_size and coalesce(message_role(p_history, l_idx), '-') = 'tool' loop
+      l_idx := l_idx + 1;
+    end loop forward_loop;
+
+    if l_idx < l_size then
+      return l_idx;
+    end if;
+
+    -- Only tool messages are left: keep the whole exchange instead of nothing
+    l_idx := greatest(p_start_idx, 0);
+    <<backward_loop>>
+    while l_idx > p_floor_idx and coalesce(message_role(p_history, l_idx), '-') = 'tool' loop
+      l_idx := l_idx - 1;
+    end loop backward_loop;
+
+    return l_idx;
+  end exchange_start_index;
+
+
+  /*
+   * Text of a tool_result part. A result that is not a string is serialized.
+   */
+  function tool_result_text(
+    p_part in json_object_t
+  ) return clob
+  as
+    l_element json_element_t;
+  begin
+    l_element := p_part.get('result');
+    if l_element is null or l_element.is_null then
+      return null;
+    end if;
+    if l_element.is_string then
+      return p_part.get_clob('result');
+    end if;
+    return l_element.to_clob;
+  end tool_result_text;
+
+
+  /*
+   * True if the tool_result part is longer than p_max_chars and is not
+   * shortened yet. A shortened result is p_max_chars characters plus the
+   * marker, so a later run would shorten it again and the count would be wrong.
+   */
+  function tool_result_needs_trim(
+    p_part      in json_object_t,
+    p_max_chars in pls_integer
+  ) return boolean
+  as
+    l_text    clob;
+    l_length  pls_integer;
+    l_tail    varchar2(200 char);
+  begin
+    if p_part.get_string('type') is null or p_part.get_string('type') <> 'tool_result' then
+      return false;
+    end if;
+
+    l_text   := tool_result_text(p_part);
+    l_length := coalesce(sys.dbms_lob.getlength(l_text), 0);
+    if l_length <= p_max_chars then
+      return false;
+    end if;
+
+    l_tail := sys.dbms_lob.substr(l_text, least(l_length, 100), greatest(l_length - 99, 1));
+    return not (
+      substr(l_tail, -length(c_truncated_marker_end)) = c_truncated_marker_end
+      and instr(l_tail, c_truncated_marker_start) > 0
+    );
+  end tool_result_needs_trim;
+
+
+  /*
+   * Replaces the result of a tool_result part with its first p_max_chars
+   * characters and the marker. The part must be a part of a copy.
+   */
+  procedure shorten_tool_result(
+    pio_part    in out nocopy json_object_t,
+    p_max_chars in pls_integer
+  )
+  as
+    l_text   clob;
+    l_new    clob;
+    l_marker varchar2(100 char);
+  begin
+    l_text   := tool_result_text(pio_part);
+    l_marker := c_truncated_marker_start
+             || to_char(sys.dbms_lob.getlength(l_text) - p_max_chars)
+             || c_truncated_marker_end;
+
+    sys.dbms_lob.createtemporary(l_new, true);
+    sys.dbms_lob.copy(l_new, l_text, p_max_chars, 1, 1);
+    sys.dbms_lob.writeappend(l_new, length(l_marker), l_marker);
+    pio_part.put('result', l_new);
+    sys.dbms_lob.freetemporary(l_new);
+  end shorten_tool_result;
+
+
+  function trim_tool_results(
+    p_history     in json_array_t,
+    p_max_chars   in number,
+    p_keep_recent in number default 2
+  ) return json_array_t
+  as
+    type t_index_tab is table of pls_integer index by pls_integer;
+
+    l_max      pls_integer;
+    l_keep     pls_integer;
+    l_size     pls_integer;
+    l_exchange_arr t_index_tab; -- tool message index -> exchange number, 1 = newest
+    l_count    pls_integer := 0;
+    l_changed  boolean := false;
+    l_result   json_array_t;
+    l_message  json_object_t;
+    l_copy     json_object_t;
+    l_content  json_element_t;
+    l_part     json_element_t;
+    l_part_obj json_object_t;
+    l_needs    boolean;
+  begin
+    if p_history is null or p_max_chars is null or floor(p_max_chars) < 1 then
+      return p_history;
+    end if;
+
+    l_max  := floor(p_max_chars);
+    l_keep := greatest(floor(coalesce(p_keep_recent, 2)), 0);
+    l_size := p_history.get_size;
+
+    -- Number the tool exchanges from the newest one. Consecutive tool messages
+    -- answer the calls of one assistant message, so they are one exchange.
+    <<number_loop>>
+    for i in reverse 0 .. l_size - 1 loop
+      if message_role(p_history, i) = 'tool' then
+        if i = l_size - 1 or coalesce(message_role(p_history, i + 1), '-') <> 'tool' then
+          l_count := l_count + 1;
+        end if;
+        l_exchange_arr(i) := l_count;
+      end if;
+    end loop number_loop;
+
+    l_result := json_array_t();
+
+    <<message_loop>>
+    for i in 0 .. l_size - 1 loop
+      l_message := treat(p_history.get(i) as json_object_t);
+      l_needs   := false;
+
+      if l_exchange_arr.exists(i) and l_exchange_arr(i) > l_keep then
+        l_content := l_message.get('content');
+        if l_content is not null and l_content.is_array then
+          <<check_loop>>
+          for j in 0 .. treat(l_content as json_array_t).get_size - 1 loop
+            l_part := treat(l_content as json_array_t).get(j);
+            if l_part.is_object and tool_result_needs_trim(treat(l_part as json_object_t), l_max) then
+              l_needs := true;
+              exit check_loop;
+            end if;
+          end loop check_loop;
+        end if;
+      end if;
+
+      if l_needs then
+        -- Work on a copy. A change in a part of p_history would change the stored history.
+        l_copy    := treat(l_message.clone() as json_object_t);
+        l_content := l_copy.get('content');
+        <<shorten_loop>>
+        for j in 0 .. treat(l_content as json_array_t).get_size - 1 loop
+          l_part := treat(l_content as json_array_t).get(j);
+          if l_part.is_object then
+            l_part_obj := treat(l_part as json_object_t);
+            if tool_result_needs_trim(l_part_obj, l_max) then
+              shorten_tool_result(l_part_obj, l_max);
+            end if;
+          end if;
+        end loop shorten_loop;
+        l_result.append(l_copy);
+        l_changed := true;
+      else
+        l_result.append(l_message);
+      end if;
+    end loop message_loop;
+
+    if not l_changed then
+      return p_history;
+    end if;
+
+    return l_result;
+  end trim_tool_results;
+
+
+  /*
    * Manages conversation history based on strategy
    */
   function manage_history(
@@ -489,108 +809,159 @@ create or replace package body uc_ai_agent_workflow_api as
   ) return json_array_t
   as
     l_scope          uc_ai_logger.scope := gc_scope_prefix || 'manage_history';
+    l_history        json_array_t;
     l_strategy       varchar2(50 char);
     l_max_messages   number;
+    l_trim_chars     number;
+    l_head_end       pls_integer;
+    l_cut            pls_integer;
     l_result         json_array_t;
     l_summarizer     varchar2(255 char);
     l_summary_result json_object_t;
     l_summary_input  json_object_t;
+    l_conversation   json_array_t;
+    l_previous       clob;
+    l_summary        clob;
+    l_element        json_element_t;
+    l_message        json_object_t;
+    l_summary_msg    json_object_t;
   begin
     if p_history_management is null then
       return p_history;
     end if;
 
+    -- Optional tool result trimming, for every strategy, before the strategy
+    l_history    := p_history;
+    l_trim_chars := p_history_management.get_number('tool_result_max_chars');
+    if l_trim_chars is not null and l_trim_chars > 0 then
+      l_history := trim_tool_results(
+        p_history     => l_history,
+        p_max_chars   => l_trim_chars,
+        p_keep_recent => coalesce(p_history_management.get_number('keep_recent_tool_exchanges'), 2)
+      );
+    end if;
+
     l_strategy := p_history_management.get_string('strategy');
-    
+
     case l_strategy
       when c_history_full then
-        return p_history;
-        
+        return l_history;
+
       when c_history_sliding_window then
         l_max_messages := p_history_management.get_number('max_messages');
         if l_max_messages is null then
           l_max_messages := 20;
         end if;
 
-        if p_history.get_size <= l_max_messages then
-          return p_history;
+        -- The leading system messages stay and do not count
+        l_head_end := leading_system_count(l_history);
+        if l_history.get_size - l_head_end <= l_max_messages then
+          return l_history;
         end if;
 
-        -- Keep only last N messages, preserving system message if present
+        l_cut := exchange_start_index(l_history, l_history.get_size - l_max_messages, l_head_end);
+
         l_result := json_array_t();
-        declare
-          l_first_msg json_object_t;
-          l_start_idx number;
-        begin
-          l_first_msg := treat(p_history.get(0) as json_object_t);
-          if l_first_msg.has('role') and l_first_msg.get_string('role') = 'system' then
-            -- Preserve system message and take last N from the rest
-            l_result.append(p_history.get(0));
-            l_start_idx := greatest(p_history.get_size - l_max_messages, 1);
-          else
-            l_start_idx := p_history.get_size - l_max_messages;
-          end if;
-
-          <<window_loop>>
-          for i in l_start_idx .. (p_history.get_size - 1) loop
-            l_result.append(p_history.get(i));
-          end loop window_loop;
-        end;
-
+        append_range(l_result, l_history, 0, l_head_end);
+        append_range(l_result, l_history, l_cut, l_history.get_size);
         return l_result;
-        
+
       when c_history_summarize then
         l_max_messages := p_history_management.get_number('summarize_after');
         if l_max_messages is null then
           l_max_messages := 10;
         end if;
-        
-        if p_history.get_size <= l_max_messages then
-          return p_history;
+
+        l_head_end := leading_system_count(l_history);
+        if l_history.get_size - l_head_end <= l_max_messages then
+          return l_history;
         end if;
-        
+
+        l_cut := exchange_start_index(l_history, l_history.get_size - l_max_messages, l_head_end);
+
         l_summarizer := p_history_management.get_string('summarizer_agent_code');
         if l_summarizer is null then
           -- Fall back to sliding window if no summarizer
           uc_ai_logger.log_warn('No summarizer_agent_code specified, falling back to sliding_window', l_scope);
           l_result := json_array_t();
-          <<fallback_window_loop>>
-          for i in (p_history.get_size - l_max_messages) .. (p_history.get_size - 1) loop
-            l_result.append(p_history.get(i));
-          end loop fallback_window_loop;
+          append_range(l_result, l_history, 0, l_head_end);
+          append_range(l_result, l_history, l_cut, l_history.get_size);
           return l_result;
         end if;
-        
+
+        if l_cut - l_head_end < 1 then
+          -- The exchange at the cut keeps everything: nothing to summarize
+          return l_history;
+        end if;
+
+        -- An earlier summary goes to the summarizer as previous_summary. It is not
+        -- part of conversation_history, and it does not stay in the result.
+        <<head_loop>>
+        for i in 0 .. l_head_end - 1 loop
+          l_message := treat(l_history.get(i) as json_object_t);
+          if is_summary_message(l_message) then
+            if l_previous is null then
+              l_previous := summary_text(l_message);
+            else
+              l_previous := l_previous || chr(10) || chr(10) || summary_text(l_message);
+            end if;
+          end if;
+        end loop head_loop;
+
+        l_conversation := json_array_t();
+        append_range(l_conversation, l_history, l_head_end, l_history.get_size);
+
         -- Call summarizer agent
         l_summary_input := json_object_t();
-        l_summary_input.put('conversation_history', p_history);
-        l_summary_input.put('summarize_count', p_history.get_size - l_max_messages);
-        
+        l_summary_input.put('conversation_history', l_conversation);
+        l_summary_input.put('summarize_count', l_cut - l_head_end);
+        if l_previous is not null then
+          l_summary_input.put('previous_summary', l_previous);
+        end if;
+
         l_summary_result := uc_ai_agents_api.execute_agent(
           p_agent_code       => l_summarizer,
           p_input_parameters => l_summary_input,
           p_session_id       => p_session_id
         );
-        
-        -- Build result with summary + recent messages
+
+        l_element := l_summary_result.get('final_message');
+        if l_element is not null and not l_element.is_null then
+          if l_element.is_string then
+            l_summary := l_summary_result.get_clob('final_message');
+          else
+            l_summary := l_element.to_clob;
+          end if;
+        end if;
+
+        if l_summary is null then
+          -- A summarizer without an answer must not delete the earlier summary
+          uc_ai_logger.log_warn('Summarizer agent returned no summary, keeping the previous summary', l_scope);
+          l_summary := l_previous;
+        end if;
+
+        -- Result: original system messages, one summary, recent messages
         l_result := json_array_t();
-        l_result.append(json_object_t(
-          json_object(
-            'role' value 'system',
-            'content' value 'Previous conversation summary: ' || 
-                           l_summary_result.get_string('final_message')
-          )
-        ));
-        
-        <<recent_loop>>
-        for i in (p_history.get_size - l_max_messages) .. (p_history.get_size - 1) loop
-          l_result.append(p_history.get(i));
-        end loop recent_loop;
-        
+        <<original_system_loop>>
+        for i in 0 .. l_head_end - 1 loop
+          l_message := treat(l_history.get(i) as json_object_t);
+          if not is_summary_message(l_message) then
+            l_result.append(l_message);
+          end if;
+        end loop original_system_loop;
+
+        if l_summary is not null then
+          l_summary_msg := uc_ai_message_api.create_system_message(c_summary_prefix || l_summary);
+          l_summary_msg.put(c_summary_marker_key, true);
+          l_result.append(l_summary_msg);
+        end if;
+
+        append_range(l_result, l_history, l_cut, l_history.get_size);
+
         return l_result;
-        
+
       else
-        return p_history;
+        return l_history;
     end case;
   exception
     when others then

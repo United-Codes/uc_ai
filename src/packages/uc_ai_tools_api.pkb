@@ -767,9 +767,16 @@ create or replace package body uc_ai_tools_api as
     l_other_binds := apex_string.grep(
       p_str           => regexp_replace(
                            regexp_replace(
+                             -- q-quoted literals: bracket pairs, then any other delimiter (a closing bracket is its own pair)
                              regexp_replace(
-                               regexp_replace(p_condition, q'~q'\[.*?\]'~', null, 1, 0, 'in')
-                             , q'~q'\(.*?\)'~', null, 1, 0, 'in')
+                               regexp_replace(
+                                 regexp_replace(
+                                   regexp_replace(
+                                     regexp_replace(p_condition, q'~q'\[.*?\]'~', null, 1, 0, 'in')
+                                   , q'~q'\(.*?\)'~', null, 1, 0, 'in')
+                                 , q'~q'\{.*?\}'~', null, 1, 0, 'in')
+                               , q'~q'<.*?>'~', null, 1, 0, 'in')
+                             , q'~q'([^[({<[:space:]]).*?\1'~', null, 1, 0, 'in')
                            , '''([^'']|'''')*''', null, 1, 0, 'n')
                          , '(--[^' || chr(10) || ']*|/\*.*?\*/)', null, 1, 0, 'n')
     , p_pattern       => ':([a-zA-Z_][a-zA-Z0-9_$#]*)'

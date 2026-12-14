@@ -37,6 +37,7 @@ DROP PACKAGE uc_ai;
 
 PROMPT Dropping AI provider packages...
 DROP PACKAGE uc_ai_responses_api;
+DROP PACKAGE uc_ai_zai;
 DROP PACKAGE uc_ai_openrouter;
 DROP PACKAGE uc_ai_xai;
 DROP PACKAGE uc_ai_typesafe;

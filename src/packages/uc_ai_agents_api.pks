@@ -549,6 +549,15 @@ as
   procedure set_execution_hook(p_package_name in varchar2 default null);
 
   /*
+   * The hook package that UC AI calls in this session: the override of
+   * set_execution_hook, or else a VALID package UC_AI_HOOK in the UC AI
+   * schema. Null when there is none. A caller in another schema cannot see
+   * that package in the data dictionary, so it can ask here before it
+   * replaces the hook with an override.
+   */
+  function get_execution_hook return varchar2;
+
+  /*
    * Fires the optional per-tool-call hook (before_tool_call) on the resolved hook
    * package, if that package implements it. Called by uc_ai_tools_api at each
    * provider tool-call site, immediately before a tool runs. Exceptions PROPAGATE

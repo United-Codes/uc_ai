@@ -208,7 +208,7 @@ The triage agent recognizes a shipping question, calls `transfer_to_support_ship
 | `handoff_agents`     | Array  | Transfer targets: `{"agent_code", "description", "can_transfer_to"?}`                                              |
 | `can_transfer_to`    | Array  | Optional for each entry: the agent codes that this agent can transfer to. Without it, the agent can transfer to every other entry (a full mesh) |
 | `max_handoffs`       | Number | Maximum transfers per turn (default 3). The hop at the cap runs without transfer tools                             |
-| `history_management` | Object | Optional trail trimming: `{"strategy": "sliding_window"\|"summarize"\|"full", "max_messages": 20}`                 |
+| `history_management` | Object | Optional trail trimming: `{"strategy": "sliding_window"\|"summarize"\|"full", "max_messages": 20}`. The keys and the strategies are the same as for [profile agents](/products/uc-ai/docs/guides/multi-agent-systems/profile-agents/#history-management). The trail has no tool results, so `tool_result_max_chars` has no effect |
 
 ## Multi-level routing
 

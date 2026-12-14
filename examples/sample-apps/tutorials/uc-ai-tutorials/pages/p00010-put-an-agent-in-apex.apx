@@ -100,7 +100,7 @@ page 10 (
                   "engineer": "&APP_USER."
                 }
                 ```
-            runContextDrift: error
+            runContextDrift: refuseTheTurn
         }
         plugin-conversation {
             sessionItem: P10_SESSION_ID

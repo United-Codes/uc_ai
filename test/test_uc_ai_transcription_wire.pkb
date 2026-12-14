@@ -396,7 +396,7 @@ create or replace package body test_uc_ai_transcription_wire as
     ut.expect(uc_ai_test_http_mock.request(1).http_method, 'method').to_equal('POST');
     ut.expect(uc_ai_test_http_mock.request_header(1, 'Content-Type'), 'content type').to_be_like('multipart/form-data; boundary=%');
     ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential').to_equal(c_credential);
-    ut.expect(field('model'), 'model').to_equal('gpt-4o-transcribe');
+    ut.expect(field('model'), 'model').to_equal('gpt-transcribe');
     ut.expect(field_count('response_format'), 'response_format').to_equal(0);
     ut.expect(field_count('language'), 'language').to_equal(0);
     ut.expect(file_name_of, 'file name').to_equal('audio.mp3');
@@ -688,7 +688,7 @@ create or replace package body test_uc_ai_transcription_wire as
   begin
     enqueue_openai;
 
-    l_result := tr(uc_ai.c_provider_openai, p_options => opts('{"keywords":["Scott"]}'));
+    l_result := tr(uc_ai.c_provider_openai, uc_ai_openai.c_model_gpt_4o_transcribe, p_options => opts('{"keywords":["Scott"]}'));
 
     ut.expect(field_count('keywords[]'), 'keywords field').to_equal(0);
     expect_warnings(l_result, 1, '%keywords is not supported%');
@@ -701,7 +701,7 @@ create or replace package body test_uc_ai_transcription_wire as
   begin
     enqueue_openai;
 
-    l_result := tr(uc_ai.c_provider_openai, p_options => opts('{"language":"de","prompt":"Names: Michael Scott"}'));
+    l_result := tr(uc_ai.c_provider_openai, uc_ai_openai.c_model_gpt_4o_transcribe, p_options => opts('{"language":"de","prompt":"Names: Michael Scott"}'));
 
     ut.expect(field('language'), 'language').to_equal('de');
     ut.expect(field_count('languages[]'), 'languages[]').to_equal(0);
@@ -940,7 +940,7 @@ create or replace package body test_uc_ai_transcription_wire as
     l_result := tr(uc_ai.c_provider_openai, p_options => opts('{"extra_body":{"model":"evil","file":"evil","other":"ok"}}'));
 
     ut.expect(field_count('model'), 'model count').to_equal(1);
-    ut.expect(field('model'), 'model').to_equal('gpt-4o-transcribe');
+    ut.expect(field('model'), 'model').to_equal('gpt-transcribe');
     ut.expect(field('other'), 'other field').to_equal('ok');
     ut.expect(sys.dbms_lob.instr(body_of, 'name="file"; filename="audio.mp3"') > 0, 'real file part').to_be_true();
     ut.expect(sys.dbms_lob.instr(body_of, 'evil'), 'no evil value').to_equal(0);
@@ -1078,7 +1078,7 @@ create or replace package body test_uc_ai_transcription_wire as
   begin
     enqueue_openai;
 
-    l_result := tr(uc_ai.c_provider_openai);
+    l_result := tr(uc_ai.c_provider_openai, uc_ai_openai.c_model_gpt_4o_transcribe);
 
     ut.expect(l_result.get_string('text'), 'text').to_equal(c_spoken_text);
     ut.expect(l_result.get_array('segments').get_size, 'segments').to_equal(0);

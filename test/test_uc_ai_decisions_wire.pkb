@@ -3006,7 +3006,8 @@ create or replace package body test_uc_ai_decisions_wire as
 
       ut.expect(uc_ai_test_http_mock.request(1).credential, 'no credential named').to_be_null();
       ut.expect(uc_ai_test_http_mock.request_header(1, 'x-goog-api-key') is not null, 'the key is in x-goog-api-key').to_be_true();
-      ut.expect(uc_ai_test_http_mock.request_header(1, 'Authorization'), 'no Authorization header').to_be_null();
+      -- a boolean, so a failure cannot print the real key
+      ut.expect(uc_ai_test_http_mock.request_header(1, 'Authorization') is null, 'no Authorization header').to_be_true();
     else
       begin
         l_result := go_decide(c_triage_state, ts_triage_questions);

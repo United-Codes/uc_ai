@@ -324,7 +324,13 @@ create or replace package body uc_ai_chat_widgets as
     l_h := case when l_have.is_boolean
              then case when p_have.get_boolean(p_key) then 'true' else 'false' end
              else p_have.get_string(p_key) end;
-    return l_w = l_h;
+    -- An empty string is null in SQL: compare it null-safe, so that "west"
+    -- never matches an empty argument (null = 'west' is null, not false).
+    return case
+             when l_w = l_h then true
+             when l_w is null and l_h is null then true
+             else false
+           end;
   end arg_equal;
 
   -- The widget's "args" holds only scalars, at most 10.

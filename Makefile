@@ -138,7 +138,6 @@ app-import: ## Import the exported app folder back into the database
 tut-app-export:
 	printf 'apex export -applicationid %s -exptype APEXLANG -dir %s  -overwrite-files -exitwhendone\n' \
 	  '$(TUT_APP_ID)' '$(TUT_APP_DIR)' | sql -name $(DB_CONN)
-	@bash scripts/relink_tut_plugin_scripts.sh $(TUT_APP_DIR)/$(TUT_APP)
 
 tut-app-import:
 	@test -d $(TUT_APP_DIR)/$(TUT_APP) || { echo "$(TUT_APP_DIR)/$(TUT_APP) not found - set APP=<folder>"; exit 1; }

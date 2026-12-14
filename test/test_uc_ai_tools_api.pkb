@@ -1052,6 +1052,7 @@ create or replace package body test_uc_ai_tools_api as
         /* and another :one */
         return to_char(sysdate, 'HH24:MI') is not null
            and q'(a :b c)' is not null
+           and q'{Manager's queue:review}' is not null
            and 'it''s :fine' is not null;]'
     );
     ut.expect(offered_count).to_equal(1);

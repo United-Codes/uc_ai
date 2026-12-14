@@ -13,7 +13,7 @@ plugin ucAiChat (
         fileUrls: #PLUGIN_FILES#bundle#MIN#.js
     }
     information {
-        version: 26.3
+        version: 26.6
         aboutUrl: https://www.united-codes.com/
     }
 )

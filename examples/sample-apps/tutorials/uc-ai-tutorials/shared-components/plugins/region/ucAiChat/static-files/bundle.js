@@ -3347,6 +3347,52 @@ var UcApexChat = (function() {
 		};
 	}
 	/**
+	* @param {string} content
+	* @param {number} flags
+	* @param {'svg' | 'math'} ns
+	* @returns {() => Node | Node[]}
+	*/
+	/* @__NO_SIDE_EFFECTS__ */
+	function from_namespace(content, flags, ns = "svg") {
+		/**
+		* Whether or not the first item is a text/element node. If not, we need to
+		* create an additional comment node to act as `effect.nodes.start`
+		*/
+		var has_start = !content.startsWith("<!>");
+		var is_fragment = (flags & 1) !== 0;
+		var wrapped = `<${ns}>${has_start ? content : "<!>" + content}</${ns}>`;
+		/** @type {Element | DocumentFragment} */
+		var node;
+		return () => {
+			if (hydrating) {
+				assign_nodes(hydrate_node, null);
+				return hydrate_node;
+			}
+			if (!node) {
+				var root = /* @__PURE__ */ get_first_child(create_fragment_from_html(wrapped));
+				if (is_fragment) {
+					node = document.createDocumentFragment();
+					while (/* @__PURE__ */ get_first_child(root)) node.appendChild(/* @__PURE__ */ get_first_child(root));
+				} else node = /* @__PURE__ */ get_first_child(root);
+			}
+			var clone = node.cloneNode(true);
+			if (is_fragment) {
+				var start = /* @__PURE__ */ get_first_child(clone);
+				var end = clone.lastChild;
+				assign_nodes(start, end);
+			} else assign_nodes(clone, clone);
+			return clone;
+		};
+	}
+	/**
+	* @param {string} content
+	* @param {number} flags
+	*/
+	/* @__NO_SIDE_EFFECTS__ */
+	function from_svg(content, flags) {
+		return /* @__PURE__ */ from_namespace(content, flags, "svg");
+	}
+	/**
 	* @returns {TemplateNode | DocumentFragment}
 	*/
 	function comment() {
@@ -3376,6 +3422,18 @@ var UcApexChat = (function() {
 		}
 		if (anchor === null) return;
 		anchor.before(dom);
+	}
+	/**
+	* Create (or hydrate) an unique UID for the component instance.
+	*/
+	function props_id() {
+		if (hydrating && hydrate_node && hydrate_node.nodeType === 8 && hydrate_node.textContent?.startsWith(`$`)) {
+			const id = hydrate_node.textContent.substring(1);
+			hydrate_next();
+			return id;
+		}
+		(window.__svelte ??= {}).uid ??= 1;
+		return `c${window.__svelte.uid++}`;
 	}
 	/**
 	* Subset of delegated events which should be passive by default.
@@ -5228,21 +5286,23 @@ var UcApexChat = (function() {
 	}
 	//#endregion
 	//#region src/util.js
-	/** @type {Map<string, {ajaxId: string, regionId: string}>} */
+	/** @type {Map<string, {ajaxId: string, regionId: string, submitItems?: string}>} */
 	var instances = /* @__PURE__ */ new Map();
 	var _currentRegionId = "";
 	function getLogPrefix(pRegionId) {
 		return `[uc-apex-chat] #${pRegionId || _currentRegionId} |`;
 	}
-	function initInstance(pRegionId, pAjaxId) {
+	function initInstance(pRegionId, pAjaxId, pSubmitItems = "") {
 		_currentRegionId = pRegionId;
 		instances.set(pRegionId, {
 			ajaxId: pAjaxId,
-			regionId: pRegionId
+			regionId: pRegionId,
+			submitItems: pSubmitItems
 		});
 		debugTrace("initInstance", {
 			pRegionId,
-			pAjaxId
+			pAjaxId,
+			pSubmitItems
 		});
 	}
 	function debugInfo(...params) {
@@ -5257,7 +5317,7 @@ var UcApexChat = (function() {
 	function getInstanceAjaxId(pRegionId) {
 		return instances.get(pRegionId || _currentRegionId)?.ajaxId || "";
 	}
-	function pluginAjax({ method, x2, x3, x4, x5, regionId }) {
+	function pluginAjax({ method, x2, x3, x4, x5, regionId, submitItems }) {
 		let ajaxId = getInstanceAjaxId(regionId);
 		debugTrace("pluginAjax", {
 			method,
@@ -5271,6 +5331,7 @@ var UcApexChat = (function() {
 		if (!ajaxId) throw new Error("ajaxId not set");
 		return new Promise((resolve, reject) => {
 			apex.server.plugin(ajaxId, {
+				...submitItems ? { pageItems: submitItems } : {},
 				x01: method,
 				x02: x2,
 				x03: x3,
@@ -5466,7 +5527,8 @@ var UcApexChat = (function() {
 			x3: messageText,
 			x4: agentCode,
 			x5: agentVersion != null ? String(agentVersion) : "",
-			regionId
+			regionId,
+			submitItems: instances.get(regionId || _currentRegionId)?.submitItems
 		});
 	}
 	/**
@@ -5731,14 +5793,14 @@ var UcApexChat = (function() {
 	}
 	//#endregion
 	//#region src/Spinner.svelte
-	var root$20 = /* @__PURE__ */ from_html(`<div class="uc-chat-message-loader svelte-gp4vwo" role="status" aria-label="Loading"><div class="margin-right-sm" style="height: 1em; width: 1em;" aria-hidden="true"></div> <div>Loading</div></div>`);
-	var $$css$24 = {
+	var root$26 = /* @__PURE__ */ from_html(`<div class="uc-chat-message-loader svelte-gp4vwo" role="status" aria-label="Loading"><div class="margin-right-sm" style="height: 1em; width: 1em;" aria-hidden="true"></div> <div>Loading</div></div>`);
+	var $$css$30 = {
 		hash: "svelte-gp4vwo",
 		code: ".uc-chat-message-loader.svelte-gp4vwo {margin:var(--uc-chat-space-2) 0;display:flex;place-content:center;gap:var(--uc-chat-space-1);font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.uc-chat-message-loader .u-Processing {scale:0.6;}.uc-chat-message-loader .u-Processing.rendered {margin-top:0.6em;}"
 	};
 	function Spinner($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$24);
+		append_styles$1($$anchor, $$css$30);
 		let spinnerTarget = /* @__PURE__ */ state(void 0);
 		let lSpinner;
 		onMount(() => {
@@ -5748,7 +5810,7 @@ var UcApexChat = (function() {
 		onDestroy(() => {
 			if (lSpinner) lSpinner.remove();
 		});
-		var div = root$20();
+		var div = root$26();
 		bind_this(child(div), ($$value) => set(spinnerTarget, $$value), () => get(spinnerTarget));
 		next(2);
 		reset(div);
@@ -5758,25 +5820,25 @@ var UcApexChat = (function() {
 	create_custom_element(Spinner, {}, [], [], { mode: "open" });
 	//#endregion
 	//#region src/AiDebugDialog.svelte
-	var root_2$21 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error svelte-w40hu0" role="alert"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> <p>Could not load debug details.</p> <button type="button" class="t-Button t-Button--small">Retry</button></div>`);
-	var root_3$15 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">Debug details are disabled for this region.</p>`);
-	var root_5$7 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error-box svelte-w40hu0" role="alert"><div class="uc-ai-debug-error-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> Turn failed</div> <pre class="svelte-w40hu0"> </pre></div>`);
-	var root_6$5 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Session</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Session ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Turns</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Messages</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Last activity</dt><dd class="svelte-w40hu0"> </dd></dl></section>`);
-	var root_8$2 = /* @__PURE__ */ from_html(`<dt class="svelte-w40hu0">Duration</dt><dd class="svelte-w40hu0"> </dd>`, 1);
+	var root_2$28 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error svelte-w40hu0" role="alert"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> <p>Could not load debug details.</p> <button type="button" class="t-Button t-Button--small">Retry</button></div>`);
+	var root_3$21 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">Debug details are disabled for this region.</p>`);
+	var root_5$10 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error-box svelte-w40hu0" role="alert"><div class="uc-ai-debug-error-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> Turn failed</div> <pre class="svelte-w40hu0"> </pre></div>`);
+	var root_6$7 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Session</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Session ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Turns</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Messages</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Last activity</dt><dd class="svelte-w40hu0"> </dd></dl></section>`);
+	var root_8$4 = /* @__PURE__ */ from_html(`<dt class="svelte-w40hu0">Duration</dt><dd class="svelte-w40hu0"> </dd>`, 1);
 	var root_9$1 = /* @__PURE__ */ from_html(`<dt class="svelte-w40hu0">Error</dt><dd class="uc-ai-debug-err svelte-w40hu0"> </dd>`, 1);
-	var root_7$3 = /* @__PURE__ */ from_html(`<dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Execution ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Iterations</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tool calls</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Completed</dt><dd class="svelte-w40hu0"> </dd> <!> <!></dl>`);
-	var root_10$2 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">No completed turn yet.</p>`);
-	var root_13$1 = /* @__PURE__ */ from_html(`<details class="uc-ai-debug-raw svelte-w40hu0"><summary class="svelte-w40hu0"><span class="svelte-w40hu0"> </span> <button type="button" class="uc-ai-debug-copy svelte-w40hu0"><span aria-hidden="true"></span></button></summary> <pre class="svelte-w40hu0"><code> </code></pre></details>`);
-	var root_11$1 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Raw</h3> <!></section>`);
-	var root_4$8 = /* @__PURE__ */ from_html(`<!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Agent</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Code</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Version</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Type</dt><dd class="svelte-w40hu0"> </dd></dl></section> <!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Latest execution</h3> <!></section> <!>`, 1);
-	var root$19 = /* @__PURE__ */ from_html(`<dialog class="uc-ai-debug-dialog svelte-w40hu0"><div class="uc-ai-debug-header svelte-w40hu0"><h2 class="uc-ai-debug-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-bug"></span> Debug info</h2> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple" title="Close" aria-label="Close"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div> <div class="uc-ai-debug-body svelte-w40hu0"><!></div></dialog>`);
-	var $$css$23 = {
+	var root_7$6 = /* @__PURE__ */ from_html(`<dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Execution ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Iterations</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tool calls</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Completed</dt><dd class="svelte-w40hu0"> </dd> <!> <!></dl>`);
+	var root_10$3 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">No completed turn yet.</p>`);
+	var root_13$3 = /* @__PURE__ */ from_html(`<details class="uc-ai-debug-raw svelte-w40hu0"><summary class="svelte-w40hu0"><span class="svelte-w40hu0"> </span> <button type="button" class="uc-ai-debug-copy svelte-w40hu0"><span aria-hidden="true"></span></button></summary> <pre class="svelte-w40hu0"><code> </code></pre></details>`);
+	var root_11$3 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Raw</h3> <!></section>`);
+	var root_4$14 = /* @__PURE__ */ from_html(`<!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Agent</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Code</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Version</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Type</dt><dd class="svelte-w40hu0"> </dd></dl></section> <!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Latest execution</h3> <!></section> <!>`, 1);
+	var root$25 = /* @__PURE__ */ from_html(`<dialog class="uc-ai-debug-dialog svelte-w40hu0"><div class="uc-ai-debug-header svelte-w40hu0"><h2 class="uc-ai-debug-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-bug"></span> Debug info</h2> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple" title="Close" aria-label="Close"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div> <div class="uc-ai-debug-body svelte-w40hu0"><!></div></dialog>`);
+	var $$css$29 = {
 		hash: "svelte-w40hu0",
 		code: ".uc-ai-debug-dialog.svelte-w40hu0 {padding:0;border:1px solid var(--uc-chat-component-border-color);width:90vw;max-width:34em;max-height:80vh;background:var(--uc-chat-component-background-color);color:var(--uc-chat-component-text-title-color);border-radius:var(--uc-chat-component-border-radius);box-shadow:var(--uc-chat-shadow-md), var(--uc-chat-shadow-sm);outline:none;font-family:var(--uc-chat-font-base);overflow:hidden;}.uc-ai-debug-dialog.svelte-w40hu0::backdrop {background-color:var(--jui-overlay-background-color, rgba(0, 0, 0, 0.25));}.uc-ai-debug-dialog.svelte-w40hu0,\n  .uc-ai-debug-dialog.svelte-w40hu0::backdrop {transition:display 0.2s allow-discrete,\n      overlay 0.2s allow-discrete,\n      opacity 0.2s;opacity:0;}.uc-ai-debug-dialog[open].svelte-w40hu0 {opacity:1;display:flex;flex-direction:column;&::backdrop {opacity:1;}}\n\n  @starting-style {.uc-ai-debug-dialog[open].svelte-w40hu0,\n    .uc-ai-debug-dialog[open].svelte-w40hu0::backdrop {opacity:0;}\n  }\n\n  @media (prefers-reduced-motion) {.uc-ai-debug-dialog.svelte-w40hu0,\n    .uc-ai-debug-dialog.svelte-w40hu0::backdrop {transition:none;}\n  }.uc-ai-debug-header.svelte-w40hu0 {display:flex;align-items:center;justify-content:space-between;padding:0.5em 0.75em;border-bottom:1px solid var(--uc-chat-component-border-color);flex:0 0 auto;}.uc-ai-debug-title.svelte-w40hu0 {margin:0;font-size:1.05em;font-weight:500;display:flex;align-items:center;gap:0.5em;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-body.svelte-w40hu0 {padding:0.75em;overflow-y:auto;min-height:0;}.uc-ai-debug-section.svelte-w40hu0 {margin-bottom:1em;}.uc-ai-debug-section.svelte-w40hu0:last-child {margin-bottom:0;}.uc-ai-debug-section.svelte-w40hu0 > h3:where(.svelte-w40hu0) {margin:0 0 0.4em;font-size:0.75em;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-grid.svelte-w40hu0 {display:grid;grid-template-columns:minmax(6em, auto) 1fr;gap:0.25em 0.75em;margin:0;font-size:0.85em;}.uc-ai-debug-grid.svelte-w40hu0 > dt:where(.svelte-w40hu0) {color:var(--uc-chat-component-text-muted-color);font-weight:400;}.uc-ai-debug-grid.svelte-w40hu0 > dd:where(.svelte-w40hu0) {margin:0;word-break:break-word;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-mono.svelte-w40hu0 {font-family:ui-monospace, \"SF Mono\", Menlo, Consolas, monospace;font-size:0.95em;}.uc-ai-debug-err.svelte-w40hu0 {color:var(--uc-chat-danger-color, #c62828);}.uc-ai-debug-error-box.svelte-w40hu0 {margin-bottom:1em;border:1px solid var(--uc-chat-danger-color, #c62828);border-left:3px solid var(--uc-chat-danger-color, #c62828);border-radius:0.4em;background-color:rgba(198, 40, 40, 0.06);}.uc-ai-debug-error-title.svelte-w40hu0 {display:flex;align-items:center;gap:0.4em;padding:0.4em 0.6em;font-weight:600;font-size:0.85em;color:var(--uc-chat-danger-color, #c62828);}.uc-ai-debug-error-box.svelte-w40hu0 pre:where(.svelte-w40hu0) {margin:0;padding:0 0.6em 0.6em;white-space:pre-wrap;word-break:break-word;font-size:0.85em;line-height:1.45;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-muted.svelte-w40hu0 {margin:0;font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-error.svelte-w40hu0 {display:flex;flex-direction:column;align-items:center;gap:0.5em;padding:1em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-raw.svelte-w40hu0 {border:1px solid var(--uc-chat-component-border-color);border-radius:0.4em;margin-bottom:0.4em;font-size:0.85em;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0) {display:flex;align-items:center;justify-content:space-between;gap:0.5em;cursor:pointer;padding:0.4em 0.6em;list-style:none;user-select:none;color:var(--uc-chat-component-text-muted-color);font-weight:500;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0)::-webkit-details-marker {display:none;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0)::before {content:\"\\25B6\";font-size:0.7em;transition:transform 0.15s;flex-shrink:0;margin-right:0.25em;}.uc-ai-debug-raw[open].svelte-w40hu0 > summary:where(.svelte-w40hu0)::before {transform:rotate(90deg);}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0) > span:where(.svelte-w40hu0):first-of-type {flex:1;}.uc-ai-debug-copy.svelte-w40hu0 {border:none;background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0 0.25em;font-size:1em;}.uc-ai-debug-raw.svelte-w40hu0 pre:where(.svelte-w40hu0) {margin:0;padding:0.5em 0.6em;background-color:var(--uc-chat-footer-background-color);overflow-x:auto;font-size:0.95em;line-height:1.45;border-top:1px solid var(--uc-chat-component-border-color);}"
 	};
 	function AiDebugDialog($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$23);
+		append_styles$1($$anchor, $$css$29);
 		let regionId = prop($$props, "regionId", 7), sessionId = prop($$props, "sessionId", 7), agentCode = prop($$props, "agentCode", 7), agentVersion = prop($$props, "agentVersion", 7);
 		let dialog = /* @__PURE__ */ state(void 0);
 		let loading = /* @__PURE__ */ state(false);
@@ -5908,7 +5970,7 @@ var UcApexChat = (function() {
 				flushSync();
 			}
 		};
-		var dialog_1 = root$19();
+		var dialog_1 = root$25();
 		var div = child(dialog_1);
 		var button = sibling(child(div), 2);
 		reset(div);
@@ -5918,20 +5980,20 @@ var UcApexChat = (function() {
 			Spinner($$anchor, {});
 		};
 		var consequent_1 = ($$anchor) => {
-			var div_2 = root_2$21();
+			var div_2 = root_2$28();
 			var button_1 = sibling(child(div_2), 4);
 			reset(div_2);
 			delegated("click", button_1, retry);
 			append($$anchor, div_2);
 		};
 		var consequent_2 = ($$anchor) => {
-			append($$anchor, root_3$15());
+			append($$anchor, root_3$21());
 		};
 		var consequent_10 = ($$anchor) => {
-			var fragment_1 = root_4$8();
+			var fragment_1 = root_4$14();
 			var node_1 = first_child(fragment_1);
 			var consequent_3 = ($$anchor) => {
-				var div_3 = root_5$7();
+				var div_3 = root_5$10();
 				var pre = sibling(child(div_3), 2);
 				var text = child(pre, true);
 				reset(pre);
@@ -5957,7 +6019,7 @@ var UcApexChat = (function() {
 			reset(section);
 			var node_2 = sibling(section, 2);
 			var consequent_4 = ($$anchor) => {
-				var section_1 = root_6$5();
+				var section_1 = root_6$7();
 				var dl_1 = sibling(child(section_1), 2);
 				var dd_3 = sibling(child(dl_1));
 				var text_4 = child(dd_3, true);
@@ -6008,7 +6070,7 @@ var UcApexChat = (function() {
 			var section_2 = sibling(node_2, 2);
 			var node_3 = sibling(child(section_2), 2);
 			var consequent_7 = ($$anchor) => {
-				var dl_2 = root_7$3();
+				var dl_2 = root_7$6();
 				var dd_10 = sibling(child(dl_2));
 				var text_11 = child(dd_10, true);
 				reset(dd_10);
@@ -6032,7 +6094,7 @@ var UcApexChat = (function() {
 				reset(dd_16);
 				var node_4 = sibling(dd_16, 2);
 				var consequent_5 = ($$anchor) => {
-					var fragment_2 = root_8$2();
+					var fragment_2 = root_8$4();
 					var dd_17 = sibling(first_child(fragment_2));
 					var text_18 = child(dd_17, true);
 					reset(dd_17);
@@ -6076,7 +6138,7 @@ var UcApexChat = (function() {
 				append($$anchor, dl_2);
 			};
 			var alternate = ($$anchor) => {
-				append($$anchor, root_10$2());
+				append($$anchor, root_10$3());
 			};
 			if_block(node_3, ($$render) => {
 				if (get(details).execution) $$render(consequent_7);
@@ -6085,12 +6147,12 @@ var UcApexChat = (function() {
 			reset(section_2);
 			var node_6 = sibling(section_2, 2);
 			var consequent_9 = ($$anchor) => {
-				var section_3 = root_11$1();
+				var section_3 = root_11$3();
 				each(sibling(child(section_3), 2), 17, () => get(rawEntries), (entry) => entry.key, ($$anchor, entry) => {
 					var fragment_4 = comment();
 					var node_8 = first_child(fragment_4);
 					var consequent_8 = ($$anchor) => {
-						var details_1 = root_13$1();
+						var details_1 = root_13$3();
 						var summary = child(details_1);
 						var span = child(summary);
 						var text_20 = child(span, true);
@@ -6234,14 +6296,14 @@ var UcApexChat = (function() {
 	var FEEDBACK_THANKS = "Thanks for the feedback.";
 	//#endregion
 	//#region src/AiGuardrailBanner.svelte
-	var root$18 = /* @__PURE__ */ from_html(`<div><span aria-hidden="true"></span> <span class="uc-ai-guardrail-text svelte-s7otyc"> </span> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple uc-ai-guardrail-close svelte-s7otyc" title="Dismiss" aria-label="Dismiss notice"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div>`);
-	var $$css$22 = {
+	var root$24 = /* @__PURE__ */ from_html(`<div><span aria-hidden="true"></span> <span class="uc-ai-guardrail-text svelte-s7otyc"> </span> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple uc-ai-guardrail-close svelte-s7otyc" title="Dismiss" aria-label="Dismiss notice"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div>`);
+	var $$css$28 = {
 		hash: "svelte-s7otyc",
 		code: "\n  /* A coloured left rail is now unique to notices. It used to be shared with the\n     tool card, where it meant nothing in particular — so severity and \"this is a\n     tool\" looked like the same thing. */.uc-ai-guardrail.svelte-s7otyc {display:flex;align-items:center;gap:var(--uc-chat-space-2);flex:0 0 auto;padding:var(--uc-chat-space-2) var(--uc-chat-space-2)\n      var(--uc-chat-space-2) var(--uc-chat-space-3);font-size:0.85em;line-height:1.35;\n    /* Tint the theme's own warning colour into the surface rather than shipping\n       a hand-picked amber. The old #fff8e1 / #7a4f00 pair stayed cream-on-brown\n       in dark mode, where it was the brightest thing on the screen. Text keeps\n       the theme's text colour: --ut-palette-warning is #ffc628 in Vita and\n       would fail contrast as a foreground. */color:var(--uc-chat-component-text-title-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-warning-color) 14%,\n      var(--uc-chat-surface-background-color)\n    );border-left:3px solid var(--uc-chat-warning-color);z-index:1;}.uc-ai-guardrail.svelte-s7otyc > .t-Icon:where(.svelte-s7otyc) {color:var(--uc-chat-warning-color);flex:0 0 auto;}\n\n  /* A hit is a refusal, not a caution — reuse the error colour already used for\n     failed turns so the two read as the same severity. */.uc-ai-guardrail.is-hit.svelte-s7otyc {background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 10%,\n      var(--uc-chat-surface-background-color)\n    );border-left-color:var(--uc-chat-danger-color);}.uc-ai-guardrail.is-hit.svelte-s7otyc > .t-Icon:where(.svelte-s7otyc) {color:var(--uc-chat-danger-color);}.uc-ai-guardrail-text.svelte-s7otyc {flex:1;min-width:0;}\n\n  /* An inline dismiss inside a tinted strip, not a toolbar button: t-Button--simple\n     still paints a border and a background, which read as a boxed X floating on\n     the tint. Strip the chrome, keep the hit area and the focus ring. */.uc-ai-guardrail-close.svelte-s7otyc {flex:0 0 auto;color:inherit;background-color:transparent;border-color:transparent;box-shadow:none;}.uc-ai-guardrail-close.svelte-s7otyc:hover {background-color:color-mix(\n      in srgb,\n      var(--uc-chat-component-text-title-color) 8%,\n      transparent\n    );border-color:transparent;}"
 	};
 	function AiGuardrailBanner($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$22);
+		append_styles$1($$anchor, $$css$28);
 		/**
 		* Guardrail notice strip, shown between the transcript and the composer.
 		*
@@ -6294,7 +6356,7 @@ var UcApexChat = (function() {
 				flushSync();
 			}
 		};
-		var div = root$18();
+		var div = root$24();
 		let classes;
 		var span = child(div);
 		var span_1 = sibling(span, 2);
@@ -6323,17 +6385,17 @@ var UcApexChat = (function() {
 	}, [], [], { mode: "open" });
 	//#endregion
 	//#region src/AiFeedbackControl.svelte
-	var root_1$16 = /* @__PURE__ */ from_html(`<span class="uc-ai-feedback-ask svelte-1ramda1"> </span>`);
-	var root_2$20 = /* @__PURE__ */ from_html(`<span class="uc-ai-feedback-thanks svelte-1ramda1" role="status"> </span>`);
-	var root_3$14 = /* @__PURE__ */ from_html(`<div class="uc-ai-feedback-panel svelte-1ramda1" role="none"><label class="uc-ai-feedback-label svelte-1ramda1"> </label> <textarea class="apex-item-textarea uc-ai-feedback-input svelte-1ramda1" rows="2"></textarea> <div class="uc-ai-feedback-panel-footer svelte-1ramda1"><span class="uc-ai-feedback-hint svelte-1ramda1"> </span> <button type="button" class="t-Button t-Button--small"> </button> <button type="button" class="t-Button t-Button--small t-Button--hot"> </button></div></div>`);
-	var root$17 = /* @__PURE__ */ from_html(`<div class="uc-ai-feedback svelte-1ramda1"><div class="uc-ai-feedback-actions svelte-1ramda1"><!> <button type="button"><span aria-hidden="true"></span></button> <button type="button"><span aria-hidden="true"></span></button> <!></div> <!></div>`);
-	var $$css$21 = {
+	var root_1$22 = /* @__PURE__ */ from_html(`<span class="uc-ai-feedback-ask svelte-1ramda1"> </span>`);
+	var root_2$27 = /* @__PURE__ */ from_html(`<span class="uc-ai-feedback-thanks svelte-1ramda1" role="status"> </span>`);
+	var root_3$20 = /* @__PURE__ */ from_html(`<div class="uc-ai-feedback-panel svelte-1ramda1" role="none"><label class="uc-ai-feedback-label svelte-1ramda1"> </label> <textarea class="apex-item-textarea uc-ai-feedback-input svelte-1ramda1" rows="2"></textarea> <div class="uc-ai-feedback-panel-footer svelte-1ramda1"><span class="uc-ai-feedback-hint svelte-1ramda1"> </span> <button type="button" class="t-Button t-Button--small"> </button> <button type="button" class="t-Button t-Button--small t-Button--hot"> </button></div></div>`);
+	var root$23 = /* @__PURE__ */ from_html(`<div class="uc-ai-feedback svelte-1ramda1"><div class="uc-ai-feedback-actions svelte-1ramda1"><!> <button type="button"><span aria-hidden="true"></span></button> <button type="button"><span aria-hidden="true"></span></button> <!></div> <!></div>`);
+	var $$css$27 = {
 		hash: "svelte-1ramda1",
 		code: "\n  /* The row and its comment panel stack; the parent gives the row its width. */.uc-ai-feedback.svelte-1ramda1 {display:flex;flex-direction:column;align-items:flex-start;}.uc-ai-feedback-actions.svelte-1ramda1 {display:flex;align-items:center;gap:0.15em;\n    /* Pull the first button's own padding back so the glyph — or the ask, when\n       it is showing — lines up with the timestamp above it. */margin-left:-0.3em;}.uc-ai-feedback-ask.svelte-1ramda1 {\n    /* Sits inside the button padding, so match it rather than the row gap. */padding:0 0.3em;}.uc-ai-feedback-btn.svelte-1ramda1 {display:inline-flex;align-items:center;border:none;\n    /* Same radius step and padding as the copy button beside it — the two used\n       to differ by an invisible amount that still made the row look uneven. */border-radius:var(--uc-chat-radius-sm);background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0.15em 0.3em;font-size:1em;line-height:1;}.uc-ai-feedback-btn.svelte-1ramda1:hover:not(:disabled) {background-color:var(--uc-chat-hover-background-color);color:var(--uc-chat-component-text-title-color);}.uc-ai-feedback-btn.svelte-1ramda1:disabled {cursor:default;opacity:0.6;}\n\n  /* Same treatment an active reaction pill gets in channel mode, so \"selected\"\n     looks the same everywhere in the component. */.uc-ai-feedback-btn.is-active.svelte-1ramda1 {color:var(--uc-chat-accent-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-accent-color) 12%,\n      transparent\n    );}.uc-ai-feedback-thanks.svelte-1ramda1 {color:var(--uc-chat-component-text-muted-color);}\n\n  /* Opens directly beneath the thumbs, on the full width of the row. */.uc-ai-feedback-panel.svelte-1ramda1 {align-self:stretch;display:flex;flex-direction:column;gap:var(--uc-chat-space-1);margin-top:var(--uc-chat-space-2);max-width:32em;\n    /* The row is 0.75em; scale back up so the box is readable on its own. */font-size:1.15em;}.uc-ai-feedback-label.svelte-1ramda1 {color:var(--uc-chat-component-text-muted-color);font-weight:400;}textarea.uc-ai-feedback-input.svelte-1ramda1 {width:100%;padding:0.4em 0.6em;resize:none;font-family:var(--uc-chat-font-base);font-size:1em;}.uc-ai-feedback-panel-footer.svelte-1ramda1 {display:flex;align-items:center;gap:var(--uc-chat-space-2);flex-wrap:wrap;}.uc-ai-feedback-hint.svelte-1ramda1 {flex:1;min-width:8em;color:var(--uc-chat-component-text-muted-color);font-size:0.85em;}"
 	};
 	function AiFeedbackControl($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$21);
+		append_styles$1($$anchor, $$css$27);
 		/**
 		* Conversation feedback: a quiet thumbs-up / thumbs-down pair, plus an optional
 		* comment box on a thumbs-down.
@@ -6440,11 +6502,11 @@ var UcApexChat = (function() {
 				flushSync();
 			}
 		};
-		var div = root$17();
+		var div = root$23();
 		var div_1 = child(div);
 		var node = child(div_1);
 		var consequent = ($$anchor) => {
-			var span = root_1$16();
+			var span = root_1$22();
 			var text = child(span, true);
 			reset(span);
 			template_effect(() => set_text(text, FEEDBACK_ASK));
@@ -6463,7 +6525,7 @@ var UcApexChat = (function() {
 		reset(button_1);
 		var node_1 = sibling(button_1, 2);
 		var consequent_1 = ($$anchor) => {
-			var span_3 = root_2$20();
+			var span_3 = root_2$27();
 			var text_1 = child(span_3, true);
 			reset(span_3);
 			template_effect(() => set_text(text_1, FEEDBACK_THANKS));
@@ -6475,7 +6537,7 @@ var UcApexChat = (function() {
 		reset(div_1);
 		var node_2 = sibling(div_1, 2);
 		var consequent_2 = ($$anchor) => {
-			var div_2 = root_3$14();
+			var div_2 = root_3$20();
 			var label = child(div_2);
 			var text_2 = child(label, true);
 			reset(label);
@@ -8736,7 +8798,7 @@ var UcApexChat = (function() {
 		};
 		return DOMPurify;
 	}
-	var purify = createDOMPurify();
+	var purify$1 = createDOMPurify();
 	//#endregion
 	//#region node_modules/marked/lib/marked.esm.js
 	/**
@@ -10255,38 +10317,1458 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	x.lex;
 	//#endregion
 	//#region src/markdown.js
+	var RESOURCE_POLICIES = [
+		"data_only",
+		"same_origin",
+		"allow_list",
+		"any"
+	];
+	var DEFAULT_RESOURCE_POLICY = "same_origin";
+	var MARKDOWN_OPTIONS_KEY = "uc-ai-markdown-options";
+	var URL_ATTRS = new Set([
+		"src",
+		"poster",
+		"background",
+		"href",
+		"xlink:href"
+	]);
+	/**
+	* Origins from a free-text list: one per line, or separated by commas or
+	* spaces. A bare host gets https://. Entries that are not a URL are dropped.
+	* @param {string} raw
+	* @returns {Set<string>}
+	*/
+	function parseAllowList(raw) {
+		const origins = /* @__PURE__ */ new Set();
+		for (const entry of String(raw ?? "").split(/[\s,]+/)) {
+			if (!entry) continue;
+			try {
+				const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(entry) ? entry : `https://${entry}`;
+				const { origin } = new URL(withScheme);
+				if (origin && origin !== "null") origins.add(origin);
+			} catch {}
+		}
+		return origins;
+	}
+	/**
+	* @typedef {Object} ResourcePolicy
+	* @property {string} [policy] one of RESOURCE_POLICIES
+	* @property {string} [allowList] origins for the allow_list policy
+	*/
+	/**
+	* The predicate "may an answer load this URL", or null for the any policy.
+	* @param {ResourcePolicy} [options]
+	* @returns {((url: string) => boolean) | null}
+	*/
+	function urlPredicate(options) {
+		const policy = RESOURCE_POLICIES.includes(options?.policy) ? options.policy : DEFAULT_RESOURCE_POLICY;
+		if (policy === "any") return null;
+		const allowed = policy === "allow_list" ? parseAllowList(options?.allowList) : /* @__PURE__ */ new Set();
+		if (policy !== "data_only") allowed.add(location.origin);
+		return (url) => {
+			try {
+				const u = new URL(url, document.baseURI);
+				if (u.protocol === "data:") return true;
+				if (u.protocol === "blob:") return false;
+				return allowed.has(u.origin);
+			} catch {
+				return false;
+			}
+		};
+	}
+	function escapeHtml(s) {
+		return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+	}
+	var isAllowedUrl = urlPredicate();
+	var purify = purify$1(window);
+	var plainPurify = purify$1(window);
+	purify.addHook("uponSanitizeAttribute", (node, data) => {
+		const name = data.attrName;
+		const value = data.attrValue ?? "";
+		if (URL_ATTRS.has(name)) {
+			if (!(name === "href" && node.nodeName.toLowerCase() === "a") && !isAllowedUrl(value)) data.keepAttr = false;
+			return;
+		}
+		if (name === "style" && /[(\\@]/.test(value)) {
+			data.keepAttr = false;
+			return;
+		}
+		if (/url\s*\(/i.test(value)) data.keepAttr = false;
+	});
+	var PURIFY_CONFIG = {
+		USE_PROFILES: { html: true },
+		FORBID_TAGS: [
+			"style",
+			"link",
+			"meta",
+			"base",
+			"form",
+			"input",
+			"button",
+			"textarea",
+			"select"
+		],
+		FORBID_ATTR: [
+			"srcset",
+			"imagesrcset",
+			"ping",
+			"action",
+			"formaction"
+		]
+	};
 	var marked = new D({
 		breaks: true,
 		gfm: true
 	});
-	function renderMarkdown(text) {
+	var blockedImages = new D({
+		breaks: true,
+		gfm: true
+	});
+	blockedImages.use({ renderer: { image({ href, text }) {
+		if (isAllowedUrl(href)) return false;
+		const label = text ? `${text} (${href})` : href;
+		return `<a href="${escapeHtml(href)}" class="uc-ai-blocked-image">${escapeHtml(label)}</a>`;
+	} } });
+	/**
+	* Markdown to sanitised HTML.
+	* @param {string} text
+	* @param {ResourcePolicy} [options]
+	* @returns {string}
+	*/
+	function renderMarkdown(text, options) {
 		if (!text) return "";
-		return purify.sanitize(marked.parse(text));
+		const predicate = urlPredicate(options);
+		if (!predicate) return plainPurify.sanitize(marked.parse(text));
+		const previous = isAllowedUrl;
+		isAllowedUrl = predicate;
+		try {
+			return purify.sanitize(blockedImages.parse(text), PURIFY_CONFIG);
+		} finally {
+			isAllowedUrl = previous;
+		}
 	}
+	//#endregion
+	//#region src/widgets/chartScale.js
+	/**
+	* Round a positive number to 1, 2, 5 or 10 times a power of ten.
+	* @param {number} x
+	* @param {boolean} round - round to nearest (true) or round up (false)
+	* @returns {number}
+	*/
+	function niceNum(x, round) {
+		let exp = Math.floor(Math.log10(x));
+		let f = x / 10 ** exp;
+		let nf;
+		if (round) if (f < 1.5) nf = 1;
+		else if (f < 3) nf = 2;
+		else if (f < 7) nf = 5;
+		else nf = 10;
+		else if (f <= 1) nf = 1;
+		else if (f <= 2) nf = 2;
+		else if (f <= 5) nf = 5;
+		else nf = 10;
+		return nf * 10 ** exp;
+	}
+	/**
+	* "Nice" axis for a data range.
+	* @param {number} min
+	* @param {number} max
+	* @param {number} [count] - wanted number of ticks
+	* @returns {{min: number, max: number, step: number, ticks: number[]}}
+	*/
+	function niceScale(min, max, count = 5) {
+		if (!(max > min)) {
+			let v = Number.isFinite(min) ? min : 0;
+			let pad = Math.abs(v) || 1;
+			min = v - pad / 2;
+			max = v + pad / 2;
+			if (v === 0) min = 0;
+		}
+		let step = niceNum(niceNum(max - min, false) / (count - 1), true);
+		let lo = Math.floor(min / step) * step;
+		let hi = Math.ceil(max / step) * step;
+		let ticks = [];
+		let n = Math.round((hi - lo) / step);
+		for (let i = 0; i <= n; i++) ticks.push(Number((lo + i * step).toPrecision(12)));
+		return {
+			min: ticks[0],
+			max: ticks[ticks.length - 1],
+			step,
+			ticks
+		};
+	}
+	var formatters = /* @__PURE__ */ new Map();
+	/**
+	* Locale of the host page. An empty or malformed tag falls back to the
+	* browser default instead of throwing inside Intl.
+	* @returns {string|undefined}
+	*/
+	function pageLocale() {
+		return document.documentElement.lang || void 0;
+	}
+	/**
+	* Cached Intl.NumberFormat for the page locale.
+	* @param {Intl.NumberFormatOptions} [options]
+	* @returns {Intl.NumberFormat}
+	*/
+	function getFormatter(options = {}) {
+		let locale = pageLocale();
+		let key = JSON.stringify([locale, options]);
+		let fmt = formatters.get(key);
+		if (!fmt) {
+			try {
+				fmt = new Intl.NumberFormat(locale, options);
+			} catch {
+				fmt = new Intl.NumberFormat(void 0, options);
+			}
+			formatters.set(key, fmt);
+		}
+		return fmt;
+	}
+	/**
+	* @param {number} n
+	* @param {Intl.NumberFormatOptions} [options]
+	* @returns {string}
+	*/
+	function formatNumber(n, options) {
+		if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+		return getFormatter(options).format(n);
+	}
+	/**
+	* Table cell text. Numbers are locale formatted, null is an em dash. Anything
+	* else is stringified: the result is only ever used as a text node.
+	* @param {unknown} value
+	* @returns {string}
+	*/
+	function formatCell(value) {
+		if (value === null || value === void 0) return "—";
+		if (typeof value === "number") return formatNumber(value);
+		if (typeof value === "string") return value;
+		if (typeof value === "boolean") return String(value);
+		return "—";
+	}
+	/**
+	* Own-property lookup in a fixed enum map. A value from the model must never
+	* reach an inherited key such as "__proto__" or "constructor".
+	* @template T
+	* @param {Record<string, T>} map
+	* @param {unknown} key
+	* @param {T} fallback
+	* @returns {T}
+	*/
+	function pick(map, key, fallback) {
+		return typeof key === "string" && Object.hasOwn(map, key) ? map[key] : fallback;
+	}
+	/**
+	* Own-property read from a row object (a column named "__proto__" must not
+	* return Object.prototype).
+	* @param {unknown} row
+	* @param {string} key
+	* @returns {unknown}
+	*/
+	function cellOf(row, key) {
+		if (row && typeof row === "object" && Object.hasOwn(row, key)) return row[key];
+		return null;
+	}
+	//#endregion
+	//#region src/widgets/Chart.svelte
+	var root_1$21 = /* @__PURE__ */ from_html(`<figcaption class="ucai-w-title"> </figcaption>`);
+	var root_2$26 = /* @__PURE__ */ from_html(`<p class="ucai-w-note">No data</p>`);
+	var root_4$13 = /* @__PURE__ */ from_svg(`<line class="ucai-w-chart-grid svelte-1sijwi5"></line><text class="ucai-w-chart-tick svelte-1sijwi5" text-anchor="end" dominant-baseline="central"> </text>`, 1);
+	var root_6$6 = /* @__PURE__ */ from_svg(`<rect class="ucai-w-chart-bar svelte-1sijwi5" rx="2"><title> </title></rect>`);
+	var root_8$3 = /* @__PURE__ */ from_svg(`<circle><title> </title></circle>`);
+	var root_7$5 = /* @__PURE__ */ from_svg(`<path class="ucai-w-chart-line svelte-1sijwi5"></path><!>`, 1);
+	var root_11$2 = /* @__PURE__ */ from_svg(`<text class="ucai-w-chart-tick svelte-1sijwi5" text-anchor="end" dominant-baseline="central"> </text>`);
+	var root_12$2 = /* @__PURE__ */ from_svg(`<text class="ucai-w-chart-tick svelte-1sijwi5" text-anchor="middle" dominant-baseline="central"> </text>`);
+	var root_13$2 = /* @__PURE__ */ from_svg(`<text class="ucai-w-chart-axis-title svelte-1sijwi5" text-anchor="middle" dominant-baseline="central"> </text>`);
+	var root_14$2 = /* @__PURE__ */ from_svg(`<text class="ucai-w-chart-axis-title svelte-1sijwi5" text-anchor="middle" dominant-baseline="central"> </text>`);
+	var root_15$2 = /* @__PURE__ */ from_html(`<tr><td> </td><td> </td></tr>`);
+	var root_3$19 = /* @__PURE__ */ from_html(`<div class="ucai-w-chart-box svelte-1sijwi5"><svg class="ucai-w-chart-svg svelte-1sijwi5" role="img" focusable="false"><!><line class="ucai-w-chart-axis svelte-1sijwi5"></line><!><!><!><!></svg></div> <div class="ucai-w-sr"><table><caption> </caption><thead><tr><th scope="col"> </th><th scope="col"> </th></tr></thead><tbody></tbody></table></div>`, 1);
+	var root$22 = /* @__PURE__ */ from_html(`<figure class="ucai-w ucai-w-chart svelte-1sijwi5"><!> <!></figure>`);
+	var $$css$26 = {
+		hash: "svelte-1sijwi5",
+		code: ".ucai-w-chart.svelte-1sijwi5 {\n    /* A <figure> brings a browser margin. */margin:0;\n    /* The theme accent pulled slightly towards the text colour: black in a\n       light theme, white in a dark one. The raw accent is a mid blue that falls\n       below 3:1 against a dark surface. */--ucai-w-mark: color-mix(\n      in srgb,\n      var(--uc-chat-accent-color) 78%,\n      var(--uc-chat-component-text-title-color)\n    );}.ucai-w-chart-box.svelte-1sijwi5 {width:100%;min-width:0;overflow:hidden;}.ucai-w-chart-svg.svelte-1sijwi5 {display:block;max-width:100%;overflow:visible;font-size:11px;font-family:inherit;}.ucai-w-chart-grid.svelte-1sijwi5 {stroke:var(--uc-chat-component-border-color);stroke-width:1;shape-rendering:crispEdges;}.ucai-w-chart-axis.svelte-1sijwi5 {stroke:var(--uc-chat-component-text-muted-color);stroke-width:1;shape-rendering:crispEdges;}.ucai-w-chart-tick.svelte-1sijwi5 {fill:var(--uc-chat-component-text-muted-color);font-size:11px;}.ucai-w-chart-axis-title.svelte-1sijwi5 {fill:var(--uc-chat-component-text-title-color);font-size:11px;font-weight:600;}.ucai-w-chart-bar.svelte-1sijwi5 {fill:var(--ucai-w-mark);}.ucai-w-chart-line.svelte-1sijwi5 {fill:none;stroke:var(--ucai-w-mark);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}.ucai-w-chart-dot.svelte-1sijwi5 {fill:var(--uc-chat-surface-background-color);stroke:var(--ucai-w-mark);stroke-width:2;}.ucai-w-chart-dot.is-dense.svelte-1sijwi5 {fill:transparent;stroke:none;}"
+	};
+	function Chart($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$26);
+		/**
+		* Bar or line chart, drawn by hand as SVG (no charting library). Labels, titles
+		* and tooltips are text nodes; colours are fixed theme tokens.
+		*
+		* Geometry is in real pixels: the SVG viewBox follows the measured container
+		* width, so text keeps its size at any width instead of scaling with it. The
+		* pixel font size below is therefore deliberate, not an em/rem slip.
+		*
+		* Accessibility: the SVG is one role="img" with a summary. The same numbers
+		* are also in a visually hidden table, so a screen reader user can read every
+		* value and does not depend on tooltips.
+		*
+		* @typedef {import("../typedef.js").aiChartSpec} aiChartSpec
+		* @typedef {Object} Props
+		* @property {aiChartSpec} spec
+		*/
+		/** @type {Props} */
+		let spec = prop($$props, "spec", 7);
+		const CHAR_PX = 6.2;
+		const LINE_PX = 14;
+		const MAX_LABEL_CHARS = 14;
+		const PAD_TOP = 10;
+		const PAD_RIGHT = 12;
+		const ROTATE_DEG = 45;
+		const DENSE = 40;
+		let width = /* @__PURE__ */ state(480);
+		let kind = /* @__PURE__ */ user_derived(() => spec().kind === "line" ? "line" : "bar");
+		let points = /* @__PURE__ */ user_derived(() => (Array.isArray(spec().data) ? spec().data : []).filter((d) => d && typeof d.y === "number" && Number.isFinite(d.y)).map((d) => {
+			let label = d.x === null || d.x === void 0 ? "—" : String(d.x);
+			return {
+				label,
+				short: label.length > MAX_LABEL_CHARS ? `${label.slice(0, MAX_LABEL_CHARS - 1)}…` : label,
+				y: d.y
+			};
+		}));
+		let n = /* @__PURE__ */ user_derived(() => get(points).length);
+		let scale = /* @__PURE__ */ user_derived(() => {
+			let ys = get(points).map((p) => p.y);
+			let lo = Math.min(...ys);
+			let hi = Math.max(...ys);
+			if (get(kind) === "bar") {
+				lo = Math.min(lo, 0);
+				hi = Math.max(hi, 0);
+			}
+			return niceScale(lo, hi, 5);
+		});
+		let tickOptions = /* @__PURE__ */ user_derived(() => Math.max(Math.abs(get(scale).min), Math.abs(get(scale).max)) >= 1e4 ? {
+			notation: "compact",
+			maximumFractionDigits: 1
+		} : { maximumFractionDigits: 6 });
+		let tickLabels = /* @__PURE__ */ user_derived(() => get(scale).ticks.map((t) => formatNumber(t, get(tickOptions))));
+		let leftBase = /* @__PURE__ */ user_derived(() => 10 + Math.max(...get(tickLabels).map((t) => t.length), 1) * CHAR_PX + (spec().y_label ? LINE_PX + 4 : 0));
+		let bandBase = /* @__PURE__ */ user_derived(() => get(n) > 0 ? Math.max(get(width) - get(leftBase) - PAD_RIGHT, 40) / get(n) : 40);
+		let maxLabelPx = /* @__PURE__ */ user_derived(() => Math.max(...get(points).map((p) => p.short.length), 1) * CHAR_PX);
+		let skipFlat = /* @__PURE__ */ user_derived(() => Math.ceil((get(maxLabelPx) + 8) / get(bandBase)));
+		let rotate = /* @__PURE__ */ user_derived(() => get(skipFlat) > 2);
+		let left = /* @__PURE__ */ user_derived(() => get(rotate) ? get(leftBase) + Math.max(0, Math.ceil((get(points)[0]?.short.length ?? 0) * CHAR_PX * Math.cos(ROTATE_DEG * Math.PI / 180)) + 2 - (get(leftBase) + get(bandBase) / 2)) : get(leftBase));
+		let plotW = /* @__PURE__ */ user_derived(() => Math.max(get(width) - get(left) - PAD_RIGHT, 40));
+		let band = /* @__PURE__ */ user_derived(() => get(n) > 0 ? get(plotW) / get(n) : get(plotW));
+		let every = /* @__PURE__ */ user_derived(() => get(rotate) ? Math.max(1, Math.ceil(LINE_PX / Math.sin(ROTATE_DEG * Math.PI / 180) / get(band))) : Math.max(1, get(skipFlat)));
+		let labelH = /* @__PURE__ */ user_derived(() => get(rotate) ? Math.ceil(get(maxLabelPx) * Math.sin(ROTATE_DEG * Math.PI / 180)) + 10 : LINE_PX + 8);
+		let bottom = /* @__PURE__ */ user_derived(() => get(labelH) + (spec().x_label ? LINE_PX + 6 : 2));
+		let plotH = /* @__PURE__ */ user_derived(() => Math.round(Math.min(220, Math.max(130, get(width) * .42))));
+		let height = /* @__PURE__ */ user_derived(() => PAD_TOP + get(plotH) + get(bottom));
+		function yPos(v) {
+			return PAD_TOP + get(plotH) - (v - get(scale).min) / (get(scale).max - get(scale).min) * get(plotH);
+		}
+		let zeroY = /* @__PURE__ */ user_derived(() => yPos(get(scale).min <= 0 && get(scale).max >= 0 ? 0 : get(scale).min));
+		let bars = /* @__PURE__ */ user_derived(() => {
+			if (get(kind) !== "bar") return [];
+			let bw = Math.max(1, Math.min(get(band) * .7, 56));
+			return get(points).map((p, i) => {
+				let y = yPos(p.y);
+				return {
+					x: get(left) + get(band) * i + (get(band) - bw) / 2,
+					y: Math.min(y, get(zeroY)),
+					w: bw,
+					h: Math.max(Math.abs(get(zeroY) - y), p.y === 0 ? 0 : 1),
+					tip: `${p.label}: ${formatNumber(p.y)}`
+				};
+			});
+		});
+		let dots = /* @__PURE__ */ user_derived(() => get(kind) === "line" ? get(points).map((p, i) => ({
+			x: get(left) + get(band) * i + get(band) / 2,
+			y: yPos(p.y),
+			tip: `${p.label}: ${formatNumber(p.y)}`
+		})) : []);
+		let path = /* @__PURE__ */ user_derived(() => get(dots).map((d, i) => `${i === 0 ? "M" : "L"}${d.x.toFixed(1)} ${d.y.toFixed(1)}`).join(" "));
+		let summary = /* @__PURE__ */ user_derived(() => {
+			let head = `${get(kind) === "line" ? "Line" : "Bar"} chart`;
+			if (spec().title) head += `: ${spec().title}`;
+			if (get(n) === 0) return `${head}. No data.`;
+			let ys = get(points).map((p) => p.y);
+			return `${head}. ${get(n)} ${get(n) === 1 ? "value" : "values"}, from ${get(points)[0].label} to ${get(points)[get(n) - 1].label}. Values range from ${formatNumber(Math.min(...ys))} to ${formatNumber(Math.max(...ys))}.`;
+		});
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var figure = root$22();
+		var node = child(figure);
+		var consequent = ($$anchor) => {
+			var figcaption = root_1$21();
+			var text = child(figcaption, true);
+			reset(figcaption);
+			template_effect(() => set_text(text, spec().title));
+			append($$anchor, figcaption);
+		};
+		if_block(node, ($$render) => {
+			if (spec().title) $$render(consequent);
+		});
+		var node_1 = sibling(node, 2);
+		var consequent_1 = ($$anchor) => {
+			append($$anchor, root_2$26());
+		};
+		var alternate_2 = ($$anchor) => {
+			var fragment = root_3$19();
+			var div = first_child(fragment);
+			var svg = child(div);
+			var node_2 = child(svg);
+			each(node_2, 17, () => get(scale).ticks, index, ($$anchor, t, i) => {
+				var fragment_1 = root_4$13();
+				var line = first_child(fragment_1);
+				var text_1 = sibling(line);
+				var text_2 = child(text_1, true);
+				reset(text_1);
+				template_effect(($0, $1, $2) => {
+					set_attribute(line, "x1", get(left));
+					set_attribute(line, "x2", get(left) + get(plotW));
+					set_attribute(line, "y1", $0);
+					set_attribute(line, "y2", $1);
+					set_attribute(text_1, "x", get(left) - 6);
+					set_attribute(text_1, "y", $2);
+					set_text(text_2, get(tickLabels)[i]);
+				}, [
+					() => yPos(get(t)),
+					() => yPos(get(t)),
+					() => yPos(get(t))
+				]);
+				append($$anchor, fragment_1);
+			});
+			var line_1 = sibling(node_2);
+			var node_3 = sibling(line_1);
+			var consequent_2 = ($$anchor) => {
+				var fragment_2 = comment();
+				each(first_child(fragment_2), 17, () => get(bars), index, ($$anchor, b) => {
+					var rect = root_6$6();
+					var title = child(rect);
+					var text_3 = child(title, true);
+					reset(title);
+					reset(rect);
+					template_effect(() => {
+						set_attribute(rect, "x", get(b).x);
+						set_attribute(rect, "y", get(b).y);
+						set_attribute(rect, "width", get(b).w);
+						set_attribute(rect, "height", get(b).h);
+						set_text(text_3, get(b).tip);
+					});
+					append($$anchor, rect);
+				});
+				append($$anchor, fragment_2);
+			};
+			var alternate = ($$anchor) => {
+				var fragment_3 = root_7$5();
+				var path_1 = first_child(fragment_3);
+				each(sibling(path_1), 17, () => get(dots), index, ($$anchor, d) => {
+					var circle = root_8$3();
+					let classes;
+					var title_1 = child(circle);
+					var text_4 = child(title_1, true);
+					reset(title_1);
+					reset(circle);
+					template_effect(($0) => {
+						classes = set_class(circle, 0, "ucai-w-chart-dot svelte-1sijwi5", null, classes, { "is-dense": get(n) > DENSE });
+						set_attribute(circle, "cx", get(d).x);
+						set_attribute(circle, "cy", get(d).y);
+						set_attribute(circle, "r", $0);
+						set_text(text_4, get(d).tip);
+					}, [() => get(n) > DENSE ? Math.max(get(band) / 2, 2) : 3.5]);
+					append($$anchor, circle);
+				});
+				template_effect(() => set_attribute(path_1, "d", get(path)));
+				append($$anchor, fragment_3);
+			};
+			if_block(node_3, ($$render) => {
+				if (get(kind) === "bar") $$render(consequent_2);
+				else $$render(alternate, -1);
+			});
+			var node_6 = sibling(node_3);
+			each(node_6, 17, () => get(points), index, ($$anchor, p, i) => {
+				var fragment_4 = comment();
+				var node_7 = first_child(fragment_4);
+				var consequent_4 = ($$anchor) => {
+					const cx = /* @__PURE__ */ user_derived(() => get(left) + get(band) * i + get(band) / 2);
+					const cy = /* @__PURE__ */ user_derived(() => PAD_TOP + get(plotH) + 8);
+					var fragment_5 = comment();
+					var node_8 = first_child(fragment_5);
+					var consequent_3 = ($$anchor) => {
+						var text_5 = root_11$2();
+						var text_6 = child(text_5, true);
+						reset(text_5);
+						template_effect(() => {
+							set_attribute(text_5, "x", get(cx));
+							set_attribute(text_5, "y", get(cy));
+							set_attribute(text_5, "transform", `rotate(-45 ${get(cx) ?? ""} ${get(cy) ?? ""})`);
+							set_text(text_6, get(p).short);
+						});
+						append($$anchor, text_5);
+					};
+					var alternate_1 = ($$anchor) => {
+						var text_7 = root_12$2();
+						var text_8 = child(text_7, true);
+						reset(text_7);
+						template_effect(() => {
+							set_attribute(text_7, "x", get(cx));
+							set_attribute(text_7, "y", get(cy) + 4);
+							set_text(text_8, get(p).short);
+						});
+						append($$anchor, text_7);
+					};
+					if_block(node_8, ($$render) => {
+						if (get(rotate)) $$render(consequent_3);
+						else $$render(alternate_1, -1);
+					});
+					append($$anchor, fragment_5);
+				};
+				if_block(node_7, ($$render) => {
+					if (i % get(every) === 0) $$render(consequent_4);
+				});
+				append($$anchor, fragment_4);
+			});
+			var node_9 = sibling(node_6);
+			var consequent_5 = ($$anchor) => {
+				var text_9 = root_13$2();
+				var text_10 = child(text_9, true);
+				reset(text_9);
+				template_effect(() => {
+					set_attribute(text_9, "x", get(left) + get(plotW) / 2);
+					set_attribute(text_9, "y", get(height) - LINE_PX / 2);
+					set_text(text_10, spec().x_label);
+				});
+				append($$anchor, text_9);
+			};
+			if_block(node_9, ($$render) => {
+				if (spec().x_label) $$render(consequent_5);
+			});
+			var node_10 = sibling(node_9);
+			var consequent_6 = ($$anchor) => {
+				var text_11 = root_14$2();
+				set_attribute(text_11, "x", LINE_PX / 2);
+				var text_12 = child(text_11, true);
+				reset(text_11);
+				template_effect(() => {
+					set_attribute(text_11, "y", PAD_TOP + get(plotH) / 2);
+					set_attribute(text_11, "transform", `rotate(-90 7 ${PAD_TOP + get(plotH) / 2})`);
+					set_text(text_12, spec().y_label);
+				});
+				append($$anchor, text_11);
+			};
+			if_block(node_10, ($$render) => {
+				if (spec().y_label) $$render(consequent_6);
+			});
+			reset(svg);
+			reset(div);
+			var div_1 = sibling(div, 2);
+			var table = child(div_1);
+			var caption = child(table);
+			var text_13 = child(caption, true);
+			reset(caption);
+			var thead = sibling(caption);
+			var tr = child(thead);
+			var th = child(tr);
+			var text_14 = child(th, true);
+			reset(th);
+			var th_1 = sibling(th);
+			var text_15 = child(th_1, true);
+			reset(th_1);
+			reset(tr);
+			reset(thead);
+			var tbody = sibling(thead);
+			each(tbody, 21, () => get(points), index, ($$anchor, p) => {
+				var tr_1 = root_15$2();
+				var td = child(tr_1);
+				var text_16 = child(td, true);
+				reset(td);
+				var td_1 = sibling(td);
+				var text_17 = child(td_1, true);
+				reset(td_1);
+				reset(tr_1);
+				template_effect(() => {
+					set_text(text_16, get(p).label);
+					set_text(text_17, get(p).y);
+				});
+				append($$anchor, tr_1);
+			});
+			reset(tbody);
+			reset(table);
+			reset(div_1);
+			template_effect(() => {
+				set_attribute(svg, "aria-label", get(summary));
+				set_attribute(svg, "viewBox", `0 0 ${get(width) ?? ""} ${get(height) ?? ""}`);
+				set_attribute(svg, "width", get(width));
+				set_attribute(svg, "height", get(height));
+				set_attribute(line_1, "x1", get(left));
+				set_attribute(line_1, "x2", get(left) + get(plotW));
+				set_attribute(line_1, "y1", get(zeroY));
+				set_attribute(line_1, "y2", get(zeroY));
+				set_text(text_13, get(summary));
+				set_text(text_14, spec().x_label || "X");
+				set_text(text_15, spec().y_label || "Y");
+			});
+			bind_element_size(div, "clientWidth", ($$value) => set(width, $$value));
+			append($$anchor, fragment);
+		};
+		if_block(node_1, ($$render) => {
+			if (get(n) === 0) $$render(consequent_1);
+			else $$render(alternate_2, -1);
+		});
+		reset(figure);
+		append($$anchor, figure);
+		return pop($$exports);
+	}
+	create_custom_element(Chart, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/DataTable.svelte
+	var root_1$20 = /* @__PURE__ */ from_html(`<caption class="svelte-dqnxth"> </caption>`);
+	var root_2$25 = /* @__PURE__ */ from_html(`<th scope="col"> </th>`);
+	var root_4$12 = /* @__PURE__ */ from_html(`<td> </td>`);
+	var root_3$18 = /* @__PURE__ */ from_html(`<tr></tr>`);
+	var root_5$9 = /* @__PURE__ */ from_html(`<p class="ucai-w-note svelte-dqnxth">Showing the first 50 rows</p>`);
+	var root$21 = /* @__PURE__ */ from_html(`<div class="ucai-w ucai-w-table svelte-dqnxth"><div class="ucai-w-table-scroll svelte-dqnxth" role="region" tabindex="0"><table class="ucai-w-table-el svelte-dqnxth"><!><thead><tr></tr></thead><tbody></tbody></table></div> <!></div>`);
+	var $$css$25 = {
+		hash: "svelte-dqnxth",
+		code: ".ucai-w-table.svelte-dqnxth {padding:var(--uc-chat-space-2) 0 var(--uc-chat-space-2);}.ucai-w-table-scroll.svelte-dqnxth {max-width:100%;overflow-x:auto;padding:0 var(--uc-chat-space-3);}.ucai-w-table-scroll.svelte-dqnxth:focus-visible {outline:2px solid var(--uc-chat-accent-color);outline-offset:-2px;}.ucai-w-table-el.svelte-dqnxth {width:100%;border-collapse:collapse;border-spacing:0;font-size:0.95em;font-variant-numeric:tabular-nums;}.ucai-w-table-el.svelte-dqnxth caption:where(.svelte-dqnxth) {padding:0 0 var(--uc-chat-space-2);text-align:left;font-weight:600;color:var(--uc-chat-component-text-title-color);}.ucai-w-table-el.svelte-dqnxth th:where(.svelte-dqnxth),\n  .ucai-w-table-el.svelte-dqnxth td:where(.svelte-dqnxth) {padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1) 0;border:none;border-top:1px solid var(--uc-chat-component-inner-border-color);background:none;text-align:left;vertical-align:top;\n    /* A column never shrinks below about one short word, so ids and numbers\n       are not cut mid-token in a narrow bubble. The table then scrolls inside\n       its region, and only text longer than that wraps. */min-width:4.5em;overflow-wrap:anywhere;}.ucai-w-table-el.svelte-dqnxth th:where(.svelte-dqnxth) {border-top:none;border-bottom:1px solid var(--uc-chat-component-border-color);font-weight:600;color:var(--uc-chat-component-text-title-color);\n    /* A header is a short label: wider than its column means the table scrolls,\n       not that the word is cut in two. */overflow-wrap:normal;}.ucai-w-table-el.svelte-dqnxth th.is-num:where(.svelte-dqnxth),\n  .ucai-w-table-el.svelte-dqnxth td.is-num:where(.svelte-dqnxth) {text-align:right;white-space:nowrap;}.ucai-w-table-el.svelte-dqnxth th:where(.svelte-dqnxth):last-child,\n  .ucai-w-table-el.svelte-dqnxth td:where(.svelte-dqnxth):last-child {padding-right:0;}.ucai-w-table.svelte-dqnxth .ucai-w-note:where(.svelte-dqnxth) {padding:0 var(--uc-chat-space-3);}"
+	};
+	function DataTable($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$25);
+		/**
+		* A real table. Cells are text nodes, numbers are right aligned and locale
+		* formatted, null is an em dash. A wide table scrolls inside its own region
+		* (focusable, so keyboard users can scroll it) instead of stretching the page.
+		*
+		* @typedef {import("../typedef.js").aiTableSpec} aiTableSpec
+		* @typedef {Object} Props
+		* @property {aiTableSpec} spec
+		*/
+		/** @type {Props} */
+		let spec = prop($$props, "spec", 7);
+		let columns = /* @__PURE__ */ user_derived(() => Array.isArray(spec().columns) ? spec().columns : []);
+		let rows = /* @__PURE__ */ user_derived(() => Array.isArray(spec().rows) ? spec().rows : []);
+		let numeric = /* @__PURE__ */ user_derived(() => get(columns).map((col) => {
+			let seen = false;
+			for (let row of get(rows)) {
+				let v = cellOf(row, col);
+				if (v === null || v === void 0) continue;
+				if (typeof v !== "number") return false;
+				seen = true;
+			}
+			return seen;
+		}));
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var div = root$21();
+		var div_1 = child(div);
+		var table = child(div_1);
+		var node = child(table);
+		var consequent = ($$anchor) => {
+			var caption = root_1$20();
+			var text = child(caption, true);
+			reset(caption);
+			template_effect(() => set_text(text, spec().title));
+			append($$anchor, caption);
+		};
+		if_block(node, ($$render) => {
+			if (spec().title) $$render(consequent);
+		});
+		var thead = sibling(node);
+		var tr = child(thead);
+		each(tr, 21, () => get(columns), index, ($$anchor, col, c) => {
+			var th = root_2$25();
+			let classes;
+			var text_1 = child(th, true);
+			reset(th);
+			template_effect(() => {
+				classes = set_class(th, 1, "svelte-dqnxth", null, classes, { "is-num": get(numeric)[c] });
+				set_text(text_1, get(col));
+			});
+			append($$anchor, th);
+		});
+		reset(tr);
+		reset(thead);
+		var tbody = sibling(thead);
+		each(tbody, 21, () => get(rows), index, ($$anchor, row) => {
+			var tr_1 = root_3$18();
+			each(tr_1, 21, () => get(columns), index, ($$anchor, col, c) => {
+				var td = root_4$12();
+				let classes_1;
+				var text_2 = child(td, true);
+				reset(td);
+				template_effect(($0) => {
+					classes_1 = set_class(td, 1, "svelte-dqnxth", null, classes_1, { "is-num": get(numeric)[c] });
+					set_text(text_2, $0);
+				}, [() => formatCell(cellOf(get(row), get(col)))]);
+				append($$anchor, td);
+			});
+			reset(tr_1);
+			append($$anchor, tr_1);
+		});
+		reset(tbody);
+		reset(table);
+		reset(div_1);
+		var node_1 = sibling(div_1, 2);
+		var consequent_1 = ($$anchor) => {
+			append($$anchor, root_5$9());
+		};
+		if_block(node_1, ($$render) => {
+			if (spec().truncated) $$render(consequent_1);
+		});
+		reset(div);
+		template_effect(() => set_attribute(div_1, "aria-label", spec().title || "Table"));
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	create_custom_element(DataTable, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/hostEvent.js
+	/**
+	* Fire a custom event on an element so the host page can react to it.
+	* In APEX the event goes through apex.event.trigger, so a dynamic action with
+	* the event "Custom Event" sees it (the data arrives as this.data). Without
+	* apex (local dev harness, tests) a bubbling CustomEvent is dispatched instead,
+	* with the data as its detail. Either way the event bubbles up from the element
+	* to the region and to the document.
+	* @param {Element} element
+	* @param {string} name
+	* @param {Record<string, unknown>} data
+	* @returns {void}
+	*/
+	function triggerHostEvent(element, name, data) {
+		if (typeof window.apex?.event?.trigger === "function") {
+			window.apex.event.trigger(element, name, data);
+			return;
+		}
+		element.dispatchEvent(new CustomEvent(name, {
+			bubbles: true,
+			detail: data
+		}));
+	}
+	//#endregion
+	//#region src/widgets/ItemList.svelte
+	var icon = ($$anchor, name = noop) => {
+		var svg = root_1$19();
+		var node = child(svg);
+		var consequent = ($$anchor) => {
+			var fragment = root_2$24();
+			next();
+			append($$anchor, fragment);
+		};
+		var consequent_1 = ($$anchor) => {
+			var fragment_1 = root_3$17();
+			next(2);
+			append($$anchor, fragment_1);
+		};
+		var consequent_2 = ($$anchor) => {
+			var fragment_2 = root_4$11();
+			next();
+			append($$anchor, fragment_2);
+		};
+		var consequent_3 = ($$anchor) => {
+			var fragment_3 = root_5$8();
+			next();
+			append($$anchor, fragment_3);
+		};
+		var consequent_4 = ($$anchor) => {
+			var fragment_4 = root_6$5();
+			next();
+			append($$anchor, fragment_4);
+		};
+		var consequent_5 = ($$anchor) => {
+			append($$anchor, root_7$4());
+		};
+		var alternate = ($$anchor) => {
+			append($$anchor, root_8$2());
+		};
+		if_block(node, ($$render) => {
+			if (name() === "pdf") $$render(consequent);
+			else if (name() === "image") $$render(consequent_1, 1);
+			else if (name() === "sheet") $$render(consequent_2, 2);
+			else if (name() === "text") $$render(consequent_3, 3);
+			else if (name() === "archive") $$render(consequent_4, 4);
+			else if (name() === "folder") $$render(consequent_5, 5);
+			else $$render(alternate, -1);
+		});
+		reset(svg);
+		append($$anchor, svg);
+	};
+	var content = ($$anchor, row = noop, detailId = noop) => {
+		var fragment_5 = root_9();
+		var node_1 = first_child(fragment_5);
+		icon(node_1, () => row().icon);
+		var span = sibling(node_1, 2);
+		var span_1 = child(span);
+		var text = child(span_1, true);
+		reset(span_1);
+		var span_2 = sibling(span_1, 2);
+		var node_2 = child(span_2);
+		var consequent_6 = ($$anchor) => {
+			var span_3 = root_10$2();
+			var text_1 = child(span_3, true);
+			reset(span_3);
+			template_effect(() => set_text(text_1, row().subtitle));
+			append($$anchor, span_3);
+		};
+		if_block(node_2, ($$render) => {
+			if (row().subtitle) $$render(consequent_6);
+		});
+		var node_3 = sibling(node_2, 2);
+		var consequent_7 = ($$anchor) => {
+			var span_4 = root_11$1();
+			each(span_4, 21, () => row().meta, index, ($$anchor, m) => {
+				var span_5 = root_12$1();
+				var text_2 = child(span_5, true);
+				reset(span_5);
+				template_effect(() => set_text(text_2, get(m)));
+				append($$anchor, span_5);
+			});
+			reset(span_4);
+			append($$anchor, span_4);
+		};
+		if_block(node_3, ($$render) => {
+			if (row().meta.length) $$render(consequent_7);
+		});
+		var node_4 = sibling(node_3, 2);
+		var consequent_8 = ($$anchor) => {
+			var span_6 = root_13$1();
+			each(span_6, 21, () => row().badges, index, ($$anchor, b) => {
+				var span_7 = root_14$1();
+				var text_3 = child(span_7, true);
+				reset(span_7);
+				template_effect(() => {
+					set_class(span_7, 1, `ucai-w-il-badge ${get(b).cls ?? ""}`, "svelte-274jwy");
+					set_text(text_3, get(b).text);
+				});
+				append($$anchor, span_7);
+			});
+			reset(span_6);
+			append($$anchor, span_6);
+		};
+		if_block(node_4, ($$render) => {
+			if (row().badges.length) $$render(consequent_8);
+		});
+		reset(span_2);
+		reset(span);
+		var node_5 = sibling(span, 2);
+		var consequent_10 = ($$anchor) => {
+			var span_8 = root_15$1();
+			var node_6 = child(span_8);
+			var consequent_9 = ($$anchor) => {
+				var span_9 = root_16$1();
+				var text_4 = child(span_9, true);
+				reset(span_9);
+				template_effect(() => set_text(text_4, row().action.label));
+				append($$anchor, span_9);
+			};
+			if_block(node_6, ($$render) => {
+				if (row().action.label) $$render(consequent_9);
+			});
+			next(2);
+			reset(span_8);
+			append($$anchor, span_8);
+		};
+		if_block(node_5, ($$render) => {
+			if (row().action) $$render(consequent_10);
+		});
+		template_effect(() => {
+			set_text(text, row().title);
+			set_attribute(span_2, "id", detailId());
+		});
+		append($$anchor, fragment_5);
+	};
+	var root_2$24 = /* @__PURE__ */ from_svg(`<path d="M3.5 1.5h6L13 5v9.5H3.5z M9.5 1.5V5H13"></path><rect x="5" y="8.5" width="6" height="3.5" rx="0.5"></rect>`, 1);
+	var root_3$17 = /* @__PURE__ */ from_svg(`<rect x="1.5" y="3" width="13" height="10" rx="1.5"></rect><circle cx="5.3" cy="6.4" r="1.1"></circle><path d="M2 12.2l3.8-3.6 2.6 2.4 2.2-2 3.4 3.2"></path>`, 1);
+	var root_4$11 = /* @__PURE__ */ from_svg(`<rect x="2" y="2.5" width="12" height="11" rx="1"></rect><path d="M2 6.2h12 M2 9.8h12 M6.2 2.5v11"></path>`, 1);
+	var root_5$8 = /* @__PURE__ */ from_svg(`<path d="M3.5 1.5h6L13 5v9.5H3.5z M9.5 1.5V5H13"></path><path d="M5.5 8h5 M5.5 10.2h5 M5.5 12.4h3"></path>`, 1);
+	var root_6$5 = /* @__PURE__ */ from_svg(`<rect x="1.8" y="2.5" width="12.4" height="3.2" rx="0.8"></rect><path d="M2.8 5.7v7.6h10.4V5.7 M6.3 8.4h3.4"></path>`, 1);
+	var root_7$4 = /* @__PURE__ */ from_svg(`<path d="M1.5 3.5h4.6l1.6 1.7h6.8v7.8H1.5z"></path>`);
+	var root_8$2 = /* @__PURE__ */ from_svg(`<path d="M3.5 1.5h6L13 5v9.5H3.5z M9.5 1.5V5H13"></path>`);
+	var root_1$19 = /* @__PURE__ */ from_svg(`<svg class="ucai-w-il-icon svelte-274jwy" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><!></svg>`);
+	var root_10$2 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-subtitle svelte-274jwy"> </span>`);
+	var root_12$1 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-meta-item svelte-274jwy"> </span>`);
+	var root_11$1 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-meta svelte-274jwy"></span>`);
+	var root_14$1 = /* @__PURE__ */ from_html(`<span> </span>`);
+	var root_13$1 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-badges svelte-274jwy"></span>`);
+	var root_16$1 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-action-label"> </span>`);
+	var root_15$1 = /* @__PURE__ */ from_html(`<span class="ucai-w-il-action svelte-274jwy" aria-hidden="true"><!> <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5.5 2.5L11 8l-5.5 5.5"></path></svg></span>`);
+	var root_9 = /* @__PURE__ */ from_html(`<!> <span class="ucai-w-il-body svelte-274jwy"><span class="ucai-w-il-title svelte-274jwy"> </span> <span class="ucai-w-il-detail svelte-274jwy"><!> <!> <!></span></span> <!>`, 1);
+	var root_17$1 = /* @__PURE__ */ from_html(`<h4 class="ucai-w-title"> </h4>`);
+	var root_19$1 = /* @__PURE__ */ from_html(`<button type="button" class="ucai-w-il-row is-action svelte-274jwy"><!></button>`);
+	var root_20 = /* @__PURE__ */ from_html(`<div class="ucai-w-il-row svelte-274jwy"><!></div>`);
+	var root_18$1 = /* @__PURE__ */ from_html(`<li class="ucai-w-il-item svelte-274jwy"><!></li>`);
+	var root$20 = /* @__PURE__ */ from_html(`<div class="ucai-w ucai-w-il"><!> <ul class="ucai-w-il-list svelte-274jwy" role="list"></ul></div>`);
+	var $$css$24 = {
+		hash: "svelte-274jwy",
+		code: ".ucai-w-il-list.svelte-274jwy {margin:0;padding:0;list-style:none;}.ucai-w-il-item.svelte-274jwy {margin:0;padding:0;border-top:1px solid var(--uc-chat-component-inner-border-color);}.ucai-w-il-item.svelte-274jwy:first-child {border-top:none;}.ucai-w-il-row.svelte-274jwy {display:flex;align-items:flex-start;gap:var(--uc-chat-space-2);box-sizing:border-box;width:100%;min-width:0;margin:0;padding:var(--uc-chat-space-2) 0;border:0;background:none;font:inherit;line-height:inherit;text-align:start;color:inherit;}\n\n  /* A button row bleeds into the card padding so the hover tint and the focus\n     ring have room, and the content stays aligned with the title above. */.ucai-w-il-row.is-action.svelte-274jwy {width:calc(100% + 2 * var(--uc-chat-space-2));margin:0 calc(-1 * var(--uc-chat-space-2));padding-inline:var(--uc-chat-space-2);border-radius:var(--uc-chat-radius-md);cursor:pointer;}.ucai-w-il-row.is-action.svelte-274jwy:hover {background-color:color-mix(\n      in srgb,\n      var(--uc-chat-accent-color) 10%,\n      transparent\n    );}.ucai-w-il-row.is-action.svelte-274jwy:focus-visible {outline:2px solid var(--uc-chat-accent-color);outline-offset:-2px;}.ucai-w-il-icon.svelte-274jwy {flex:0 0 auto;width:1.25em;height:1.25em;margin-top:0.1em;color:var(--uc-chat-component-text-muted-color);}.ucai-w-il-body.svelte-274jwy {display:flex;flex:1 1 auto;flex-direction:column;gap:0.1em;min-width:0;}.ucai-w-il-title.svelte-274jwy {font-weight:600;color:var(--uc-chat-component-text-title-color);}.ucai-w-il-detail.svelte-274jwy {display:flex;flex-direction:column;gap:0.1em;min-width:0;}.ucai-w-il-subtitle.svelte-274jwy {color:var(--uc-chat-component-text-muted-color);}.ucai-w-il-meta.svelte-274jwy {display:flex;flex-wrap:wrap;gap:0 var(--uc-chat-space-1);font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}\n\n  /* A middle dot between the strings, empty alt text so AT skips it. */.ucai-w-il-meta-item.svelte-274jwy + .ucai-w-il-meta-item:where(.svelte-274jwy)::before {content:\"·\";content:\"·\" / \"\";margin-right:var(--uc-chat-space-1);}.ucai-w-il-badges.svelte-274jwy {display:flex;flex-wrap:wrap;gap:var(--uc-chat-space-1);margin-top:0.15em;}.ucai-w-il-badge.svelte-274jwy {--ucai-w-level: var(--uc-chat-component-text-muted-color);padding:0 0.5em;border:1px solid\n      color-mix(\n        in srgb,\n        var(--ucai-w-level) 55%,\n        var(--uc-chat-component-border-color)\n      );border-radius:999px;background-color:color-mix(\n      in srgb,\n      var(--ucai-w-level) 10%,\n      var(--uc-chat-surface-background-color)\n    );font-size:0.8em;font-weight:600;line-height:1.5;color:var(--uc-chat-component-text-title-color);}\n\n  /* Same tone colours as the status widget, so both look consistent. */.ucai-w-il-badge.is-ok.svelte-274jwy {--ucai-w-level: var(--uc-chat-success-color);}.ucai-w-il-badge.is-info.svelte-274jwy {--ucai-w-level: var(--uc-chat-accent-color);}.ucai-w-il-badge.is-error.svelte-274jwy {--ucai-w-level: var(--uc-chat-danger-color);}\n  /* The theme's warning colour is pale in Vita, see the status widget. The\n     badge text carries the meaning in any case. */.ucai-w-il-badge.is-warn.svelte-274jwy {--ucai-w-level: color-mix(\n      in srgb,\n      var(--uc-chat-warning-color) 60%,\n      var(--uc-chat-component-text-title-color)\n    );}.ucai-w-il-action.svelte-274jwy {display:inline-flex;flex:0 0 auto;align-items:center;gap:var(--uc-chat-space-1);margin-top:0.15em;font-size:0.85em;font-weight:600;color:var(--uc-chat-accent-color);}"
+	};
+	function ItemList($$anchor, $$props) {
+		const uid = props_id();
+		push($$props, true);
+		append_styles$1($$anchor, $$css$24);
+		let spec = prop($$props, "spec", 7);
+		const EVENT_NAME = "uc-ai-chat-action";
+		const MAX_BADGES = 3;
+		const MAX_META = 4;
+		const ICONS = {
+			file: "file",
+			pdf: "pdf",
+			image: "image",
+			sheet: "sheet",
+			text: "text",
+			archive: "archive",
+			folder: "folder"
+		};
+		const TONES = {
+			neutral: "is-neutral",
+			info: "is-info",
+			ok: "is-ok",
+			warn: "is-warn",
+			error: "is-error"
+		};
+		/**
+		* @param {unknown} v
+		* @returns {string}
+		*/
+		function str(v) {
+			return typeof v === "string" ? v : "";
+		}
+		let title = /* @__PURE__ */ user_derived(() => str(spec().title));
+		/**
+		* One defensive pass over the spec: a row without a title is dropped, a
+		* malformed badge, meta string or action is left out.
+		*/
+		let rows = /* @__PURE__ */ user_derived(() => (Array.isArray(spec().items) ? spec().items : []).filter((item) => item && typeof item === "object" && str(item.title)).map((item) => {
+			let a = item.action;
+			let hasAction = a && typeof a === "object" && str(a.name) !== "" && typeof a.id === "string";
+			return {
+				title: item.title,
+				subtitle: str(item.subtitle),
+				icon: pick(ICONS, item.icon, "file"),
+				badges: (Array.isArray(item.badges) ? item.badges : []).filter((b) => b && typeof b === "object" && str(b.text)).slice(0, MAX_BADGES).map((b) => ({
+					text: b.text,
+					cls: pick(TONES, b.tone, TONES.neutral)
+				})),
+				meta: (Array.isArray(item.meta) ? item.meta : []).filter((m) => typeof m === "string" && m !== "").slice(0, MAX_META),
+				action: hasAction ? {
+					name: a.name,
+					id: a.id,
+					label: str(a.label) || null
+				} : null
+			};
+		}));
+		/**
+		* @param {MouseEvent & {currentTarget: HTMLButtonElement}} event
+		* @param {{title: string, action: {name: string, id: string, label: string|null}}} row
+		*/
+		function onAction(event, row) {
+			triggerHostEvent(event.currentTarget, EVENT_NAME, {
+				action: row.action.name,
+				id: row.action.id,
+				label: row.action.label,
+				title: row.title
+			});
+		}
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var div = root$20();
+		var node_7 = child(div);
+		var consequent_11 = ($$anchor) => {
+			var h4 = root_17$1();
+			var text_5 = child(h4, true);
+			reset(h4);
+			template_effect(() => {
+				set_attribute(h4, "id", `${uid}-title`);
+				set_text(text_5, get(title));
+			});
+			append($$anchor, h4);
+		};
+		if_block(node_7, ($$render) => {
+			if (get(title)) $$render(consequent_11);
+		});
+		var ul = sibling(node_7, 2);
+		each(ul, 21, () => get(rows), index, ($$anchor, row, i) => {
+			var li = root_18$1();
+			var node_8 = child(li);
+			var consequent_12 = ($$anchor) => {
+				var button = root_19$1();
+				content(child(button), () => get(row), () => `${uid}-d${i}`);
+				reset(button);
+				template_effect(() => {
+					set_attribute(button, "aria-label", get(row).action.label ? `${get(row).title}, ${get(row).action.label}` : get(row).title);
+					set_attribute(button, "aria-describedby", `${uid}-d${i}`);
+				});
+				delegated("click", button, (e) => onAction(e, get(row)));
+				append($$anchor, button);
+			};
+			var alternate_1 = ($$anchor) => {
+				var div_1 = root_20();
+				content(child(div_1), () => get(row), () => `${uid}-d${i}`);
+				reset(div_1);
+				append($$anchor, div_1);
+			};
+			if_block(node_8, ($$render) => {
+				if (get(row).action) $$render(consequent_12);
+				else $$render(alternate_1, -1);
+			});
+			reset(li);
+			append($$anchor, li);
+		});
+		reset(ul);
+		reset(div);
+		template_effect(() => set_attribute(ul, "aria-labelledby", get(title) ? `${uid}-title` : void 0));
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	delegate(["click"]);
+	create_custom_element(ItemList, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/KeyValue.svelte
+	var root_1$18 = /* @__PURE__ */ from_html(`<h4 class="ucai-w-title"> </h4>`);
+	var root_2$23 = /* @__PURE__ */ from_html(`<div class="ucai-w-kv-row svelte-1va0opt"><dt class="svelte-1va0opt"> </dt> <dd class="svelte-1va0opt"> </dd></div>`);
+	var root$19 = /* @__PURE__ */ from_html(`<div class="ucai-w ucai-w-kv"><!> <dl class="ucai-w-kv-list svelte-1va0opt"></dl></div>`);
+	var $$css$23 = {
+		hash: "svelte-1va0opt",
+		code: ".ucai-w-kv-list.svelte-1va0opt {margin:0;padding:0;}\n\n  /* Label beside value while there is room, stacked when there is not. */.ucai-w-kv-row.svelte-1va0opt {display:flex;flex-wrap:wrap;gap:0 var(--uc-chat-space-3);padding:var(--uc-chat-space-1) 0;border-top:1px solid var(--uc-chat-component-inner-border-color);}.ucai-w-kv-row.svelte-1va0opt:first-child {border-top:none;}.ucai-w-kv-row.svelte-1va0opt dt:where(.svelte-1va0opt) {flex:0 1 11em;min-width:0;margin:0;padding:0;font-weight:400;color:var(--uc-chat-component-text-muted-color);}.ucai-w-kv-row.svelte-1va0opt dd:where(.svelte-1va0opt) {flex:1 1 10em;min-width:0;margin:0;padding:0;font-weight:600;color:var(--uc-chat-component-text-title-color);}"
+	};
+	function KeyValue($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$23);
+		/**
+		* Labelled facts as a description list. Labels and values are text nodes.
+		*
+		* @typedef {import("../typedef.js").aiKeyValueSpec} aiKeyValueSpec
+		* @typedef {Object} Props
+		* @property {aiKeyValueSpec} spec
+		*/
+		/** @type {Props} */
+		let spec = prop($$props, "spec", 7);
+		let items = /* @__PURE__ */ user_derived(() => Array.isArray(spec().items) ? spec().items : []);
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var div = root$19();
+		var node = child(div);
+		var consequent = ($$anchor) => {
+			var h4 = root_1$18();
+			var text = child(h4, true);
+			reset(h4);
+			template_effect(() => set_text(text, spec().title));
+			append($$anchor, h4);
+		};
+		if_block(node, ($$render) => {
+			if (spec().title) $$render(consequent);
+		});
+		var dl = sibling(node, 2);
+		each(dl, 21, () => get(items), index, ($$anchor, item) => {
+			var div_1 = root_2$23();
+			var dt = child(div_1);
+			var text_1 = child(dt, true);
+			reset(dt);
+			var dd = sibling(dt, 2);
+			var text_2 = child(dd, true);
+			reset(dd);
+			reset(div_1);
+			template_effect(() => {
+				set_text(text_1, get(item)?.label);
+				set_text(text_2, get(item)?.value);
+			});
+			append($$anchor, div_1);
+		});
+		reset(dl);
+		reset(div);
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	create_custom_element(KeyValue, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/StatCard.svelte
+	var root_1$17 = /* @__PURE__ */ from_html(`<span class="ucai-w-stat-unit svelte-1hmcsrd"> </span>`);
+	var root_3$16 = /* @__PURE__ */ from_html(`<span aria-hidden="true" class="ucai-w-stat-arrow svelte-1hmcsrd"> </span> <span class="ucai-w-sr"> </span>`, 1);
+	var root_4$10 = /* @__PURE__ */ from_html(`<span> </span>`);
+	var root_2$22 = /* @__PURE__ */ from_html(`<div class="ucai-w-stat-delta svelte-1hmcsrd"><!> <!></div>`);
+	var root$18 = /* @__PURE__ */ from_html(`<div class="ucai-w ucai-w-stat svelte-1hmcsrd"><div class="ucai-w-stat-label svelte-1hmcsrd"> </div> <div class="ucai-w-stat-main svelte-1hmcsrd"><span class="ucai-w-stat-value svelte-1hmcsrd"> </span> <!></div> <!></div>`);
+	var $$css$22 = {
+		hash: "svelte-1hmcsrd",
+		code: ".ucai-w-stat.svelte-1hmcsrd {height:100%;}.ucai-w-stat-label.svelte-1hmcsrd {font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.ucai-w-stat-main.svelte-1hmcsrd {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--uc-chat-space-1);margin-top:0.1em;}.ucai-w-stat-value.svelte-1hmcsrd {font-size:1.8em;font-weight:600;line-height:1.15;color:var(--uc-chat-component-text-title-color);font-variant-numeric:tabular-nums;}.ucai-w-stat-unit.svelte-1hmcsrd {font-size:0.95em;color:var(--uc-chat-component-text-muted-color);}.ucai-w-stat-delta.svelte-1hmcsrd {display:flex;align-items:baseline;gap:var(--uc-chat-space-1);margin-top:0.15em;font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.ucai-w-stat-arrow.svelte-1hmcsrd {font-size:0.75em;}"
+	};
+	function StatCard($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$22);
+		/**
+		* One headline number. Every value is a text node. The trend arrow is
+		* decoration: the same information is also written out for screen readers, and
+		* it is deliberately not coloured good or bad (a rising error count is not
+		* good news).
+		*
+		* @typedef {import("../typedef.js").aiStatCardSpec} aiStatCardSpec
+		* @typedef {Object} Props
+		* @property {aiStatCardSpec} spec
+		*/
+		/** @type {Props} */
+		let spec = prop($$props, "spec", 7);
+		const TRENDS = {
+			up: {
+				arrow: "▲",
+				word: "up"
+			},
+			down: {
+				arrow: "▼",
+				word: "down"
+			},
+			flat: {
+				arrow: "▶",
+				word: "unchanged"
+			}
+		};
+		let trend = /* @__PURE__ */ user_derived(() => pick(TRENDS, spec().trend, null));
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var div = root$18();
+		var div_1 = child(div);
+		var text = child(div_1, true);
+		reset(div_1);
+		var div_2 = sibling(div_1, 2);
+		var span = child(div_2);
+		var text_1 = child(span, true);
+		reset(span);
+		var node = sibling(span, 2);
+		var consequent = ($$anchor) => {
+			var span_1 = root_1$17();
+			var text_2 = child(span_1, true);
+			reset(span_1);
+			template_effect(() => set_text(text_2, spec().unit));
+			append($$anchor, span_1);
+		};
+		if_block(node, ($$render) => {
+			if (spec().unit) $$render(consequent);
+		});
+		reset(div_2);
+		var node_1 = sibling(div_2, 2);
+		var consequent_3 = ($$anchor) => {
+			var div_3 = root_2$22();
+			var node_2 = child(div_3);
+			var consequent_1 = ($$anchor) => {
+				var fragment = root_3$16();
+				var span_2 = first_child(fragment);
+				var text_3 = child(span_2, true);
+				reset(span_2);
+				var span_3 = sibling(span_2, 2);
+				var text_4 = child(span_3);
+				reset(span_3);
+				template_effect(() => {
+					set_text(text_3, get(trend).arrow);
+					set_text(text_4, `Trend: ${get(trend).word ?? ""}.`);
+				});
+				append($$anchor, fragment);
+			};
+			if_block(node_2, ($$render) => {
+				if (get(trend)) $$render(consequent_1);
+			});
+			var node_3 = sibling(node_2, 2);
+			var consequent_2 = ($$anchor) => {
+				var span_4 = root_4$10();
+				var text_5 = child(span_4, true);
+				reset(span_4);
+				template_effect(() => set_text(text_5, spec().delta));
+				append($$anchor, span_4);
+			};
+			if_block(node_3, ($$render) => {
+				if (spec().delta) $$render(consequent_2);
+			});
+			reset(div_3);
+			append($$anchor, div_3);
+		};
+		if_block(node_1, ($$render) => {
+			if (get(trend) || spec().delta) $$render(consequent_3);
+		});
+		reset(div);
+		template_effect(() => {
+			set_text(text, spec().label);
+			set_text(text_1, spec().value);
+		});
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	create_custom_element(StatCard, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/StatusCard.svelte
+	var root_1$16 = /* @__PURE__ */ from_svg(`<circle cx="8" cy="8" r="7" fill="currentColor"></circle><path d="M4.6 8.2l2.3 2.3 4.5-4.7" fill="none" stroke="var(--ucai-w-icon-glyph)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>`, 1);
+	var root_2$21 = /* @__PURE__ */ from_svg(`<path d="M8 1.2l7.2 12.6H0.8z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"></path><path d="M8 6v3.6" stroke="var(--ucai-w-icon-glyph)" stroke-width="1.8" stroke-linecap="round"></path><circle cx="8" cy="11.7" r="1" fill="var(--ucai-w-icon-glyph)"></circle>`, 1);
+	var root_3$15 = /* @__PURE__ */ from_svg(`<path d="M5.2 0.9h5.6l4.3 4.3v5.6l-4.3 4.3H5.2L0.9 10.8V5.2z" fill="currentColor"></path><path d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8" stroke="var(--ucai-w-icon-glyph)" stroke-width="1.8" stroke-linecap="round"></path>`, 1);
+	var root_4$9 = /* @__PURE__ */ from_svg(`<circle cx="8" cy="8" r="7" fill="currentColor"></circle><circle cx="8" cy="4.9" r="1" fill="var(--ucai-w-icon-glyph)"></circle><path d="M8 7.3v4.4" stroke="var(--ucai-w-icon-glyph)" stroke-width="1.8" stroke-linecap="round"></path>`, 1);
+	var root_5$7 = /* @__PURE__ */ from_html(`<div class="ucai-w-status-text svelte-1il9qd9"> </div>`);
+	var root$17 = /* @__PURE__ */ from_html(`<div role="status"><svg class="ucai-w-status-icon svelte-1il9qd9" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><!></svg> <div class="ucai-w-status-body svelte-1il9qd9"><div class="ucai-w-status-head"><span class="ucai-w-status-level svelte-1il9qd9"> </span> <span class="ucai-w-status-title svelte-1il9qd9"> </span></div> <!></div></div>`);
+	var $$css$21 = {
+		hash: "svelte-1il9qd9",
+		code: ".ucai-w-status.svelte-1il9qd9 {--ucai-w-level: var(--uc-chat-accent-color);--ucai-w-icon-glyph: var(--uc-chat-surface-background-color);display:flex;align-items:flex-start;gap:var(--uc-chat-space-2);border:1px solid\n      color-mix(\n        in srgb,\n        var(--ucai-w-level) 55%,\n        var(--uc-chat-component-border-color)\n      );background-color:color-mix(\n      in srgb,\n      var(--ucai-w-level) 10%,\n      var(--uc-chat-surface-background-color)\n    );}.ucai-w-status.is-ok.svelte-1il9qd9 {--ucai-w-level: var(--uc-chat-success-color);}.ucai-w-status.is-info.svelte-1il9qd9 {--ucai-w-level: var(--uc-chat-accent-color);}.ucai-w-status.is-error.svelte-1il9qd9 {--ucai-w-level: var(--uc-chat-danger-color);}\n  /* The theme's warning colour is a pale yellow in Vita: as an icon fill it is\n     close to invisible on a light surface, so it is pulled towards the text\n     colour. The label next to it is what carries the meaning in any case. */.ucai-w-status.is-warn.svelte-1il9qd9 {--ucai-w-level: color-mix(\n      in srgb,\n      var(--uc-chat-warning-color) 60%,\n      var(--uc-chat-component-text-title-color)\n    );}.ucai-w-status-icon.svelte-1il9qd9 {flex:0 0 auto;width:1.2em;height:1.2em;margin-top:0.1em;\n    /* Pulled towards the text colour so the shape keeps 3:1 against the tint\n       in both light and dark themes. */color:color-mix(\n      in srgb,\n      var(--ucai-w-level) 75%,\n      var(--uc-chat-component-text-title-color)\n    );}.ucai-w-status-body.svelte-1il9qd9 {flex:1 1 auto;min-width:0;}.ucai-w-status-level.svelte-1il9qd9 {margin-right:var(--uc-chat-space-1);font-size:0.75em;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--uc-chat-component-text-title-color);}.ucai-w-status-title.svelte-1il9qd9 {font-weight:600;color:var(--uc-chat-component-text-title-color);}.ucai-w-status-text.svelte-1il9qd9 {margin-top:0.15em;}"
+	};
+	function StatusCard($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$21);
+		/**
+		* A callout. The level is carried by an icon shape, a text label and a colour,
+		* so it never rests on colour alone. role="status" for every level: this is
+		* history, and an assertive alert on page load would interrupt the reader for
+		* something that is not new.
+		*
+		* @typedef {import("../typedef.js").aiStatusSpec} aiStatusSpec
+		* @typedef {Object} Props
+		* @property {aiStatusSpec} spec
+		*/
+		/** @type {Props} */
+		let spec = prop($$props, "spec", 7);
+		const LEVELS = {
+			ok: {
+				cls: "is-ok",
+				label: "OK"
+			},
+			info: {
+				cls: "is-info",
+				label: "Info"
+			},
+			warn: {
+				cls: "is-warn",
+				label: "Warning"
+			},
+			error: {
+				cls: "is-error",
+				label: "Error"
+			}
+		};
+		let level = /* @__PURE__ */ user_derived(() => pick(LEVELS, spec().level, LEVELS.info));
+		let key = /* @__PURE__ */ user_derived(() => Object.keys(LEVELS).find((k) => LEVELS[k] === get(level)));
+		var $$exports = {
+			get spec() {
+				return spec();
+			},
+			set spec($$value) {
+				spec($$value);
+				flushSync();
+			}
+		};
+		var div = root$17();
+		var svg = child(div);
+		var node = child(svg);
+		var consequent = ($$anchor) => {
+			var fragment = root_1$16();
+			next();
+			append($$anchor, fragment);
+		};
+		var consequent_1 = ($$anchor) => {
+			var fragment_1 = root_2$21();
+			next(2);
+			append($$anchor, fragment_1);
+		};
+		var consequent_2 = ($$anchor) => {
+			var fragment_2 = root_3$15();
+			next();
+			append($$anchor, fragment_2);
+		};
+		var alternate = ($$anchor) => {
+			var fragment_3 = root_4$9();
+			next(2);
+			append($$anchor, fragment_3);
+		};
+		if_block(node, ($$render) => {
+			if (get(key) === "ok") $$render(consequent);
+			else if (get(key) === "warn") $$render(consequent_1, 1);
+			else if (get(key) === "error") $$render(consequent_2, 2);
+			else $$render(alternate, -1);
+		});
+		reset(svg);
+		var div_1 = sibling(svg, 2);
+		var div_2 = child(div_1);
+		var span = child(div_2);
+		var text = child(span, true);
+		reset(span);
+		var span_1 = sibling(span, 2);
+		var text_1 = child(span_1, true);
+		reset(span_1);
+		reset(div_2);
+		var node_1 = sibling(div_2, 2);
+		var consequent_3 = ($$anchor) => {
+			var div_3 = root_5$7();
+			var text_2 = child(div_3, true);
+			reset(div_3);
+			template_effect(() => set_text(text_2, spec().text));
+			append($$anchor, div_3);
+		};
+		if_block(node_1, ($$render) => {
+			if (spec().text) $$render(consequent_3);
+		});
+		reset(div_1);
+		reset(div);
+		template_effect(() => {
+			set_class(div, 1, `ucai-w ucai-w-status ${get(level).cls ?? ""}`, "svelte-1il9qd9");
+			set_text(text, get(level).label);
+			set_text(text_1, spec().title);
+		});
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	create_custom_element(StatusCard, { spec: {} }, [], [], { mode: "open" });
+	//#endregion
+	//#region src/widgets/AiWidget.svelte
+	var root_2$20 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot ucai-w-slot--compact"><!></div>`);
+	var root_3$14 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot"><!></div>`);
+	var root_4$8 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot"><!></div>`);
+	var root_5$6 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot"><!></div>`);
+	var root_6$4 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot"><!></div>`);
+	var root_7$3 = /* @__PURE__ */ from_html(`<div class="ucai-w-slot"><!></div>`);
+	function AiWidget($$anchor, $$props) {
+		push($$props, true);
+		/**
+		* Router for one validated widget part. The server already rebuilt the spec
+		* from a whitelist; this component only picks the renderer. An unknown type, or
+		* a part without a usable spec, renders nothing and never throws, so a newer
+		* backend cannot break an older frontend.
+		*
+		* @typedef {import("../typedef.js").aiWidgetPart} aiWidgetPart
+		* @typedef {Object} Props
+		* @property {aiWidgetPart} part
+		*/
+		/** @type {Props} */
+		let part = prop($$props, "part", 7);
+		let type = /* @__PURE__ */ user_derived(() => part()?.type);
+		let spec = /* @__PURE__ */ user_derived(() => part()?.spec && typeof part().spec === "object" && !Array.isArray(part().spec) ? part().spec : null);
+		var $$exports = {
+			get part() {
+				return part();
+			},
+			set part($$value) {
+				part($$value);
+				flushSync();
+			}
+		};
+		var fragment = comment();
+		var node = first_child(fragment);
+		var consequent_6 = ($$anchor) => {
+			var fragment_1 = comment();
+			var node_1 = first_child(fragment_1);
+			var consequent = ($$anchor) => {
+				var div = root_2$20();
+				StatCard(child(div), { get spec() {
+					return get(spec);
+				} });
+				reset(div);
+				append($$anchor, div);
+			};
+			var consequent_1 = ($$anchor) => {
+				var div_1 = root_3$14();
+				StatusCard(child(div_1), { get spec() {
+					return get(spec);
+				} });
+				reset(div_1);
+				append($$anchor, div_1);
+			};
+			var consequent_2 = ($$anchor) => {
+				var div_2 = root_4$8();
+				KeyValue(child(div_2), { get spec() {
+					return get(spec);
+				} });
+				reset(div_2);
+				append($$anchor, div_2);
+			};
+			var consequent_3 = ($$anchor) => {
+				var div_3 = root_5$6();
+				DataTable(child(div_3), { get spec() {
+					return get(spec);
+				} });
+				reset(div_3);
+				append($$anchor, div_3);
+			};
+			var consequent_4 = ($$anchor) => {
+				var div_4 = root_6$4();
+				ItemList(child(div_4), { get spec() {
+					return get(spec);
+				} });
+				reset(div_4);
+				append($$anchor, div_4);
+			};
+			var consequent_5 = ($$anchor) => {
+				var div_5 = root_7$3();
+				Chart(child(div_5), { get spec() {
+					return get(spec);
+				} });
+				reset(div_5);
+				append($$anchor, div_5);
+			};
+			if_block(node_1, ($$render) => {
+				if (get(type) === "stat_card") $$render(consequent);
+				else if (get(type) === "status") $$render(consequent_1, 1);
+				else if (get(type) === "key_value") $$render(consequent_2, 2);
+				else if (get(type) === "table") $$render(consequent_3, 3);
+				else if (get(type) === "item_list") $$render(consequent_4, 4);
+				else if (get(type) === "chart") $$render(consequent_5, 5);
+			});
+			append($$anchor, fragment_1);
+		};
+		if_block(node, ($$render) => {
+			if (get(spec)) $$render(consequent_6);
+		});
+		append($$anchor, fragment);
+		return pop($$exports);
+	}
+	create_custom_element(AiWidget, { part: {} }, [], [], { mode: "open" });
 	//#endregion
 	//#region src/AiMessageBubble.svelte
 	var root_1$15 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-msg-user svelte-1ajl9q"><div class="uc-ai-msg-bubble uc-ai-msg-bubble-user svelte-1ajl9q"><span> </span></div> <div class="uc-ai-msg-meta svelte-1ajl9q"><span class="uc-ai-msg-time"> </span></div></div>`);
 	var root_3$13 = /* @__PURE__ */ from_html(`<details class="uc-ai-reasoning svelte-1ajl9q"><summary class="uc-ai-reasoning-summary svelte-1ajl9q"><span aria-hidden="true" class="fa fa-brain"></span> <span>Reasoning</span></summary> <div class="uc-ai-reasoning-body svelte-1ajl9q"> </div></details>`);
-	var root_4$7 = /* @__PURE__ */ from_html(`<span class="uc-ai-msg-tokens svelte-1ajl9q"><span aria-hidden="true" class="fa fa-dashboard"></span> </span>`);
-	var root_5$6 = /* @__PURE__ */ from_html(`<span class="uc-ai-copy-feedback svelte-1ajl9q">Copied</span>`);
-	var root_6$4 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg-feedback svelte-1ajl9q"><!></div>`);
-	var root_2$19 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-msg-assistant svelte-1ajl9q"><!> <div class="uc-ai-msg-row svelte-1ajl9q"><div class="uc-ai-avatar svelte-1ajl9q" aria-hidden="true"><span></span></div> <div></div></div> <div class="uc-ai-msg-meta svelte-1ajl9q"><span class="uc-ai-msg-time"> </span> <!> <button type="button" class="uc-ai-copy-btn svelte-1ajl9q"><span aria-hidden="true"></span> <!></button></div> <!></div>`);
-	var root_8$1 = /* @__PURE__ */ from_html(`<span> </span>`);
-	var root_9 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Input</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <pre class="svelte-1ajl9q"><code> </code></pre></details>`);
-	var root_10$1 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-row uc-ai-tool-running svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview uc-ai-tool-pending svelte-1ajl9q">running…</span></div>`);
-	var root_12 = /* @__PURE__ */ from_html(`<pre class="svelte-1ajl9q"><code> </code></pre>`);
-	var root_13 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-text-output svelte-1ajl9q"> </div>`);
-	var root_11 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <!></details>`);
-	var root_7$2 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-tool-step-wrap svelte-1ajl9q"><div><div class="uc-ai-tool-step-header svelte-1ajl9q"><span aria-hidden="true"><span></span></span> <span class="uc-ai-tool-step-name svelte-1ajl9q"> </span> <!></div> <div class="uc-ai-tool-step-body svelte-1ajl9q"><!> <!></div></div></div>`);
+	var root_8$1 = /* @__PURE__ */ from_html(`<p class="ucai-part-rejected svelte-1ajl9q"> </p>`);
+	var root_7$2 = /* @__PURE__ */ from_html(`<div class="ucai-part-text svelte-1ajl9q"><div></div> <!></div>`);
+	var root_4$7 = /* @__PURE__ */ from_html(`<div class="ucai-parts svelte-1ajl9q"></div>`);
+	var root_10$1 = /* @__PURE__ */ from_html(`<span class="uc-ai-msg-tokens svelte-1ajl9q"><span aria-hidden="true" class="fa fa-dashboard"></span> </span>`);
+	var root_11 = /* @__PURE__ */ from_html(`<span class="uc-ai-copy-feedback svelte-1ajl9q">Copied</span>`);
+	var root_12 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg-feedback svelte-1ajl9q"><!></div>`);
+	var root_2$19 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-msg-assistant svelte-1ajl9q"><!> <div><div class="uc-ai-avatar svelte-1ajl9q" aria-hidden="true"><span></span></div> <div><!></div></div> <div class="uc-ai-msg-meta svelte-1ajl9q"><span class="uc-ai-msg-time"> </span> <!> <button type="button" class="uc-ai-copy-btn svelte-1ajl9q"><span aria-hidden="true"></span> <!></button></div> <!></div>`);
+	var root_14 = /* @__PURE__ */ from_html(`<span> </span>`);
+	var root_15 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Input</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <pre class="svelte-1ajl9q"><code> </code></pre></details>`);
+	var root_16 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-row uc-ai-tool-running svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview uc-ai-tool-pending svelte-1ajl9q">running…</span></div>`);
+	var root_18 = /* @__PURE__ */ from_html(`<pre class="svelte-1ajl9q"><code> </code></pre>`);
+	var root_19 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-text-output svelte-1ajl9q"> </div>`);
+	var root_17 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <!></details>`);
+	var root_13 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-tool-step-wrap svelte-1ajl9q"><div><div class="uc-ai-tool-step-header svelte-1ajl9q"><span aria-hidden="true"><span></span></span> <span class="uc-ai-tool-step-name svelte-1ajl9q"> </span> <!></div> <div class="uc-ai-tool-step-body svelte-1ajl9q"><!> <!></div></div></div>`);
 	var $$css$20 = {
 		hash: "svelte-1ajl9q",
-		code: "\n  /* ======================================================================\n     Layout\n     ----------------------------------------------------------------------\n     The assistant column used to have FOUR different left edges: the meta row\n     (2.6em at 0.7em font-size), the reasoning block (2.6em at 0.78em), the\n     bubble (avatar + gap) and the tool card (3.35em). Because `em` resolves\n     against each element's own font-size, none of those nominally-equal\n     indents produced the same pixel. The gutter is now owned by the COLUMN,\n     which is always at 1em, and the avatar hangs back into it — so every child\n     shares one edge no matter what it scales its text to.\n     ====================================================================== */.uc-ai-msg.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);}.uc-ai-msg-user.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-end;}.uc-ai-msg-assistant.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-start;padding-left:calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-msg-row.svelte-1ajl9q {display:flex;align-items:flex-start;gap:calc(var(--uc-chat-ai-gutter) - var(--uc-chat-ai-avatar-size));\n    /* Pull the avatar out into the gutter the column reserved for it. */margin-left:calc(-1 * var(--uc-chat-ai-gutter));max-width:calc(100% + var(--uc-chat-ai-gutter));}\n\n  /* ======================================================================\n     Avatar\n     ----------------------------------------------------------------------\n     Was a 135deg gradient between --uc-chat-color-31 and --uc-chat-color-41 —\n     a variable this component never defines, so the second stop fell back to\n     the first and the whole gradient painted a flat colour anyway. A drop\n     shadow on a 32px circle is decoration, not hierarchy. Both are gone; the\n     fill is the app's own primary, and the glyph its guaranteed contrast.\n     ====================================================================== */.uc-ai-avatar.svelte-1ajl9q {width:var(--uc-chat-ai-avatar-size);height:var(--uc-chat-ai-avatar-size);border-radius:50%;background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);display:flex;align-items:center;justify-content:center;flex-shrink:0;\n    /* Must stay at 1em: `width: 2em` resolves against the element's OWN\n       font-size, so the old `font-size: 0.85em` quietly made the avatar 27px\n       wide while the column reserved a 32px gutter for it — which is how the\n       bubble ended up 5px left of everything below it. The glyph is scaled\n       instead. */font-size:1em;}.uc-ai-avatar.svelte-1ajl9q > span:where(.svelte-1ajl9q) {font-size:0.85em;line-height:1;}\n\n  /* ======================================================================\n     Bubbles\n     ----------------------------------------------------------------------\n     One radius for both sides. The old asymmetric \"tail\" corner (1em / 0.25em)\n     is the single most dated thing in the component and it made the two\n     speakers look like they came from different design systems.\n     ====================================================================== */.uc-ai-msg-bubble.svelte-1ajl9q {border-radius:var(--uc-chat-radius-lg);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);line-height:1.5;font-size:0.9em;word-break:break-word;}.uc-ai-msg-bubble-user.svelte-1ajl9q {background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);\n    /* Cap the measure so a pasted paragraph does not stretch edge to edge in a\n       wide region. */max-width:min(85%, 40em);}\n\n  /* Fill + hairline, and nothing else. It previously carried a fill AND a\n     border AND a shadow, so every message asked to be read as \"raised\" and the\n     transcript had no depth left to spend on anything that mattered. */.uc-ai-msg-bubble-assistant.svelte-1ajl9q {background-color:var(--uc-chat-surface-background-color);border:1px solid var(--uc-chat-component-border-color);max-width:min(100%, 48em);}\n\n  /* A failed turn is the one message that may shout: tinted fill plus a danger\n     outline, matching the guardrail strip's \"refusal\" treatment. The old\n     3px left rail is dropped — it was the same device the tool card used for\n     something entirely different. */.uc-ai-msg-bubble-error.svelte-1ajl9q {border-color:var(--uc-chat-danger-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 8%,\n      var(--uc-chat-surface-background-color)\n    );}.uc-ai-msg-bubble-assistant p:first-child {margin-top:0;}.uc-ai-msg-bubble-assistant p:last-child {margin-bottom:0;}\n  /* Headings inside an answer were rendering at browser default sizes — an\n     `###` came out larger than the region title. Scale them to the bubble. */\n    .uc-ai-msg-bubble-assistant h1,\n    .uc-ai-msg-bubble-assistant h2,\n    .uc-ai-msg-bubble-assistant h3,\n    .uc-ai-msg-bubble-assistant h4\n   {font-size:1.05em;font-weight:600;line-height:1.35;margin:var(--uc-chat-space-3) 0 var(--uc-chat-space-1);}\n    .uc-ai-msg-bubble-assistant h1:first-child,\n    .uc-ai-msg-bubble-assistant h2:first-child,\n    .uc-ai-msg-bubble-assistant h3:first-child,\n    .uc-ai-msg-bubble-assistant h4:first-child\n   {margin-top:0;}\n  /* An inset payload is expressed by its fill alone — adding a border as well\n     made every code block look like a nested card. */.uc-ai-msg-bubble-assistant pre {background-color:var(--uc-chat-inset-background-color);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-radius:var(--uc-chat-radius-md);overflow-x:auto;font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant code {font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant ul, .uc-ai-msg-bubble-assistant ol {padding-left:1.5em;margin:var(--uc-chat-space-2) 0;}.uc-ai-msg-bubble-assistant blockquote {border-left:2px solid var(--uc-chat-component-border-color);margin:var(--uc-chat-space-2) 0;padding:0.1em 0 0.1em var(--uc-chat-space-3);color:var(--uc-chat-component-text-muted-color);}\n\n  /* ======================================================================\n     Meta row\n     ====================================================================== */.uc-ai-msg-meta.svelte-1ajl9q {display:flex;gap:var(--uc-chat-space-2);margin-top:var(--uc-chat-space-1);\n    /* Aligned by the column, not by a hand-tuned indent that the 0.7em\n       font-size then silently shrank. */margin-left:0;font-size:0.7em;color:var(--uc-chat-component-text-muted-color);\n    /* Weight 200 exists in almost no UI font: it either snapped back to\n       regular or, in a theme with real light weights (Redwood), rendered\n       spindly. */font-weight:400;flex-wrap:wrap;align-items:center;min-height:1.6em;}\n\n  /* Feedback sits on its own line below the meta row, aligned with the bubble\n     column. Full width so the comment box has room to open beneath it. */.uc-ai-msg-feedback.svelte-1ajl9q {align-self:stretch;max-width:min(100%, 48em);margin-top:var(--uc-chat-space-1);font-size:0.75em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-tokens.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-1);}\n\n  /* Copy button: hover/focus-reveal but always in the tab order. */.uc-ai-copy-btn.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);border:none;border-radius:var(--uc-chat-radius-sm);background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0.15em 0.3em;font-size:1em;opacity:0;transition:opacity 0.15s;}.uc-ai-copy-btn.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);color:var(--uc-chat-component-text-title-color);}.uc-ai-msg-assistant.svelte-1ajl9q:hover .uc-ai-copy-btn:where(.svelte-1ajl9q),\n  .uc-ai-copy-btn.svelte-1ajl9q:focus-visible {opacity:1;}\n\n  /* Nothing hovers on a touch screen. */\n  @media (hover: none) {.uc-ai-copy-btn.svelte-1ajl9q {opacity:1;}\n  }.uc-ai-copy-feedback.svelte-1ajl9q {font-size:0.95em;}\n\n  /* ======================================================================\n     Reasoning (collapsible)\n     ====================================================================== */.uc-ai-reasoning.svelte-1ajl9q {margin:0 0 var(--uc-chat-space-1) 0;max-width:min(100%, 48em);font-size:0.78em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-reasoning-summary.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);cursor:pointer;user-select:none;padding:0.2em 0.5em;margin-left:-0.5em;border-radius:var(--uc-chat-radius-sm);list-style:none;font-style:italic;}.uc-ai-reasoning-summary.svelte-1ajl9q::-webkit-details-marker {display:none;}.uc-ai-reasoning-summary.svelte-1ajl9q::before {content:\"\\25B6\";font-size:0.65em;font-style:normal;transition:transform 0.15s;}.uc-ai-reasoning[open].svelte-1ajl9q .uc-ai-reasoning-summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-reasoning-summary.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);}\n\n  /* An inset panel, exactly like an expanded tool payload — both are \"the\n     detail behind the answer\", so they now look like one idea instead of two\n     (a quoted rule here, a filled panel there). */.uc-ai-reasoning-body.svelte-1ajl9q {margin-top:var(--uc-chat-space-1);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);border-radius:var(--uc-chat-radius-md);font-style:italic;white-space:pre-wrap;line-height:1.5;max-height:14em;overflow-y:auto;}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-reasoning-summary.svelte-1ajl9q::before {transition:none;}\n  }\n\n  /* ======================================================================\n     Tool step (combined call + result)\n     ----------------------------------------------------------------------\n     Was: white card, grey header bar, grey payloads, and a 3px coloured left\n     rail. The rail is generic \"AI product\" chrome that meant nothing (its\n     colour repeated what the status word already said), and the header grey\n     was literally the same token as the canvas behind the card. Now the card is\n     one surface divided by hairlines, and status lives in exactly one place:\n     the icon and the word next to it.\n     ====================================================================== */.uc-ai-tool-step-wrap.svelte-1ajl9q {display:flex;justify-content:flex-start;padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1)\n      calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-tool-step.svelte-1ajl9q {width:100%;max-width:min(100%, 48em);\n    /* Deliberately unfilled. A tool call is supporting detail, so it must not\n       carry the same \"raised surface\" as the answer it supports — the two used\n       to be the identical white card and competed for the eye. */background-color:transparent;border:1px solid var(--uc-chat-component-border-color);border-radius:var(--uc-chat-radius-md);overflow:hidden;font-size:0.8em;line-height:1.4;}.uc-ai-tool-step.is-error.svelte-1ajl9q {border-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 45%,\n      var(--uc-chat-component-border-color)\n    );}.uc-ai-tool-step-header.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-bottom:1px solid var(--uc-chat-component-inner-border-color);}\n\n  /* A bare glyph. The circular chip it used to sit in was a third bordered box\n     inside an already bordered box inside a bordered card. */.uc-ai-tool-step-icon.svelte-1ajl9q {display:inline-flex;align-items:center;justify-content:center;color:var(--uc-chat-component-text-muted-color);flex-shrink:0;}.uc-ai-tool-step-icon.svelte-1ajl9q > .fa:where(.svelte-1ajl9q) {font-size:1em;line-height:1;}.uc-ai-tool-step-icon.is-success.svelte-1ajl9q {color:var(--uc-chat-success-color);}.uc-ai-tool-step-icon.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-icon.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-name.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);font-weight:500;color:var(--uc-chat-component-text-title-color);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n\n  /* Plain text, not a pill. The pastel pills (#e8f5e9 / #fce4ec / #e3f2fd) came\n     from no palette at all and stayed pastel in dark mode, where they glowed. */.uc-ai-tool-step-status.svelte-1ajl9q {font-size:0.9em;font-weight:500;color:var(--uc-chat-component-text-muted-color);text-transform:lowercase;flex-shrink:0;}.uc-ai-tool-step-status.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-status.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-body.svelte-1ajl9q {display:flex;flex-direction:column;}.uc-ai-tool-row.svelte-1ajl9q {border-top:1px solid var(--uc-chat-component-inner-border-color);}.uc-ai-tool-row.svelte-1ajl9q:first-child {border-top:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q),\n  .uc-ai-tool-running.svelte-1ajl9q {display:flex;align-items:baseline;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);cursor:pointer;list-style:none;user-select:none;}.uc-ai-tool-running.svelte-1ajl9q {cursor:default;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::-webkit-details-marker {display:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {content:\"\\25B6\";font-size:0.65em;color:var(--uc-chat-component-text-muted-color);transition:transform 0.15s;flex-shrink:0;}.uc-ai-tool-row[open].svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q):hover {background-color:var(--uc-chat-hover-background-color);}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transition:none;}\n  }.uc-ai-tool-label.svelte-1ajl9q {font-weight:600;color:var(--uc-chat-component-text-muted-color);text-transform:uppercase;font-size:0.8em;letter-spacing:0.06em;flex-shrink:0;min-width:4.75em;}.uc-ai-tool-preview.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);color:var(--uc-chat-component-text-muted-color);font-size:0.95em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}.uc-ai-tool-pending.svelte-1ajl9q {font-style:italic;}\n\n  /* Full-bleed inset panels rather than blocks indented under the label: the\n     fill already says \"this is the expanded payload\", so the indent was doing\n     the same job a second time and left a ragged left edge. */.uc-ai-tool-row.svelte-1ajl9q pre:where(.svelte-1ajl9q) {margin:0;padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);overflow-x:auto;font-family:var(--uc-chat-font-mono);font-size:0.95em;line-height:1.45;}.uc-ai-tool-text-output.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);white-space:pre-wrap;line-height:1.45;font-size:0.95em;}"
+		code: "\n  /* ======================================================================\n     Layout\n     ----------------------------------------------------------------------\n     The assistant column used to have FOUR different left edges: the meta row\n     (2.6em at 0.7em font-size), the reasoning block (2.6em at 0.78em), the\n     bubble (avatar + gap) and the tool card (3.35em). Because `em` resolves\n     against each element's own font-size, none of those nominally-equal\n     indents produced the same pixel. The gutter is now owned by the COLUMN,\n     which is always at 1em, and the avatar hangs back into it — so every child\n     shares one edge no matter what it scales its text to.\n     ====================================================================== */.uc-ai-msg.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);}.uc-ai-msg-user.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-end;}.uc-ai-msg-assistant.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-start;padding-left:calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-msg-row.svelte-1ajl9q {display:flex;align-items:flex-start;gap:calc(var(--uc-chat-ai-gutter) - var(--uc-chat-ai-avatar-size));\n    /* Pull the avatar out into the gutter the column reserved for it. */margin-left:calc(-1 * var(--uc-chat-ai-gutter));max-width:calc(100% + var(--uc-chat-ai-gutter));}\n\n  /* ======================================================================\n     Avatar\n     ----------------------------------------------------------------------\n     Was a 135deg gradient between --uc-chat-color-31 and --uc-chat-color-41 —\n     a variable this component never defines, so the second stop fell back to\n     the first and the whole gradient painted a flat colour anyway. A drop\n     shadow on a 32px circle is decoration, not hierarchy. Both are gone; the\n     fill is the app's own primary, and the glyph its guaranteed contrast.\n     ====================================================================== */.uc-ai-avatar.svelte-1ajl9q {width:var(--uc-chat-ai-avatar-size);height:var(--uc-chat-ai-avatar-size);border-radius:50%;background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);display:flex;align-items:center;justify-content:center;flex-shrink:0;\n    /* Must stay at 1em: `width: 2em` resolves against the element's OWN\n       font-size, so the old `font-size: 0.85em` quietly made the avatar 27px\n       wide while the column reserved a 32px gutter for it — which is how the\n       bubble ended up 5px left of everything below it. The glyph is scaled\n       instead. */font-size:1em;}.uc-ai-avatar.svelte-1ajl9q > span:where(.svelte-1ajl9q) {font-size:0.85em;line-height:1;}\n\n  /* ======================================================================\n     Bubbles\n     ----------------------------------------------------------------------\n     One radius for both sides. The old asymmetric \"tail\" corner (1em / 0.25em)\n     is the single most dated thing in the component and it made the two\n     speakers look like they came from different design systems.\n     ====================================================================== */.uc-ai-msg-bubble.svelte-1ajl9q {border-radius:var(--uc-chat-radius-lg);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);line-height:1.5;font-size:0.9em;word-break:break-word;}\n\n  /* A bubble that holds a widget fills the column: a chart or table sizes\n     itself from its container, and a shrink-to-fit bubble has none. */.uc-ai-msg-row-wide.svelte-1ajl9q {width:calc(100% + var(--uc-chat-ai-gutter));}.uc-ai-msg-bubble-wide.svelte-1ajl9q {flex:1 1 auto;min-width:0;}\n\n  /* Text and widgets in the order the server cut them. Stat cards are compact\n     slots, so a run of them wraps side by side; everything else takes the row. */.ucai-parts.svelte-1ajl9q {display:flex;flex-wrap:wrap;align-items:stretch;gap:var(--uc-chat-space-2);min-width:0;}.ucai-part-text.svelte-1ajl9q {flex:1 1 100%;min-width:0;}.ucai-part-rejected.svelte-1ajl9q {margin:var(--uc-chat-space-1) 0 0;font-size:0.8em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-bubble-user.svelte-1ajl9q {background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);\n    /* Cap the measure so a pasted paragraph does not stretch edge to edge in a\n       wide region. */max-width:min(85%, 40em);}\n\n  /* Fill + hairline, and nothing else. It previously carried a fill AND a\n     border AND a shadow, so every message asked to be read as \"raised\" and the\n     transcript had no depth left to spend on anything that mattered. */.uc-ai-msg-bubble-assistant.svelte-1ajl9q {background-color:var(--uc-chat-surface-background-color);border:1px solid var(--uc-chat-component-border-color);max-width:min(100%, 48em);}\n\n  /* A failed turn is the one message that may shout: tinted fill plus a danger\n     outline, matching the guardrail strip's \"refusal\" treatment. The old\n     3px left rail is dropped — it was the same device the tool card used for\n     something entirely different. */.uc-ai-msg-bubble-error.svelte-1ajl9q {border-color:var(--uc-chat-danger-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 8%,\n      var(--uc-chat-surface-background-color)\n    );}.uc-ai-msg-bubble-assistant p:first-child {margin-top:0;}.uc-ai-msg-bubble-assistant p:last-child {margin-bottom:0;}\n  /* Headings inside an answer were rendering at browser default sizes — an\n     `###` came out larger than the region title. Scale them to the bubble. */\n    .uc-ai-msg-bubble-assistant h1,\n    .uc-ai-msg-bubble-assistant h2,\n    .uc-ai-msg-bubble-assistant h3,\n    .uc-ai-msg-bubble-assistant h4\n   {font-size:1.05em;font-weight:600;line-height:1.35;margin:var(--uc-chat-space-3) 0 var(--uc-chat-space-1);}\n    .uc-ai-msg-bubble-assistant h1:first-child,\n    .uc-ai-msg-bubble-assistant h2:first-child,\n    .uc-ai-msg-bubble-assistant h3:first-child,\n    .uc-ai-msg-bubble-assistant h4:first-child\n   {margin-top:0;}\n  /* An inset payload is expressed by its fill alone — adding a border as well\n     made every code block look like a nested card. */.uc-ai-msg-bubble-assistant pre {background-color:var(--uc-chat-inset-background-color);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-radius:var(--uc-chat-radius-md);overflow-x:auto;font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant code {font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant ul, .uc-ai-msg-bubble-assistant ol {padding-left:1.5em;margin:var(--uc-chat-space-2) 0;}.uc-ai-msg-bubble-assistant blockquote {border-left:2px solid var(--uc-chat-component-border-color);margin:var(--uc-chat-space-2) 0;padding:0.1em 0 0.1em var(--uc-chat-space-3);color:var(--uc-chat-component-text-muted-color);}\n\n  /* ======================================================================\n     Meta row\n     ====================================================================== */.uc-ai-msg-meta.svelte-1ajl9q {display:flex;gap:var(--uc-chat-space-2);margin-top:var(--uc-chat-space-1);\n    /* Aligned by the column, not by a hand-tuned indent that the 0.7em\n       font-size then silently shrank. */margin-left:0;font-size:0.7em;color:var(--uc-chat-component-text-muted-color);\n    /* Weight 200 exists in almost no UI font: it either snapped back to\n       regular or, in a theme with real light weights (Redwood), rendered\n       spindly. */font-weight:400;flex-wrap:wrap;align-items:center;min-height:1.6em;}\n\n  /* Feedback sits on its own line below the meta row, aligned with the bubble\n     column. Full width so the comment box has room to open beneath it. */.uc-ai-msg-feedback.svelte-1ajl9q {align-self:stretch;max-width:min(100%, 48em);margin-top:var(--uc-chat-space-1);font-size:0.75em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-tokens.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-1);}\n\n  /* Copy button: hover/focus-reveal but always in the tab order. */.uc-ai-copy-btn.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);border:none;border-radius:var(--uc-chat-radius-sm);background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0.15em 0.3em;font-size:1em;opacity:0;transition:opacity 0.15s;}.uc-ai-copy-btn.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);color:var(--uc-chat-component-text-title-color);}.uc-ai-msg-assistant.svelte-1ajl9q:hover .uc-ai-copy-btn:where(.svelte-1ajl9q),\n  .uc-ai-copy-btn.svelte-1ajl9q:focus-visible {opacity:1;}\n\n  /* Nothing hovers on a touch screen. */\n  @media (hover: none) {.uc-ai-copy-btn.svelte-1ajl9q {opacity:1;}\n  }.uc-ai-copy-feedback.svelte-1ajl9q {font-size:0.95em;}\n\n  /* ======================================================================\n     Reasoning (collapsible)\n     ====================================================================== */.uc-ai-reasoning.svelte-1ajl9q {margin:0 0 var(--uc-chat-space-1) 0;max-width:min(100%, 48em);font-size:0.78em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-reasoning-summary.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);cursor:pointer;user-select:none;padding:0.2em 0.5em;margin-left:-0.5em;border-radius:var(--uc-chat-radius-sm);list-style:none;font-style:italic;}.uc-ai-reasoning-summary.svelte-1ajl9q::-webkit-details-marker {display:none;}.uc-ai-reasoning-summary.svelte-1ajl9q::before {content:\"\\25B6\";font-size:0.65em;font-style:normal;transition:transform 0.15s;}.uc-ai-reasoning[open].svelte-1ajl9q .uc-ai-reasoning-summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-reasoning-summary.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);}\n\n  /* An inset panel, exactly like an expanded tool payload — both are \"the\n     detail behind the answer\", so they now look like one idea instead of two\n     (a quoted rule here, a filled panel there). */.uc-ai-reasoning-body.svelte-1ajl9q {margin-top:var(--uc-chat-space-1);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);border-radius:var(--uc-chat-radius-md);font-style:italic;white-space:pre-wrap;line-height:1.5;max-height:14em;overflow-y:auto;}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-reasoning-summary.svelte-1ajl9q::before {transition:none;}\n  }\n\n  /* ======================================================================\n     Tool step (combined call + result)\n     ----------------------------------------------------------------------\n     Was: white card, grey header bar, grey payloads, and a 3px coloured left\n     rail. The rail is generic \"AI product\" chrome that meant nothing (its\n     colour repeated what the status word already said), and the header grey\n     was literally the same token as the canvas behind the card. Now the card is\n     one surface divided by hairlines, and status lives in exactly one place:\n     the icon and the word next to it.\n     ====================================================================== */.uc-ai-tool-step-wrap.svelte-1ajl9q {display:flex;justify-content:flex-start;padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1)\n      calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-tool-step.svelte-1ajl9q {width:100%;max-width:min(100%, 48em);\n    /* Deliberately unfilled. A tool call is supporting detail, so it must not\n       carry the same \"raised surface\" as the answer it supports — the two used\n       to be the identical white card and competed for the eye. */background-color:transparent;border:1px solid var(--uc-chat-component-border-color);border-radius:var(--uc-chat-radius-md);overflow:hidden;font-size:0.8em;line-height:1.4;}.uc-ai-tool-step.is-error.svelte-1ajl9q {border-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 45%,\n      var(--uc-chat-component-border-color)\n    );}.uc-ai-tool-step-header.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-bottom:1px solid var(--uc-chat-component-inner-border-color);}\n\n  /* A bare glyph. The circular chip it used to sit in was a third bordered box\n     inside an already bordered box inside a bordered card. */.uc-ai-tool-step-icon.svelte-1ajl9q {display:inline-flex;align-items:center;justify-content:center;color:var(--uc-chat-component-text-muted-color);flex-shrink:0;}.uc-ai-tool-step-icon.svelte-1ajl9q > .fa:where(.svelte-1ajl9q) {font-size:1em;line-height:1;}.uc-ai-tool-step-icon.is-success.svelte-1ajl9q {color:var(--uc-chat-success-color);}.uc-ai-tool-step-icon.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-icon.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-name.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);font-weight:500;color:var(--uc-chat-component-text-title-color);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n\n  /* Plain text, not a pill. The pastel pills (#e8f5e9 / #fce4ec / #e3f2fd) came\n     from no palette at all and stayed pastel in dark mode, where they glowed. */.uc-ai-tool-step-status.svelte-1ajl9q {font-size:0.9em;font-weight:500;color:var(--uc-chat-component-text-muted-color);text-transform:lowercase;flex-shrink:0;}.uc-ai-tool-step-status.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-status.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-body.svelte-1ajl9q {display:flex;flex-direction:column;}.uc-ai-tool-row.svelte-1ajl9q {border-top:1px solid var(--uc-chat-component-inner-border-color);}.uc-ai-tool-row.svelte-1ajl9q:first-child {border-top:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q),\n  .uc-ai-tool-running.svelte-1ajl9q {display:flex;align-items:baseline;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);cursor:pointer;list-style:none;user-select:none;}.uc-ai-tool-running.svelte-1ajl9q {cursor:default;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::-webkit-details-marker {display:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {content:\"\\25B6\";font-size:0.65em;color:var(--uc-chat-component-text-muted-color);transition:transform 0.15s;flex-shrink:0;}.uc-ai-tool-row[open].svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q):hover {background-color:var(--uc-chat-hover-background-color);}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transition:none;}\n  }.uc-ai-tool-label.svelte-1ajl9q {font-weight:600;color:var(--uc-chat-component-text-muted-color);text-transform:uppercase;font-size:0.8em;letter-spacing:0.06em;flex-shrink:0;min-width:4.75em;}.uc-ai-tool-preview.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);color:var(--uc-chat-component-text-muted-color);font-size:0.95em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}.uc-ai-tool-pending.svelte-1ajl9q {font-style:italic;}\n\n  /* Full-bleed inset panels rather than blocks indented under the label: the\n     fill already says \"this is the expanded payload\", so the indent was doing\n     the same job a second time and left a ragged left edge. */.uc-ai-tool-row.svelte-1ajl9q pre:where(.svelte-1ajl9q) {margin:0;padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);overflow-x:auto;font-family:var(--uc-chat-font-mono);font-size:0.95em;line-height:1.45;}.uc-ai-tool-text-output.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);white-space:pre-wrap;line-height:1.45;font-size:0.95em;}"
 	};
 	function AiMessageBubble($$anchor, $$props) {
 		push($$props, true);
 		append_styles$1($$anchor, $$css$20);
 		let message = prop($$props, "message", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), avatarIcon = prop($$props, "avatarIcon", 7, "fa fa-robot"), feedbackEnabled = prop($$props, "feedbackEnabled", 7, false), feedback = prop($$props, "feedback", 7, null), onFeedback = prop($$props, "onFeedback", 7, void 0);
+		const markdownOptions = getContext(MARKDOWN_OPTIONS_KEY);
 		let formattedTime = /* @__PURE__ */ user_derived(() => formatTimeString(message().messageDate));
+		let parts = /* @__PURE__ */ user_derived(() => !message().isError && Array.isArray(message().parts) && message().parts.length ? message().parts : null);
+		let hasWidget = /* @__PURE__ */ user_derived(() => get(parts)?.some((p) => p?.kind === "widget") ?? false);
 		let copied = /* @__PURE__ */ state(false);
 		let copyTimer = null;
 		async function copyMessage() {
@@ -10411,7 +11893,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			});
 			append($$anchor, div);
 		};
-		var consequent_5 = ($$anchor) => {
+		var consequent_9 = ($$anchor) => {
 			var div_3 = root_2$19();
 			var node_1 = child(div_3);
 			var consequent_1 = ($$anchor) => {
@@ -10427,45 +11909,94 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				if (showReasoning() && message().reasoningContent) $$render(consequent_1);
 			});
 			var div_5 = sibling(node_1, 2);
+			let classes;
 			var div_6 = child(div_5);
 			var span_2 = child(div_6);
 			reset(div_6);
 			var div_7 = sibling(div_6, 2);
-			let classes;
-			html$2(div_7, () => renderMarkdown(message().content), true);
-			reset(div_7);
-			reset(div_5);
-			var div_8 = sibling(div_5, 2);
-			var span_3 = child(div_8);
-			var text_3 = child(span_3, true);
-			reset(span_3);
-			var node_2 = sibling(span_3, 2);
-			var consequent_2 = ($$anchor) => {
-				var span_4 = root_4$7();
-				var text_4 = sibling(child(span_4));
-				reset(span_4);
-				template_effect(() => set_text(text_4, ` ${message().inputTokens ?? 0 ?? ""} in / ${message().outputTokens ?? 0 ?? ""} out`));
-				append($$anchor, span_4);
+			let classes_1;
+			var node_2 = child(div_7);
+			var consequent_5 = ($$anchor) => {
+				var div_8 = root_4$7();
+				each(div_8, 21, () => get(parts), index, ($$anchor, part) => {
+					var fragment_1 = comment();
+					var node_3 = first_child(fragment_1);
+					var consequent_2 = ($$anchor) => {
+						AiWidget($$anchor, { get part() {
+							return get(part);
+						} });
+					};
+					var consequent_4 = ($$anchor) => {
+						var div_9 = root_7$2();
+						var div_10 = child(div_9);
+						html$2(div_10, () => renderMarkdown(get(part).text, markdownOptions), true);
+						reset(div_10);
+						var node_4 = sibling(div_10, 2);
+						var consequent_3 = ($$anchor) => {
+							var p_1 = root_8$1();
+							var text_3 = child(p_1);
+							reset(p_1);
+							template_effect(() => set_text(text_3, `Widget not shown: ${get(part).rejected ?? ""}`));
+							append($$anchor, p_1);
+						};
+						if_block(node_4, ($$render) => {
+							if (get(part).rejected) $$render(consequent_3);
+						});
+						reset(div_9);
+						append($$anchor, div_9);
+					};
+					var d = /* @__PURE__ */ user_derived(() => get(part)?.kind === "text" && get(part).text?.trim());
+					if_block(node_3, ($$render) => {
+						if (get(part)?.kind === "widget") $$render(consequent_2);
+						else if (get(d)) $$render(consequent_4, 1);
+					});
+					append($$anchor, fragment_1);
+				});
+				reset(div_8);
+				append($$anchor, div_8);
+			};
+			var alternate = ($$anchor) => {
+				var fragment_3 = comment();
+				html$2(first_child(fragment_3), () => renderMarkdown(message().content, markdownOptions));
+				append($$anchor, fragment_3);
 			};
 			if_block(node_2, ($$render) => {
-				if (showMetadata() && (message().inputTokens || message().outputTokens)) $$render(consequent_2);
+				if (get(parts)) $$render(consequent_5);
+				else $$render(alternate, -1);
 			});
-			var button = sibling(node_2, 2);
-			var span_5 = child(button);
-			let classes_1;
-			var node_3 = sibling(span_5, 2);
-			var consequent_3 = ($$anchor) => {
-				append($$anchor, root_5$6());
+			reset(div_7);
+			reset(div_5);
+			var div_11 = sibling(div_5, 2);
+			var span_3 = child(div_11);
+			var text_4 = child(span_3, true);
+			reset(span_3);
+			var node_6 = sibling(span_3, 2);
+			var consequent_6 = ($$anchor) => {
+				var span_4 = root_10$1();
+				var text_5 = sibling(child(span_4));
+				reset(span_4);
+				template_effect(() => set_text(text_5, ` ${message().inputTokens ?? 0 ?? ""} in / ${message().outputTokens ?? 0 ?? ""} out`));
+				append($$anchor, span_4);
 			};
-			if_block(node_3, ($$render) => {
-				if (get(copied)) $$render(consequent_3);
+			if_block(node_6, ($$render) => {
+				if (showMetadata() && (message().inputTokens || message().outputTokens)) $$render(consequent_6);
+			});
+			var button = sibling(node_6, 2);
+			var span_5 = child(button);
+			let classes_2;
+			var node_7 = sibling(span_5, 2);
+			var consequent_7 = ($$anchor) => {
+				append($$anchor, root_11());
+			};
+			if_block(node_7, ($$render) => {
+				if (get(copied)) $$render(consequent_7);
 			});
 			reset(button);
-			reset(div_8);
-			var node_4 = sibling(div_8, 2);
-			var consequent_4 = ($$anchor) => {
-				var div_9 = root_6$4();
-				AiFeedbackControl(child(div_9), {
+			reset(div_11);
+			var node_8 = sibling(div_11, 2);
+			var consequent_8 = ($$anchor) => {
+				var div_12 = root_12();
+				AiFeedbackControl(child(div_12), {
 					get feedback() {
 						return feedback();
 					},
@@ -10473,21 +12004,25 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 						return onFeedback();
 					}
 				});
-				reset(div_9);
-				append($$anchor, div_9);
+				reset(div_12);
+				append($$anchor, div_12);
 			};
-			if_block(node_4, ($$render) => {
-				if (feedbackEnabled() && onFeedback()) $$render(consequent_4);
+			if_block(node_8, ($$render) => {
+				if (feedbackEnabled() && onFeedback()) $$render(consequent_8);
 			});
 			reset(div_3);
 			template_effect(() => {
+				classes = set_class(div_5, 1, "uc-ai-msg-row svelte-1ajl9q", null, classes, { "uc-ai-msg-row-wide": get(hasWidget) });
 				set_class(span_2, 1, clsx(avatarIcon()), "svelte-1ajl9q");
-				classes = set_class(div_7, 1, "uc-ai-msg-bubble uc-ai-msg-bubble-assistant svelte-1ajl9q", null, classes, { "uc-ai-msg-bubble-error": message().isError });
+				classes_1 = set_class(div_7, 1, "uc-ai-msg-bubble uc-ai-msg-bubble-assistant svelte-1ajl9q", null, classes_1, {
+					"uc-ai-msg-bubble-error": message().isError,
+					"uc-ai-msg-bubble-wide": get(hasWidget)
+				});
 				set_attribute(div_7, "role", message().isError ? "alert" : void 0);
-				set_text(text_3, get(formattedTime));
+				set_text(text_4, get(formattedTime));
 				set_attribute(button, "title", get(copied) ? "Copied" : "Copy message");
 				set_attribute(button, "aria-label", get(copied) ? "Copied" : "Copy message");
-				classes_1 = set_class(span_5, 1, "fa", null, classes_1, {
+				classes_2 = set_class(span_5, 1, "fa", null, classes_2, {
 					"fa-copy": !get(copied),
 					"fa-check": get(copied)
 				});
@@ -10495,130 +12030,130 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			delegated("click", button, copyMessage);
 			append($$anchor, div_3);
 		};
-		var consequent_11 = ($$anchor) => {
-			var div_10 = root_7$2();
-			var div_11 = child(div_10);
-			let classes_2;
-			var div_12 = child(div_11);
-			var span_7 = child(div_12);
+		var consequent_15 = ($$anchor) => {
+			var div_13 = root_13();
+			var div_14 = child(div_13);
 			let classes_3;
-			var span_8 = child(span_7);
+			var div_15 = child(div_14);
+			var span_7 = child(div_15);
 			let classes_4;
+			var span_8 = child(span_7);
+			let classes_5;
 			reset(span_7);
 			var span_9 = sibling(span_7, 2);
-			var text_5 = child(span_9, true);
+			var text_6 = child(span_9, true);
 			reset(span_9);
-			var node_6 = sibling(span_9, 2);
-			var consequent_6 = ($$anchor) => {
-				var span_10 = root_8$1();
-				let classes_5;
-				var text_6 = child(span_10, true);
+			var node_10 = sibling(span_9, 2);
+			var consequent_10 = ($$anchor) => {
+				var span_10 = root_14();
+				let classes_6;
+				var text_7 = child(span_10, true);
 				reset(span_10);
 				template_effect(() => {
-					classes_5 = set_class(span_10, 1, "uc-ai-tool-step-status svelte-1ajl9q", null, classes_5, {
+					classes_6 = set_class(span_10, 1, "uc-ai-tool-step-status svelte-1ajl9q", null, classes_6, {
 						"is-success": message().toolStatus === "success",
 						"is-error": message().toolStatus === "error",
 						"is-running": message().toolStatus === "running"
 					});
-					set_text(text_6, message().toolStatus);
+					set_text(text_7, message().toolStatus);
 				});
 				append($$anchor, span_10);
 			};
-			if_block(node_6, ($$render) => {
-				if (message().toolStatus) $$render(consequent_6);
+			if_block(node_10, ($$render) => {
+				if (message().toolStatus) $$render(consequent_10);
 			});
-			reset(div_12);
-			var div_13 = sibling(div_12, 2);
-			var node_7 = child(div_13);
-			var consequent_7 = ($$anchor) => {
-				var details_1 = root_9();
+			reset(div_15);
+			var div_16 = sibling(div_15, 2);
+			var node_11 = child(div_16);
+			var consequent_11 = ($$anchor) => {
+				var details_1 = root_15();
 				var summary = child(details_1);
 				var span_11 = sibling(child(summary), 2);
-				var text_7 = child(span_11, true);
+				var text_8 = child(span_11, true);
 				reset(span_11);
 				reset(summary);
 				var pre = sibling(summary, 2);
 				var code = child(pre);
-				var text_8 = child(code, true);
+				var text_9 = child(code, true);
 				reset(code);
 				reset(pre);
 				reset(details_1);
 				template_effect(($0, $1) => {
-					set_text(text_7, $0);
-					set_text(text_8, $1);
+					set_text(text_8, $0);
+					set_text(text_9, $1);
 				}, [() => previewText(message().toolInput), () => formatJson(message().toolInput)]);
 				append($$anchor, details_1);
 			};
-			if_block(node_7, ($$render) => {
-				if (message().toolInput) $$render(consequent_7);
+			if_block(node_11, ($$render) => {
+				if (message().toolInput) $$render(consequent_11);
 			});
-			var node_8 = sibling(node_7, 2);
-			var consequent_8 = ($$anchor) => {
-				append($$anchor, root_10$1());
+			var node_12 = sibling(node_11, 2);
+			var consequent_12 = ($$anchor) => {
+				append($$anchor, root_16());
 			};
-			var consequent_10 = ($$anchor) => {
-				var details_2 = root_11();
+			var consequent_14 = ($$anchor) => {
+				var details_2 = root_17();
 				var summary_1 = child(details_2);
 				var span_12 = sibling(child(summary_1), 2);
-				var text_9 = child(span_12, true);
+				var text_10 = child(span_12, true);
 				reset(span_12);
 				reset(summary_1);
-				var node_9 = sibling(summary_1, 2);
-				var consequent_9 = ($$anchor) => {
-					var pre_1 = root_12();
+				var node_13 = sibling(summary_1, 2);
+				var consequent_13 = ($$anchor) => {
+					var pre_1 = root_18();
 					var code_1 = child(pre_1);
-					var text_10 = child(code_1, true);
+					var text_11 = child(code_1, true);
 					reset(code_1);
 					reset(pre_1);
-					template_effect(($0) => set_text(text_10, $0), [() => formatJson(message().toolOutput)]);
+					template_effect(($0) => set_text(text_11, $0), [() => formatJson(message().toolOutput)]);
 					append($$anchor, pre_1);
 				};
-				var d = /* @__PURE__ */ user_derived(() => isJson(message().toolOutput));
-				var alternate = ($$anchor) => {
-					var div_15 = root_13();
-					var text_11 = child(div_15, true);
-					reset(div_15);
-					template_effect(() => set_text(text_11, message().toolOutput));
-					append($$anchor, div_15);
+				var d_1 = /* @__PURE__ */ user_derived(() => isJson(message().toolOutput));
+				var alternate_1 = ($$anchor) => {
+					var div_18 = root_19();
+					var text_12 = child(div_18, true);
+					reset(div_18);
+					template_effect(() => set_text(text_12, message().toolOutput));
+					append($$anchor, div_18);
 				};
-				if_block(node_9, ($$render) => {
-					if (get(d)) $$render(consequent_9);
-					else $$render(alternate, -1);
+				if_block(node_13, ($$render) => {
+					if (get(d_1)) $$render(consequent_13);
+					else $$render(alternate_1, -1);
 				});
 				reset(details_2);
-				template_effect(($0) => set_text(text_9, $0), [() => previewText(message().toolOutput)]);
+				template_effect(($0) => set_text(text_10, $0), [() => previewText(message().toolOutput)]);
 				append($$anchor, details_2);
 			};
-			if_block(node_8, ($$render) => {
-				if (message().toolStatus === "running") $$render(consequent_8);
-				else if (message().toolOutput) $$render(consequent_10, 1);
+			if_block(node_12, ($$render) => {
+				if (message().toolStatus === "running") $$render(consequent_12);
+				else if (message().toolOutput) $$render(consequent_14, 1);
 			});
+			reset(div_16);
+			reset(div_14);
 			reset(div_13);
-			reset(div_11);
-			reset(div_10);
 			template_effect(() => {
-				classes_2 = set_class(div_11, 1, "uc-ai-tool-step svelte-1ajl9q", null, classes_2, {
+				classes_3 = set_class(div_14, 1, "uc-ai-tool-step svelte-1ajl9q", null, classes_3, {
 					"is-running": message().toolStatus === "running",
 					"is-error": message().toolStatus === "error"
 				});
-				classes_3 = set_class(span_7, 1, "uc-ai-tool-step-icon svelte-1ajl9q", null, classes_3, {
+				classes_4 = set_class(span_7, 1, "uc-ai-tool-step-icon svelte-1ajl9q", null, classes_4, {
 					"is-success": message().toolStatus === "success",
 					"is-error": message().toolStatus === "error",
 					"is-running": message().toolStatus === "running"
 				});
-				classes_4 = set_class(span_8, 1, "fa svelte-1ajl9q", null, classes_4, {
+				classes_5 = set_class(span_8, 1, "fa svelte-1ajl9q", null, classes_5, {
 					"fa-wrench": message().toolStatus !== "running",
 					"fa-spinner": message().toolStatus === "running",
 					"fa-anim-spin": message().toolStatus === "running"
 				});
-				set_text(text_5, message().toolName ?? "tool");
+				set_text(text_6, message().toolName ?? "tool");
 			});
-			append($$anchor, div_10);
+			append($$anchor, div_13);
 		};
 		if_block(node, ($$render) => {
 			if (message().role === "user") $$render(consequent);
-			else if (message().role === "assistant") $$render(consequent_5, 1);
-			else if (showTools() && message().role === "tool_step") $$render(consequent_11, 2);
+			else if (message().role === "assistant") $$render(consequent_9, 1);
+			else if (showTools() && message().role === "tool_step") $$render(consequent_15, 2);
 		});
 		append($$anchor, fragment);
 		return pop($$exports);
@@ -11045,7 +12580,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	function AiMessageList($$anchor, $$props) {
 		push($$props, true);
 		append_styles$1($$anchor, $$css$18);
-		let regionId = prop($$props, "regionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), avatarIcon = prop($$props, "avatarIcon", 7, "fa fa-robot"), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, AI_ANIM_DOTS), thinkingDetail = prop($$props, "thinkingDetail", 7, AI_DETAIL_TOOLS), onGuardrail = prop($$props, "onGuardrail", 7, void 0), collectFeedback = prop($$props, "collectFeedback", 7, false), onFeedback = prop($$props, "onFeedback", 7, void 0);
+		let regionId = prop($$props, "regionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), avatarIcon = prop($$props, "avatarIcon", 7, "fa fa-robot"), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, AI_ANIM_DOTS), thinkingDetail = prop($$props, "thinkingDetail", 7, AI_DETAIL_TOOLS), onGuardrail = prop($$props, "onGuardrail", 7, void 0), onTurnInProgress = prop($$props, "onTurnInProgress", 7, void 0), collectFeedback = prop($$props, "collectFeedback", 7, false), onFeedback = prop($$props, "onFeedback", 7, void 0);
 		let welcomeText = /* @__PURE__ */ user_derived(() => welcomeMessage()?.trim() || "Ask me anything...");
 		let welcomeDate = (/* @__PURE__ */ new Date()).toISOString();
 		let welcomeItem = /* @__PURE__ */ user_derived(() => ({
@@ -11152,9 +12687,11 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			return null;
 		});
 		const persists = 50;
+		let listGen = 0;
 		async function fetchMessages(older = true) {
 			if (!aiState.sessionId) return;
 			if (older && get(allFetched)) return;
+			let gen = listGen;
 			set(loadError, false);
 			set(loading, true);
 			let lastMessageId = older ? get(items)[0]?.messageId : get(items)[get(items).length - 1]?.messageId;
@@ -11168,15 +12705,18 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					regionId: regionId()
 				});
 			} catch (e) {
+				if (gen !== listGen) return;
 				debugError("AiMessageList fetch failed", e);
 				set(loadError, true);
 				return;
 			} finally {
-				set(loading, false);
+				if (gen === listGen) set(loading, false);
 			}
+			if (gen !== listGen) return;
 			if (res.sessionTitle) aiState.sessionTitle = res.sessionTitle;
-			if (res.feedback) aiState.feedback = res.feedback;
+			if (initialLoad && res.feedback) aiState.feedback = res.feedback;
 			if (initialLoad && res.guardrail) onGuardrail()?.(res.guardrail);
+			if (initialLoad && (res.turn?.status === "pending" || res.turn?.status === "processing")) onTurnInProgress()?.(res.turn);
 			if (!res.messages || res.messages.length === 0) {
 				if (older) set(allFetched, true);
 				return;
@@ -11251,9 +12791,11 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			set(items, get(items).filter((m) => !(m.role === "tool_call" && m.toolStatus === "running")), true);
 		}
 		function adoptNewSession(sessionId) {
+			listGen++;
 			set(items, [], true);
 			set(allFetched, true);
 			set(loadError, false);
+			set(loading, false);
 			_prevSessionId = sessionId;
 		}
 		function getFirstExchange() {
@@ -11299,6 +12841,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			aiState.showWelcome = get(items).length === 0 && !get(loading) && !get(loadError);
 		});
 		async function loadSession() {
+			listGen++;
 			set(items, [], true);
 			set(allFetched, false);
 			await fetchMessages(true);
@@ -11375,6 +12918,13 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			},
 			set onGuardrail($$value = void 0) {
 				onGuardrail($$value);
+				flushSync();
+			},
+			get onTurnInProgress() {
+				return onTurnInProgress();
+			},
+			set onTurnInProgress($$value = void 0) {
+				onTurnInProgress($$value);
 				flushSync();
 			},
 			get collectFeedback() {
@@ -11519,6 +13069,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		thinkingAnimation: {},
 		thinkingDetail: {},
 		onGuardrail: {},
+		onTurnInProgress: {},
 		collectFeedback: {},
 		onFeedback: {}
 	}, [], [
@@ -11955,7 +13506,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	function AiChatPane($$anchor, $$props) {
 		push($$props, true);
 		append_styles$1($$anchor, $$css$15);
-		let regionId = prop($$props, "regionId", 7), agentCode = prop($$props, "agentCode", 7), agentVersion = prop($$props, "agentVersion", 7), sessionId = prop($$props, "sessionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false), hideDialog = prop($$props, "hideDialog", 7);
+		let regionId = prop($$props, "regionId", 7), agentCode = prop($$props, "agentCode", 7), agentVersion = prop($$props, "agentVersion", 7), sessionId = prop($$props, "sessionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false), resourcePolicy = prop($$props, "resourcePolicy", 7, ""), resourceAllowList = prop($$props, "resourceAllowList", 7, ""), hideDialog = prop($$props, "hideDialog", 7);
+		const markdownOptions = {
+			policy: resourcePolicy(),
+			allowList: resourceAllowList()
+		};
+		setContext(MARKDOWN_OPTIONS_KEY, markdownOptions);
 		let aiState = createAiChatState({
 			sessionId: sessionId() || null,
 			agentCode: agentCode(),
@@ -11964,7 +13520,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		let messageList = /* @__PURE__ */ state(void 0);
 		let debugDialog = /* @__PURE__ */ state(void 0);
 		let pollInterval = null;
-		let currentTurnUserMessageId = null;
+		/** @type {{sessionId: string | null, userMessageId: number | null} | null} */
+		let activeTurn = null;
+		let feedbackWrites = 0;
+		let feedbackInFlight = 0;
 		let dismissedGuardrail = null;
 		let liveText = /* @__PURE__ */ state("");
 		let promptList = /* @__PURE__ */ user_derived(() => parseSuggestedPrompts(suggestedPrompts()));
@@ -12031,6 +13590,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				rating,
 				comment: comment || void 0
 			} : null;
+			let write = ++feedbackWrites;
+			feedbackInFlight++;
 			try {
 				let res = await aiSetFeedback({
 					sessionId,
@@ -12039,13 +13600,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					regionId: regionId()
 				});
 				if (aiState.sessionId !== sessionId) return;
+				if (write !== feedbackWrites) return;
 				aiState.feedback = res?.feedbackRating ? {
 					rating: res.feedbackRating,
 					comment: res.feedbackComment
 				} : null;
 			} catch (e) {
 				debugError("Storing the conversation feedback failed", e);
-				if (aiState.sessionId === sessionId) aiState.feedback = previous;
+				if (aiState.sessionId === sessionId && write === feedbackWrites) aiState.feedback = previous;
+			} finally {
+				feedbackInFlight--;
 			}
 		}
 		function stopPolling() {
@@ -12062,9 +13626,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		}
 		function markdownToText(md) {
 			if (!md) return "";
-			let el = document.createElement("div");
-			el.innerHTML = renderMarkdown(md);
-			return el.textContent || "";
+			let el = document.createElement("template");
+			el.innerHTML = renderMarkdown(md, markdownOptions);
+			return el.content.textContent || "";
 		}
 		function applyGuardrail(guardrail, { silent = false } = {}) {
 			if (!guardrail) return;
@@ -12091,33 +13655,52 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			}]);
 			announce(content);
 		}
+		function beginTurn() {
+			let turn = {
+				sessionId: aiState.sessionId,
+				userMessageId: null
+			};
+			activeTurn = turn;
+			aiState.isProcessing = true;
+			return turn;
+		}
 		function endTurn(noticeContent) {
 			stopPolling();
 			aiState.isProcessing = false;
-			currentTurnUserMessageId = null;
+			activeTurn = null;
 			if (noticeContent) appendAssistantNotice(noticeContent);
 		}
-		function startPolling(userMessageId) {
+		function resumeTurn(turnInfo) {
+			if (activeTurn || !turnInfo?.userMessageId) return;
+			let turn = beginTurn();
+			turn.userMessageId = turnInfo.userMessageId;
+			debugInfo("AI turn still running, resuming polling", { userMessageId: turn.userMessageId });
+			startPolling(turn);
+		}
+		function startPolling(turn) {
 			stopPolling();
 			let startTime = Date.now();
 			let consecutiveErrors = 0;
 			pollInterval = setInterval(async () => {
+				if (activeTurn !== turn) return;
 				if (Date.now() - startTime > POLL_TIMEOUT_MS) {
 					endTurn("The AI is taking too long to respond. Please try again.");
 					return;
 				}
+				let feedbackSettled = feedbackInFlight === 0 ? feedbackWrites : -1;
 				try {
 					let res = await aiGetMessages({
-						sessionId: aiState.sessionId,
-						lastMessageId: userMessageId,
+						sessionId: turn.sessionId,
+						lastMessageId: turn.userMessageId,
 						olderOrNewer: "newer",
 						regionId: regionId()
 					});
+					if (activeTurn !== turn) return;
 					consecutiveErrors = 0;
 					let status = res.turn?.status;
 					let messages = res.messages || [];
 					if (res.sessionTitle) aiState.sessionTitle = res.sessionTitle;
-					if (res.feedback) aiState.feedback = res.feedback;
+					if (res.feedback && feedbackSettled === feedbackWrites && feedbackInFlight === 0) aiState.feedback = res.feedback;
 					applyGuardrail(res.guardrail);
 					if (status === "error") {
 						let grKind = res.turn?.guardrail;
@@ -12155,6 +13738,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 						if (messages.some((m) => m.role === "assistant")) endTurn();
 					}
 				} catch (e) {
+					if (activeTurn !== turn) return;
 					consecutiveErrors++;
 					debugError(`Polling failed (${consecutiveErrors}/${MAX_POLL_ERRORS})`, e);
 					if (consecutiveErrors >= MAX_POLL_ERRORS) endTurn("Lost connection while waiting for the AI response. Please try again.");
@@ -12164,24 +13748,29 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		onDestroy(() => {
 			stopPolling();
 		});
-		async function ensureSession() {
+		async function ensureSession(turn) {
 			if (aiState.sessionId) return;
 			let res = await aiNewSession({
 				agentCode: aiState.agentCode,
 				agentVersion: aiState.agentVersion,
 				regionId: regionId()
 			});
+			if (activeTurn !== turn) return;
 			get(messageList)?.adoptNewSession(res.sessionId);
 			aiState.sessionId = res.sessionId;
 			debugInfo("AI session created", { sessionId: aiState.sessionId });
 		}
 		async function handleSend(messageText) {
-			if (!messageText.trim() || aiState.isProcessing) return;
+			if (!messageText.trim()) return;
+			if (newChatPending) await newChatPending;
+			if (aiState.isProcessing) return;
 			if (autoTitle()) warmUpTitleModel();
-			aiState.isProcessing = true;
+			let turn = beginTurn();
 			let tempId = `temp-user-${Date.now()}`;
 			try {
-				await ensureSession();
+				await ensureSession(turn);
+				if (activeTurn !== turn) return;
+				turn.sessionId = aiState.sessionId;
 				get(messageList)?.appendMessages([{
 					messageId: tempId,
 					role: "user",
@@ -12189,12 +13778,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					messageDate: (/* @__PURE__ */ new Date()).toISOString()
 				}], { forceScroll: true });
 				let res = await aiSendMessage({
-					sessionId: aiState.sessionId,
+					sessionId: turn.sessionId,
 					messageText,
 					agentCode: aiState.agentCode,
 					agentVersion: aiState.agentVersion,
 					regionId: regionId()
 				});
+				if (activeTurn !== turn) {
+					cancelAbandonedSend(turn, tempId, res);
+					return;
+				}
 				if (res.contextConflict) {
 					aiState.contextConflict = true;
 					announce(AI_CONTEXT_CONFLICT_MESSAGE);
@@ -12204,6 +13797,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				if (res.sessionReset) {
 					get(messageList)?.adoptNewSession(res.sessionId);
 					aiState.sessionId = res.sessionId;
+					turn.sessionId = res.sessionId;
 					aiState.sessionTitle = null;
 					aiState.feedback = null;
 					aiState.contextConflict = false;
@@ -12219,30 +13813,32 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					aiState.contextConflict = false;
 				}
 				applyGuardrail(res.guardrail);
-				if (!aiState.isProcessing) {
-					aiCancel({
-						sessionId: aiState.sessionId,
-						userMessageId: res.userMessageId,
-						regionId: regionId()
-					}).catch((e) => debugError("AI cancel of stopped send failed", e));
-					return;
-				}
-				currentTurnUserMessageId = res.userMessageId;
+				turn.userMessageId = res.userMessageId;
 				debugInfo("AI message submitted, polling for response", { userMessageId: res.userMessageId });
-				startPolling(res.userMessageId);
+				startPolling(turn);
 			} catch (e) {
 				debugError("AI send failed", e);
-				endTurn("Sorry, something went wrong. Please try again.");
+				if (activeTurn === turn) endTurn("Sorry, something went wrong. Please try again.");
 			}
 		}
+		function cancelAbandonedSend(turn, tempId, res) {
+			if (res.contextConflict || res.userMessageId == null) return;
+			let sessionId = res.sessionReset ? res.sessionId : turn.sessionId;
+			if (!res.sessionReset && aiState.sessionId === turn.sessionId) get(messageList)?.confirmMessage(tempId, res.userMessageId);
+			aiCancel({
+				sessionId,
+				userMessageId: res.userMessageId,
+				regionId: regionId()
+			}).catch((e) => debugError("AI cancel of stopped send failed", e));
+		}
 		async function handleStop() {
-			let userMsgId = currentTurnUserMessageId;
+			let turn = activeTurn;
 			endTurn("Response stopped.");
-			if (!userMsgId) return;
+			if (turn?.userMessageId == null) return;
 			try {
 				await aiCancel({
-					sessionId: aiState.sessionId,
-					userMessageId: userMsgId,
+					sessionId: turn.sessionId,
+					userMessageId: turn.userMessageId,
 					regionId: regionId()
 				});
 			} catch (e) {
@@ -12263,7 +13859,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			}
 			if (window.confirm(question)) startNewConversation();
 		}
-		async function startNewConversation() {
+		let newChatPending = null;
+		function startNewConversation() {
+			if (!newChatPending) newChatPending = switchToNewConversation().finally(() => {
+				newChatPending = null;
+			});
+			return newChatPending;
+		}
+		async function switchToNewConversation() {
 			let res;
 			try {
 				res = await aiNewSession({
@@ -12276,14 +13879,13 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				appendAssistantNotice("Could not start a new conversation. Please try again.");
 				return;
 			}
-			if (aiState.isProcessing && currentTurnUserMessageId) aiCancel({
-				sessionId: aiState.sessionId,
-				userMessageId: currentTurnUserMessageId,
+			let turn = activeTurn;
+			if (turn?.userMessageId != null) aiCancel({
+				sessionId: turn.sessionId,
+				userMessageId: turn.userMessageId,
 				regionId: regionId()
 			}).catch((e) => debugError("AI cancel on new conversation failed", e));
-			stopPolling();
-			aiState.isProcessing = false;
-			currentTurnUserMessageId = null;
+			endTurn();
 			aiState.sessionTitle = null;
 			aiState.feedback = null;
 			aiState.contextConflict = false;
@@ -12411,6 +14013,20 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				collectFeedback($$value);
 				flushSync();
 			},
+			get resourcePolicy() {
+				return resourcePolicy();
+			},
+			set resourcePolicy($$value = "") {
+				resourcePolicy($$value);
+				flushSync();
+			},
+			get resourceAllowList() {
+				return resourceAllowList();
+			},
+			set resourceAllowList($$value = "") {
+				resourceAllowList($$value);
+				flushSync();
+			},
 			get hideDialog() {
 				return hideDialog();
 			},
@@ -12480,6 +14096,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				return get(detailLevel);
 			},
 			onGuardrail: applyGuardrail,
+			onTurnInProgress: resumeTurn,
 			get collectFeedback() {
 				return collectFeedback();
 			},
@@ -12591,6 +14208,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		thinkingDetail: {},
 		autoTitle: {},
 		collectFeedback: {},
+		resourcePolicy: {},
+		resourceAllowList: {},
 		hideDialog: {}
 	}, [], [], { mode: "open" });
 	//#endregion
@@ -14829,7 +16448,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	function ChatWindow($$anchor, $$props) {
 		push($$props, true);
 		append_styles$1($$anchor, $$css$1);
-		let hideDialog = prop($$props, "hideDialog", 7), regionId = prop($$props, "regionId", 7), displayMode = prop($$props, "displayMode", 7), chatMode = prop($$props, "chatMode", 7, "user"), singleChatMode = prop($$props, "singleChatMode", 7), agentCode = prop($$props, "agentCode", 7, ""), agentVersion = prop($$props, "agentVersion", 7, null), sessionId = prop($$props, "sessionId", 7, ""), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false);
+		let hideDialog = prop($$props, "hideDialog", 7), regionId = prop($$props, "regionId", 7), displayMode = prop($$props, "displayMode", 7), chatMode = prop($$props, "chatMode", 7, "user"), singleChatMode = prop($$props, "singleChatMode", 7), agentCode = prop($$props, "agentCode", 7, ""), agentVersion = prop($$props, "agentVersion", 7, null), sessionId = prop($$props, "sessionId", 7, ""), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false), resourcePolicy = prop($$props, "resourcePolicy", 7, ""), resourceAllowList = prop($$props, "resourceAllowList", 7, "");
 		let chatState;
 		if (chatMode() !== "ai" && chatMode() !== "channel") chatState = createChatState();
 		var $$exports = {
@@ -14979,6 +16598,20 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			set collectFeedback($$value = false) {
 				collectFeedback($$value);
 				flushSync();
+			},
+			get resourcePolicy() {
+				return resourcePolicy();
+			},
+			set resourcePolicy($$value = "") {
+				resourcePolicy($$value);
+				flushSync();
+			},
+			get resourceAllowList() {
+				return resourceAllowList();
+			},
+			set resourceAllowList($$value = "") {
+				resourceAllowList($$value);
+				flushSync();
 			}
 		};
 		var fragment = comment();
@@ -15044,6 +16677,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				},
 				get collectFeedback() {
 					return collectFeedback();
+				},
+				get resourcePolicy() {
+					return resourcePolicy();
+				},
+				get resourceAllowList() {
+					return resourceAllowList();
 				},
 				get hideDialog() {
 					return hideDialog();
@@ -15127,7 +16766,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		thinkingAnimation: {},
 		thinkingDetail: {},
 		autoTitle: {},
-		collectFeedback: {}
+		collectFeedback: {},
+		resourcePolicy: {},
+		resourceAllowList: {}
 	}, [], [], { mode: "open" });
 	//#endregion
 	//#region src/lib/uc-ams.js
@@ -17232,12 +18873,15 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		* @property {'off' | 'status' | 'tools'} [thinkingDetail]
 		* @property {boolean} [autoTitle]
 		* @property {boolean} [collectFeedback]
+		* @property {'data_only' | 'same_origin' | 'allow_list' | 'any'} [resourcePolicy]
+		* @property {string} [resourceAllowList]
+		* @property {string} [submitItems] Comma-separated jQuery selectors of the page items a send submits ("#P1_A,#P1_B")
 		*/
 		/** @type {Props} */
-		let regionId = prop($$props, "regionId", 7, ""), ajaxId = prop($$props, "ajaxId", 7, ""), useAms = prop($$props, "useAms", 7, false), amsUrl = prop($$props, "amsUrl", 7, ""), userId = prop($$props, "userId", 7, ""), displayMode = prop($$props, "displayMode", 7, "dialog"), chatMode = prop($$props, "chatMode", 7, "user"), singleChatMode = prop($$props, "singleChatMode", 7, false), roomId = prop($$props, "roomId", 7, ""), maxHeight = prop($$props, "maxHeight", 7, ""), agentCode = prop($$props, "agentCode", 7, ""), agentVersion = prop($$props, "agentVersion", 7, null), sessionId = prop($$props, "sessionId", 7, ""), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false);
+		let regionId = prop($$props, "regionId", 7, ""), ajaxId = prop($$props, "ajaxId", 7, ""), useAms = prop($$props, "useAms", 7, false), amsUrl = prop($$props, "amsUrl", 7, ""), userId = prop($$props, "userId", 7, ""), displayMode = prop($$props, "displayMode", 7, "dialog"), chatMode = prop($$props, "chatMode", 7, "user"), singleChatMode = prop($$props, "singleChatMode", 7, false), roomId = prop($$props, "roomId", 7, ""), maxHeight = prop($$props, "maxHeight", 7, ""), agentCode = prop($$props, "agentCode", 7, ""), agentVersion = prop($$props, "agentVersion", 7, null), sessionId = prop($$props, "sessionId", 7, ""), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), showDebug = prop($$props, "showDebug", 7, false), suggestedPrompts = prop($$props, "suggestedPrompts", 7, ""), headerTitle = prop($$props, "headerTitle", 7, ""), avatarIcon = prop($$props, "avatarIcon", 7, ""), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), minHeight = prop($$props, "minHeight", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, ""), thinkingDetail = prop($$props, "thinkingDetail", 7, ""), autoTitle = prop($$props, "autoTitle", 7, false), collectFeedback = prop($$props, "collectFeedback", 7, false), resourcePolicy = prop($$props, "resourcePolicy", 7, ""), resourceAllowList = prop($$props, "resourceAllowList", 7, ""), submitItems = prop($$props, "submitItems", 7, "");
 		let initialized = /* @__PURE__ */ state(false);
 		onMount(() => {
-			initInstance(regionId(), ajaxId());
+			initInstance(regionId(), ajaxId(), submitItems());
 			if (maxHeight() && get(chatEl) && displayMode() !== "dialog") {
 				get(chatEl).style.height = /^\d+$/.test(maxHeight()) ? `${maxHeight()}px` : maxHeight();
 				get(chatEl).style.overflow = "hidden";
@@ -17250,9 +18894,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		let chatEl = /* @__PURE__ */ state(void 0);
 		let dialog = /* @__PURE__ */ state(void 0);
 		let opened = /* @__PURE__ */ state(false);
+		let everOpened = /* @__PURE__ */ state(false);
+		let keepMounted = /* @__PURE__ */ user_derived(() => chatMode() === "ai" && get(everOpened));
 		let triggerButton = /* @__PURE__ */ state(void 0);
 		function openDialog() {
 			set(opened, true);
+			set(everOpened, true);
 			get(dialog).showModal();
 		}
 		function hideDialog() {
@@ -17446,6 +19093,27 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			set collectFeedback($$value = false) {
 				collectFeedback($$value);
 				flushSync();
+			},
+			get resourcePolicy() {
+				return resourcePolicy();
+			},
+			set resourcePolicy($$value = "") {
+				resourcePolicy($$value);
+				flushSync();
+			},
+			get resourceAllowList() {
+				return resourceAllowList();
+			},
+			set resourceAllowList($$value = "") {
+				resourceAllowList($$value);
+				flushSync();
+			},
+			get submitItems() {
+				return submitItems();
+			},
+			set submitItems($$value = "") {
+				submitItems($$value);
+				flushSync();
 			}
 		};
 		var div = root();
@@ -17521,11 +19189,17 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					},
 					get collectFeedback() {
 						return collectFeedback();
+					},
+					get resourcePolicy() {
+						return resourcePolicy();
+					},
+					get resourceAllowList() {
+						return resourceAllowList();
 					}
 				});
 			};
 			if_block(node_1, ($$render) => {
-				if (get(opened)) $$render(consequent_1);
+				if (get(opened) || get(keepMounted)) $$render(consequent_1);
 			});
 			reset(dialog_1);
 			bind_this(dialog_1, ($$value) => set(dialog, $$value), () => get(dialog));
@@ -17595,6 +19269,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				},
 				get collectFeedback() {
 					return collectFeedback();
+				},
+				get resourcePolicy() {
+					return resourcePolicy();
+				},
+				get resourceAllowList() {
+					return resourceAllowList();
 				}
 			});
 		};
@@ -17605,7 +19285,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		});
 		reset(div);
 		bind_this(div, ($$value) => set(chatEl, $$value), () => get(chatEl));
-		template_effect(() => set_attribute(div, "id", regionId()));
+		template_effect(() => set_attribute(div, "data-region-id", regionId()));
 		append($$anchor, div);
 		return pop($$exports);
 	}
@@ -17636,7 +19316,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		thinkingAnimation: {},
 		thinkingDetail: {},
 		autoTitle: {},
-		collectFeedback: {}
+		collectFeedback: {},
+		resourcePolicy: {},
+		resourceAllowList: {},
+		submitItems: {}
 	}, [], []));
 	//#endregion
 	return APEXchat;

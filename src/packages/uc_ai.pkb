@@ -101,6 +101,25 @@ create or replace package body uc_ai as
         , p_schema         => p_response_json_schema
         , p_settings       => p_settings
         );
+      when c_provider_zai then
+        -- Z.ai only supports response_format json_object, not json_schema
+        if p_response_json_schema is not null then
+          uc_ai_error.raise_error(
+            p_error_code => uc_ai_error.c_err_structured_unsupported
+          , p_scope      => c_scope_prefix || 'generate_text'
+          , p0           => p_provider
+          );
+        end if;
+        -- Z.ai (GLM) delegates to the OpenAI implementation (Chat Completions API).
+        p_settings.base_url          := 'https://api.z.ai/api/paas/v4';
+        p_settings.provider_override := c_provider_zai;
+        l_result := uc_ai_openai.generate_text(
+          p_messages       => p_messages
+        , p_model          => p_model
+        , p_max_tool_calls => coalesce(p_max_tool_calls, p_settings.max_tool_calls, c_default_max_tool_calls)
+        , p_schema         => p_response_json_schema
+        , p_settings       => p_settings
+        );
       when c_provider_mistral then
         p_settings.base_url          := 'https://api.mistral.ai/v1';
         p_settings.provider_override := c_provider_mistral;
@@ -743,6 +762,7 @@ create or replace package body uc_ai as
     uc_ai_oci.g_region := 'us-ashburn-1';
     uc_ai_oci.g_apex_web_credential := null;
     uc_ai_oci.g_use_responses_api := true;
+    uc_ai_oci.g_max_tokens := 4096;
 
     -- Reset xAI global variables
     uc_ai_xai.g_reasoning_effort := 'low';
@@ -754,6 +774,10 @@ create or replace package body uc_ai as
 
     -- Reset Mistral global variables
     uc_ai_mistral.g_apex_web_credential := null;
+
+    -- Reset Z.ai global variables
+    uc_ai_zai.g_reasoning_effort := null;
+    uc_ai_zai.g_apex_web_credential := null;
 
     -- Reset TypeSafe global variables
     uc_ai_typesafe.g_apex_web_credential := null;

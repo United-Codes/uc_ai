@@ -194,11 +194,16 @@ as
     end if;
   exception
     when others then -- @dblinter ignore(g-5030): a failed log row must never break the provider call it describes
-      uc_ai_logger.log_error(
-        'Could not write the usage log row'
-      , c_scope
-      , sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
-      );
+      begin
+        uc_ai_logger.log_error(
+          'Could not write the usage log row'
+        , c_scope
+        , sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+        );
+      exception
+        when others then -- @dblinter ignore(G-5040): Logger can fail for the same reason (full tablespace); the call still returns
+          null;
+      end;
   end log_call;
 
   procedure purge(

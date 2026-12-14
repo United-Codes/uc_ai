@@ -62,6 +62,7 @@ PROMPT - Installing AI provider package specifications...
 @@src/packages/uc_ai_typesafe.pks
 @@src/packages/uc_ai_xai.pks
 @@src/packages/uc_ai_openrouter.pks
+@@src/packages/uc_ai_zai.pks
 @@src/packages/uc_ai_responses_api.pks
 
 PROMPT Installing package bodies (implementations)...

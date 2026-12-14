@@ -23,8 +23,7 @@ begin
       || ' insert = insert `insert_text` after line `insert_line` (0 = top of file);'
       || ' delete = delete a file or directory (recursive);'
       || ' rename = move `old_path` to `new_path` (destination must not exist).'
-      || ' All paths are absolute and must start with /memories.'
-      || ' Store lasting knowledge such as user preferences and decisions, not answers or data that other tools can fetch again.',
+      || ' All paths are absolute and must start with /memories.',
     p_function_call => 'return uc_ai_memory.execute_command(:ARGUMENTS);',
     p_json_schema   => json_object_t.parse(q'[{
       "type": "object",

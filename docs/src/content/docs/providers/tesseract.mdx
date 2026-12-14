@@ -7,7 +7,7 @@ import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
 
 The UC AI Tesseract provider reads PDFs and images with [Tesseract](https://github.com/tesseract-ocr/tesseract). Tesseract is a free OCR engine. It runs on your own server and uses no language model.
 
-Tesseract has no HTTP API. UC AI sends the document to an [Apache Tika](https://tika.apache.org/) server, and Tika runs Tesseract. UC AI supports Tika server 4.x. The Docker image `apache/tika:latest-full` includes Tesseract 5.
+Tesseract has no HTTP API. UC AI sends the document to an [Apache Tika](https://tika.apache.org/) server, and Tika runs Tesseract. UC AI supports Tika server 4.0 and 4.1. Tika 4.2 and later use a different configuration format, and UC AI does not support it yet. The Docker image `apache/tika:4.1.0-full` includes Tesseract 5.
 
 Tesseract supports OCR only. `uc_ai.generate_text` and `uc_ai.generate_embeddings` do not accept `uc_ai.c_provider_tesseract`. Use it with [`uc_ai.ocr` and `uc_ai.ocr_text`](/products/uc-ai/docs/api/ocr/).
 
@@ -36,7 +36,7 @@ Choose one of the two variants. Use the first variant to read documents with the
 Start the container:
 
 ```bash
-docker run -d --name tika -p 9998:9998 apache/tika:latest-full
+docker run -d --name tika -p 9998:9998 apache/tika:4.1.0-full
 ```
 
 The server reads a document with the default language of Tesseract, which is `eng`. A call with one of the options `language`, `ocr_strategy` or `config` raises `ORA-20302`.
@@ -61,7 +61,7 @@ Start the container. Replace `/path/to/dir` with the directory that holds the fi
 ```bash
 docker run -d --name tika -p 9998:9998 \
   -v /path/to/dir:/cfg \
-  apache/tika:latest-full -c /cfg/tika-config.json
+  apache/tika:4.1.0-full -c /cfg/tika-config.json
 ```
 
 The entry `"allowPerRequestConfig": true` lets the options `language`, `ocr_strategy` and `config` of UC AI work.
@@ -69,7 +69,7 @@ The entry `"allowPerRequestConfig": true` lets the options `language`, `ocr_stra
 </TabItem>
 </Tabs>
 
-The image `latest-full` includes the "fast" LSTM models of Tesseract for the languages `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
+The image `4.1.0-full` includes the "fast" LSTM models of Tesseract for the languages `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
 
 <Aside type="caution" title="Tika has no authentication">
   Keep the Tika server on an internal network. Anyone who can reach the port can send documents to it. To add authentication, put a proxy in front of Tika and set a web credential, as described in [Base URL and credential](#base-url-and-credential).
@@ -149,7 +149,7 @@ l_result := uc_ai.ocr(
 );
 ```
 
-The language must be installed on the Tika server. If it is not, Tika reports a parse failure and the call raises `ORA-20302` with the message of Tesseract. The image `latest-full` has `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
+The language must be installed on the Tika server. If it is not, Tika reports a parse failure and the call raises `ORA-20302` with the message of Tesseract. The image `4.1.0-full` has `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
 
 This option needs a Tika server that allows per-request configuration. See [Start the Tika server](#start-the-tika-server). To set the language for all calls, set `language` in the `tesseract-ocr-parser` entry of the server configuration instead.
 

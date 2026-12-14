@@ -17,29 +17,16 @@ profile agent holds no model of its own.
 
 ## Install
 
-1. Install UC AI, and run the setup script of each course you want to use. The
-   `About` region of each page names its scripts.
-2. Import the application: `make tut-app-import`.
-3. Install the supporting objects. They create the backend of the UC AI Chat
-   plug-in: `uc_ai_chat_messages`, `uc_ai_chat` and `uc_ai_chat_hook`.
+1. Install UC AI 26.5 or later. It creates the backend of the UC AI Chat plug-in:
+   the table `uc_ai_chat_messages` and the packages `uc_ai_chat`,
+   `uc_ai_chat_hook` and `uc_ai_chat_widgets`.
+2. Run the setup script of each course you want to use. The `About` region of
+   each page names its scripts.
+3. Import the application: `make tut-app-import`.
 
-## The supporting-object scripts are symlinks
+The application has no supporting-object scripts. Before UC AI 26.5 it installed
+the chat backend itself, from symlinks into the plug-in repository. The backend
+is now part of UC AI, so removing the application leaves it in place.
 
-`uc-ai-tutorials/supporting-objects/install-scripts/` holds five symlinks into
-the plug-in repository:
-
-```
-../../../../../../../apex-chat/src/ddl/ai_tables.sql
-../../../../../../../apex-chat/src/plsql/uc_ai_chat.pks
-../../../../../../../apex-chat/src/plsql/uc_ai_chat.pkb
-../../../../../../../apex-chat/src/plsql/uc_ai_chat_hook.pks
-../../../../../../../apex-chat/src/plsql/uc_ai_chat_hook.pkb
-```
-
-The plug-in is a separate product with its own repository, so this repository
-carries no copy of it that can go out of date. The links resolve only where the
-two repositories sit next to each other, which is the case on a United Codes
-development machine and is not the case for a user who clones this repository
-alone. That user must run the plug-in scripts by hand.
-
-UC AI itself is not installed by the supporting objects. Install it first.
+`make tut-app-import` replaces application 777 with this export. If you changed
+the application in the App Builder, run `make tut-app-export` first.

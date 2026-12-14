@@ -102,7 +102,7 @@ page 30 (
                   "vendor_no": "&P30_VENDOR_NO."
                 }
                 ```
-            runContextDrift: error
+            runContextDrift: refuseTheTurn
         }
         plugin-conversation {
             sessionItem: P30_SESSION_ID

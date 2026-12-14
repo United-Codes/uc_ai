@@ -296,11 +296,15 @@ To restrict a tool in a run without the real session of the user, use a server c
 ### When a gate hides the tool
 
 - **The tool is not offered.** The tool list that the model receives does not contain the tool. This check runs for each call to `uc_ai.generate_text`. In an APEX chat, each message of the user is a new call.
-- **A call for a tool that was not offered gets an error result.** UC AI does not run the tool. The model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. The result does not give the reason. UC AI does not call the [`before_tool_call` hook](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional) for such a call. UC AI writes a warning to the log. A tool counts as offered when all of these are true:
+- **A call for a tool that does not pass the checks gets an error result.** UC AI does not run the tool. The model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. The result does not give the reason. UC AI does not call the [`before_tool_call` hook](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional) for such a call. UC AI writes a warning to the log. A tool counts as offered when all of these are true:
   - Tools are enabled for the run.
   - The tool is active. If the run has tags, the tool has one of them.
   - The gates of the tool let it through.
   - The run does not use code mode, or the tool allows direct calls (`p_code_mode_access` is `direct` or `both`).
+
+  UC AI does these checks again at the time of each call. A gate can open during a run, for example after another tool writes a status. Then a later call runs the tool, also when the tool list of that request did not contain it.
+
+  UC AI checks the gates two times for each call: before the `before_tool_call` hook, and again before the tool runs. If the hook changes data that a condition reads, the second check can refuse the call after the hook ran. For example, a hook that takes the last unit of a quota makes a quota condition false. Make sure that a hook does not change data that a server condition reads.
 - **A failure hides the tool.** If the condition returns `null`, or raises an error, UC AI does not offer the tool. The same is true for an authorization scheme that raises an error. UC AI writes the error to the log. Read the log to find a condition that hides a tool without a reason.
 - **Registration checks the condition.** A syntax error raises `ORA-20503` when you register the tool. A bind variable other than `:CTX` raises the same error. The check does not resolve names: a call to a function that does not exist registers, and the condition then fails at each evaluation.
 

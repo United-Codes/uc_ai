@@ -100,6 +100,8 @@ A failure to write the row never breaks the call. UC AI writes the failure to th
 
 The usage log never stores a prompt, a message, a result, a file, a vector, a tool argument, or an error message. An error message can contain parts of the prompt, so the row holds only the error code.
 
+The run context is the exception. The row stores each value of the run context that the caller passes. See [Keep text out of the run context](#keep-text-out-of-the-run-context).
+
 ## Attribute a call to your own data
 
 The `run_context` column holds the [run context](/products/uc-ai/docs/api/generate_text/#the-run-context) of the call without the reserved `_ctx` entry. Pass the identifiers that you need for a report, for example the application, the purpose, and a collection or document ID.
@@ -134,6 +136,10 @@ l_vectors := uc_ai.generate_embeddings(
 A call inside an agent run has the `agent_code`, the `agent_execution_id`, and the `session_id` of the run. A tool that calls `generate_text` inside an agent run writes a row for the same run.
 
 The `run_context` column of such a row holds the run context that the caller passed, merged with the run context of the agent run. If both have the same key, the value of the agent run wins. UC AI removes the reserved `_ctx` key. The context that the tools of the run receive does not change.
+
+### Keep text out of the run context
+
+The usage log commits each value of the run context and keeps the row after you delete the agent run. Put only identifiers in the run context, not content. A [prompt profile](/products/uc-ai/docs/guides/prompt-profiles/) can fill a placeholder from the run context. If you pass the text of a ticket in the run context to fill a placeholder, the usage log stores this text. Pass such text in the parameters of the run, or turn the usage log off with `uc_ai.g_usage_log := 'off'`.
 
 ## Query the usage log
 
