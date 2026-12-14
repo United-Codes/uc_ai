@@ -17,6 +17,8 @@
 //   #clientmsg   calls the client tool apex_show_message
 //   #clientitem  calls the client tool apex_set_item on P13_TARGET
 //   #askuser     calls the client tool ask_user with two questions
+//   #askonly     calls ask_user with one question that allows no own answer
+//   #askbad      calls ask_user with one option (rejected), then again with a valid call
 //   #manytools   30 parallel E2E_CALC calls in one round, then the calculator answer
 //   #think       add thinking (reasoning) to the answer
 //   #slow:N      wait N seconds before the answer (every round)
@@ -77,6 +79,22 @@ const TOOL_SCENARIOS = {
 			],
 		},
 	},
+	askonly: {
+		name: "ask_user",
+		arguments: {
+			questions: [{ question: "Which quarter?", options: ["Q1", "Q2", "Q3"], allow_other: false }],
+		},
+	},
+	askbad: {
+		name: "ask_user",
+		arguments: { questions: [{ question: "Which team?", options: ["Only one"] }] },
+	},
+};
+
+/** The second call of #askbad, after the first one was rejected. */
+const ASKBAD_RETRY = {
+	name: "ask_user",
+	arguments: { questions: [{ question: "Which team?", options: ["Red", "Blue"] }] },
 };
 
 function widget(spec) {
@@ -102,6 +120,12 @@ function answer(body) {
 	if (last.role !== "tool" && tag("manytools")) {
 		// More tool rows than the 50 rows a history page holds (30 calls + 30 results)
 		message.tool_calls = Array.from({ length: 30 }, () => ({ function: TOOL_SCENARIOS.tool }));
+		return { status, delayMs, json: wrap(body, message) };
+	}
+
+	// #askbad: the first call was rejected (1 option); call again with a valid one
+	if (last.role === "tool" && tag("askbad") && messages.filter((m) => m.role === "tool").length === 1) {
+		message.tool_calls = [{ function: ASKBAD_RETRY }];
 		return { status, delayMs, json: wrap(body, message) };
 	}
 

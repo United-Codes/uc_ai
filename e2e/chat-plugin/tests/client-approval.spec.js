@@ -1,4 +1,4 @@
-import { query, turnRow } from "./support/db.js";
+import { query, refusalReason, turnRow } from "./support/db.js";
 import { expect, test, token } from "./support/fixtures.js";
 import { requestsWith } from "./support/mock.js";
 
@@ -192,6 +192,99 @@ test.describe("client tools", () => {
 		expect(
 			query("select count(*) as n from uc_ai_chat_client_actions where user_msg_id = :id and claimed_at is not null", {
 				id: turnRow(t)[0].id,
+			})[0].n,
+		).toBe(0);
+	});
+
+	test("ask_user with allow_other false shows only the options and sends the one answer", async ({ alice }) => {
+		const t = token("caskonly");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`pick a quarter #askonly ${t}`);
+		const card = chat.root.locator("form.uc-ai-questions");
+		await expect(card).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		const group = card.getByRole("group", { name: "Which quarter?" });
+		await expect(card.getByRole("group")).toHaveCount(1);
+		await expect(group.getByRole("radio")).toHaveCount(3);
+		await expect(group.getByRole("radio", { name: "Other" })).toHaveCount(0);
+		await expect(card.getByRole("textbox")).toHaveCount(0);
+
+		const submit = card.getByRole("button", { name: "Send answers" });
+		await expect(submit).toHaveAttribute("aria-disabled", "true");
+		await group.getByRole("radio", { name: "Q2" }).check();
+		await expect(submit).toHaveAttribute("aria-disabled", "false");
+		await submit.click();
+
+		await expect(card).toHaveCount(0);
+		// one question: the answer alone is the message
+		await expect(chat.answer("Mock answer to: Q2")).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+	});
+
+	test("a rejected ask_user call gives no card, the valid call after it does", async ({ alice }) => {
+		const t = token("caskbad");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`pick a team #askbad ${t}`);
+		const card = chat.root.locator("form.uc-ai-questions");
+		await expect(card).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		// The model got the reason of the rejection as the tool result
+		const requests = await requestsWith(t);
+		const toolMessages = requests[1].messages.filter((m) => m.role === "tool");
+		expect(toolMessages).toHaveLength(1);
+		expect(toolMessages[0].content).toContain("rejected");
+		expect(toolMessages[0].content).toContain("Question 1 needs 2 to 6 options.");
+
+		// Only the valid call is a question
+		const group = card.getByRole("group", { name: "Which team?" });
+		await expect(card.getByRole("group")).toHaveCount(1);
+		await expect(group.getByRole("radio", { name: "Only one" })).toHaveCount(0);
+		await expect(group.getByRole("radio", { name: "Red" })).toBeVisible();
+		expect(
+			query("select count(*) as n from uc_ai_chat_client_actions where user_msg_id = :id and tool_code = 'ask_user'", {
+				id: turnRow(t)[0].id,
+			})[0].n,
+		).toBe(1);
+
+		await group.getByRole("radio", { name: "Blue" }).check();
+		await card.getByRole("button", { name: "Send answers" }).click();
+		await expect(card).toHaveCount(0);
+		await expect(chat.answer("Mock answer to: Blue")).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+	});
+
+	test("an ask_user row cannot be claimed, and a region of another agent cannot claim at all", async ({ alice }) => {
+		const t = token("caskclaim");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`pick a quarter #askonly ${t}`);
+		await expect(chat.root.locator("form.uc-ai-questions")).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		const row = turnRow(t)[0];
+		const [action] = query(
+			"select id from uc_ai_chat_client_actions where user_msg_id = :id and tool_code = 'ask_user'",
+			{ id: row.id },
+		);
+		const res = await chat.rawCall({ x01: "AI_CLAIM_ACTION", x02: row.session_id, x03: String(action.id) });
+		expect(res.ok).toBe(true);
+		expect(res.data).toEqual({ claimed: false, reason: "not_found" });
+
+		// Page 9 runs E2E_MAP_AGENT; the conversation belongs to E2E_AGENT
+		await alice.open(9);
+		const other = alice.chat("chat_mapping");
+		await other.waitReady();
+		const refused = await other.rawCall({ x01: "AI_CLAIM_ACTION", x02: row.session_id, x03: String(action.id) });
+		expect(refused.ok).toBe(false);
+		expect(refusalReason(refused.text)).toContain("ORA-20002");
+
+		expect(
+			query("select count(*) as n from uc_ai_chat_client_actions where user_msg_id = :id and claimed_at is not null", {
+				id: row.id,
 			})[0].n,
 		).toBe(0);
 	});
