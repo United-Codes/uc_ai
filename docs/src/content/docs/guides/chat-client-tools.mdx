@@ -58,7 +58,7 @@ a turn](#limits-of-a-turn).
 
 ## The built-in tools
 
-`install_uc_ai.sql` and `upgrade_uc_ai.sql` register four client tools. They have
+`install_uc_ai.sql` and `upgrade_uc_ai.sql` register five client tools. They have
 the tag `apex_client`. A tool is hidden from the model until a policy row enables
 it. See [Enable client tools with the policy](#enable-client-tools-with-the-policy).
 
@@ -68,6 +68,7 @@ it. See [Enable client tools with the policy](#enable-client-tools-with-the-poli
 | `apex_navigate` | `page` | The page id or alias has only letters, digits, `_` and `-`. A value with `:`, `/`, `.` or a space is not valid, so a URL is never accepted. The value must be in the allowed values. The comparison ignores case. |
 | `apex_set_item` | `item`, `value` | The item name has at most 255 characters and only letters, digits and `_`. It must be in the allowed values. The comparison ignores case. The value is text or a number with at most 4000 characters. |
 | `apex_show_message` | `text`, `type` | The text has 1 to 500 characters after the server removes control characters, which includes line breaks and tabs. The type is `success` (the default) or `error`. |
+| `ask_user` | `questions` | 1 to 4 questions. Each question has a text of 1 to 300 characters and 2 to 6 options of 1 to 100 characters. `allow_other` is `true` (the default) or `false`. See [Ask the user questions](#ask-the-user-questions). |
 
 The server checks the characters of a value before it converts the value to upper
 case. A letter that becomes an ASCII letter in upper case, for example the dotless
@@ -81,6 +82,32 @@ The action for `apex_navigate` holds the page as upper case text. The server add
 the member `url` when the browser fetches the action. It builds the URL with
 `apex_page.get_url` from the page value that the server checked. See [The browser
 contract](#the-browser-contract).
+
+### Ask the user questions
+
+The model calls `ask_user` when it needs a decision or a missing detail from the
+user. The chat shows a card under the answer. Each question has its options as
+radio buttons. When `allow_other` is `true`, the card also has the option
+**Other** with a text field for an own answer.
+
+When the user clicks **Send answers**, the chat sends the answers as one normal
+user message. For one question, the message is the answer. For more questions,
+the message has each question with its answer under it. The model reads the
+answers in the next turn, like any other message.
+
+`ask_user` is not an action. The browser does not claim it, and it does not
+expire. The card stays after a reload until the user sends the next message. A
+message that the user types instead of the answers also removes the card.
+
+Enable the tool for an application or a page:
+
+```sql
+begin
+  uc_ai_chat_client.allow_tool(p_app_id => 107, p_tool_code => 'ask_user');
+  commit;
+end;
+/
+```
 
 ## Enable client tools with the policy
 
@@ -147,6 +174,7 @@ end;
 | `apex_set_item` | An item name. The procedure stores it in upper case. |
 | `apex_refresh_region` | A static id of a region. The procedure stores it as you write it. |
 | `apex_show_message` | No value. The procedure raises an error when you pass one. |
+| `ask_user` | No value. The procedure raises an error when you pass one. |
 | A custom client tool | Optional. The code of a tool that the `data_source` of the custom tool can read. See [Add a data source](#add-a-data-source). |
 
 The server knows only the name of an item. It cannot tell the type of an item from

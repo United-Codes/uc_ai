@@ -245,6 +245,7 @@ begin
   delete from uc_ai_chat_client_policy where app_id = 2641;
   uc_ai_chat_client.allow_tool(p_app_id => 2641, p_tool_code => 'apex_show_message', p_page_id => 13);
   uc_ai_chat_client.allow_tool(p_app_id => 2641, p_tool_code => 'apex_set_item', p_value => 'P13_TARGET', p_page_id => 13);
+  uc_ai_chat_client.allow_tool(p_app_id => 2641, p_tool_code => 'ask_user', p_page_id => 13);
   commit;
 end;
 /

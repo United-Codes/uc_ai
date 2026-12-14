@@ -157,6 +157,36 @@ test.describe("client tools", () => {
 		await expect(alice.page.locator("#APEX_SUCCESS_MESSAGE")).not.toContainText("Hello from the agent");
 	});
 
+	test("ask_user shows a question card that survives a reload, and the answers go back as one message", async ({
+		alice,
+	}) => {
+		const t = token("cask");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`plan it #askuser ${t}`);
+		const card = chat.root.locator("form.uc-ai-questions");
+		await expect(card).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		await alice.page.reload();
+		await chat.waitReady();
+		await expect(card).toBeVisible({ timeout: 10_000 });
+		await card.getByRole("group", { name: "Which region?" }).getByRole("radio", { name: "Other" }).check();
+		await card.getByRole("textbox", { name: "Your answer to: Which region?" }).fill("LATAM");
+		await card.getByRole("group", { name: "Which year?" }).getByRole("radio", { name: "2026" }).check();
+		await card.getByRole("button", { name: "Send answers" }).click();
+
+		await expect(card).toHaveCount(0);
+		await expect(chat.answer(/Mock answer to: Which region\?\s*LATAM\s*Which year\?\s*2026/)).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+		// the question is no action: nothing was claimed
+		expect(
+			query("select count(*) as n from uc_ai_chat_client_actions where user_msg_id = :id and claimed_at is not null", {
+				id: turnRow(t)[0].id,
+			})[0].n,
+		).toBe(0);
+	});
+
 	test("a page without a policy does not offer the client tools", async ({ alice }) => {
 		const t = token("cnone");
 		await alice.open(2);

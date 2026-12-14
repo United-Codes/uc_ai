@@ -341,7 +341,7 @@ end;
 
 A client tool starts a fixed action in the browser of the user, for example a refresh of an APEX region. Register it with `p_execution_target => 'client'`. The function body of a client tool does not run the action. It is a validator that returns `null` when the call is valid, and a reason for the model when it is not.
 
-The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. UC AI does this check again for each call. If the turn does not enable the tool at the time of the call, the model gets the error result of a tool that was not offered. UC AI never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the four built-in tools, and how to register your own.
+The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. UC AI does this check again for each call. If the turn does not enable the tool at the time of the call, the model gets the error result of a tool that was not offered. UC AI never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the five built-in tools, and how to register your own.
 
 ## Tool approval
 

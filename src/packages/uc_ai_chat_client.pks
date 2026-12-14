@@ -323,6 +323,8 @@ as
   c_tool_navigate       constant varchar2(30 char) := 'apex_navigate';
   c_tool_set_item       constant varchar2(30 char) := 'apex_set_item';
   c_tool_show_message   constant varchar2(30 char) := 'apex_show_message';
+  -- Not an action: the browser shows the questions as a card (see write_questions).
+  c_tool_ask_user       constant varchar2(30 char) := 'ask_user';
 
   -- Limits of the actions of one turn (see THE ACTIONS OF A TURN).
   c_max_actions       constant pls_integer := 10;
@@ -331,6 +333,13 @@ as
 
   c_max_message_length constant pls_integer := 500;
   c_max_item_value     constant pls_integer := 4000;
+
+  -- Limits of one ask_user call.
+  c_max_questions       constant pls_integer := 4;
+  c_min_options         constant pls_integer := 2;
+  c_max_options         constant pls_integer := 6;
+  c_max_question_length constant pls_integer := 300;
+  c_max_option_length   constant pls_integer := 100;
 
   -- At most this many allowed values are named in a rejection reason.
   c_max_listed_values constant pls_integer := 20;
@@ -510,6 +519,24 @@ as
    * AI_FETCH_MESSAGES (uc_ai_chat) and the tests may call it.
    */
   procedure write_approvals(
+    p_session_id in varchar2,
+    p_user       in varchar2
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client);
+
+  /**
+   * BROWSER CONTRACT FOR QUESTIONS (the built-in tool ask_user). Writes the member
+   * "questions": {"userMessageId": n, "items": [{"question": text, "options":
+   * [text, ...], "allowOther": boolean}]} for the ask_user calls of the newest turn
+   * of the session, when that turn is done and belongs to p_user. At most
+   * c_max_questions items. Nothing is written when there is no question. The
+   * questions are not claimed and do not expire: they stay until the user sends
+   * the next message. It never raises.
+   *
+   * @param p_session_id  Chat session.
+   * @param p_user        The APP_USER of the caller.
+   */
+  procedure write_questions(
     p_session_id in varchar2,
     p_user       in varchar2
   )

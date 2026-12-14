@@ -3275,6 +3275,11 @@ end;]';
           p_session_id => l_session_id,
           p_user       => l_curr_user
         );
+        -- Questions of the ask_user tool: the same live end of the conversation.
+        uc_ai_chat_client.write_questions(
+          p_session_id => l_session_id,
+          p_user       => l_curr_user
+        );
       end if;
 
       if l_session_title is not null then

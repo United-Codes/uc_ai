@@ -16,6 +16,7 @@
 //   #approve     calls E2E_SEND (approval mode always)
 //   #clientmsg   calls the client tool apex_show_message
 //   #clientitem  calls the client tool apex_set_item on P13_TARGET
+//   #askuser     calls the client tool ask_user with two questions
 //   #manytools   30 parallel E2E_CALC calls in one round, then the calculator answer
 //   #think       add thinking (reasoning) to the answer
 //   #slow:N      wait N seconds before the answer (every round)
@@ -66,6 +67,15 @@ const TOOL_SCENARIOS = {
 	clientitem: {
 		name: "apex_set_item",
 		arguments: { item: "P13_TARGET", value: "set by the agent" },
+	},
+	askuser: {
+		name: "ask_user",
+		arguments: {
+			questions: [
+				{ question: "Which region?", options: ["EMEA", "APAC"] },
+				{ question: "Which year?", options: ["2025", "2026"], allow_other: false },
+			],
+		},
 	},
 };
 

@@ -31,7 +31,7 @@ create or replace package body uc_ai_chat_client as
   as
   begin
     -- an IN test with a null left side is null, not false
-    if p_tool_code in (c_tool_refresh_region, c_tool_navigate, c_tool_set_item, c_tool_show_message) then
+    if p_tool_code in (c_tool_refresh_region, c_tool_navigate, c_tool_set_item, c_tool_show_message, c_tool_ask_user) then
       return true;
     end if;
     return false;
@@ -228,9 +228,9 @@ create or replace package body uc_ai_chat_client as
       raise_application_error(c_err_policy, 'The value is longer than 255 characters');
     end if;
 
-    if p_tool_code = c_tool_show_message then
+    if p_tool_code in (c_tool_show_message, c_tool_ask_user) then
       if p_value is not null then
-        raise_application_error(c_err_policy, c_tool_show_message || ' takes no value');
+        raise_application_error(c_err_policy, p_tool_code || ' takes no value');
       end if;
       return null;
     elsif not is_builtin(p_tool_code) then
@@ -474,6 +474,106 @@ create or replace package body uc_ai_chat_client as
   -- Validation
   -- ============================================================================
 
+  -- The questions of ask_user, checked and in canonical form:
+  -- [{"question": text, "options": [text, ...], "allowOther": boolean}].
+  -- po_reason is the rejection for the model; then po_questions is null.
+  procedure check_questions(
+    p_args       in  json_object_t,
+    po_questions out nocopy json_array_t,
+    po_reason    out nocopy varchar2
+  )
+  as
+    l_el      json_element_t;
+    l_list    json_array_t;
+    l_q       json_object_t;
+    l_opts    json_array_t;
+    l_clean   json_array_t;
+    l_out     json_object_t;
+    l_text    varchar2(32767 char);
+    l_nr      varchar2(20 char);
+  begin
+    po_questions := null;
+    po_reason    := null;
+
+    l_el := p_args.get('questions');
+    if l_el is null or not l_el.is_array then
+      po_reason := 'The argument questions must be an array.';
+      return;
+    end if;
+    l_list := treat(l_el as json_array_t);
+    if l_list.get_size < 1 or l_list.get_size > c_max_questions then
+      po_reason := 'Ask 1 to ' || c_max_questions || ' questions in one call.';
+      return;
+    end if;
+
+    po_questions := json_array_t();
+    <<question_loop>>
+    for i in 0 .. l_list.get_size - 1 loop
+      l_nr := 'Question ' || (i + 1);
+      l_el := l_list.get(i);
+      if l_el is null or not l_el.is_object then
+        po_reason := l_nr || ' must be an object.';
+        exit question_loop;
+      end if;
+      l_q := treat(l_el as json_object_t);
+
+      get_text(l_q, 'question', true, l_text, po_reason);
+      exit question_loop when po_reason is not null;
+      l_text := trim(clean_message_text(l_text));
+      if l_text is null then
+        po_reason := 'The text of ' || lower(l_nr) || ' is empty.';
+        exit question_loop;
+      end if;
+      if length(l_text) > c_max_question_length then
+        po_reason := 'The text of ' || lower(l_nr) || ' has more than ' || c_max_question_length || ' characters.';
+        exit question_loop;
+      end if;
+      l_out := json_object_t();
+      l_out.put('question', l_text);
+
+      l_el := l_q.get('options');
+      if l_el is null or not l_el.is_array then
+        po_reason := l_nr || ' needs an array options.';
+        exit question_loop;
+      end if;
+      l_opts := treat(l_el as json_array_t);
+      if l_opts.get_size < c_min_options or l_opts.get_size > c_max_options then
+        po_reason := l_nr || ' needs ' || c_min_options || ' to ' || c_max_options || ' options.';
+        exit question_loop;
+      end if;
+      l_clean := json_array_t();
+      <<option_loop>>
+      for j in 0 .. l_opts.get_size - 1 loop
+        l_el := l_opts.get(j);
+        if l_el is null or not l_el.is_string then
+          po_reason := 'Every option of ' || lower(l_nr) || ' must be a string.';
+          exit option_loop;
+        end if;
+        l_text := trim(clean_message_text(l_opts.get_string(j)));
+        if l_text is null or length(l_text) > c_max_option_length then
+          po_reason := 'Every option of ' || lower(l_nr) || ' must have 1 to ' || c_max_option_length || ' characters.';
+          exit option_loop;
+        end if;
+        l_clean.append(l_text);
+      end loop option_loop;
+      exit question_loop when po_reason is not null;
+      l_out.put('options', l_clean);
+
+      l_el := l_q.get('allow_other');
+      if l_el is not null and not l_el.is_null and not l_el.is_boolean then
+        po_reason := 'The argument allow_other of ' || lower(l_nr) || ' must be true or false.';
+        exit question_loop;
+      end if;
+      l_out.put('allowOther', l_el is null or l_el.is_null or l_q.get_boolean('allow_other'));
+
+      po_questions.append(l_out);
+    end loop question_loop;
+
+    if po_reason is not null then
+      po_questions := null;
+    end if;
+  end check_questions;
+
   function validate_call(
     p_tool_code in varchar2,
     p_arguments in clob,
@@ -487,6 +587,7 @@ create or replace package body uc_ai_chat_client as
     l_text    varchar2(32767 char);
     l_clean   varchar2(32767 char);
     l_reason  varchar2(4000 char);
+    l_qs      json_array_t;
   begin
     if not is_builtin(p_tool_code) then
       return null;
@@ -590,6 +691,12 @@ create or replace package body uc_ai_chat_client as
         end if;
         if l_text is not null and l_text not in (c_type_success, c_type_error) then
           return 'The argument type must be ' || c_type_success || ' or ' || c_type_error || '.';
+        end if;
+
+      when c_tool_ask_user then
+        check_questions(l_args, l_qs, l_reason);
+        if l_reason is not null then
+          return l_reason;
         end if;
     end case;
 
@@ -716,6 +823,7 @@ create or replace package body uc_ai_chat_client as
     l_out    json_object_t := json_object_t();
     l_text   varchar2(32767 char);
     l_reason varchar2(4000 char);
+    l_qs     json_array_t;
   begin
     case p_tool_code
       when c_tool_refresh_region then
@@ -737,6 +845,10 @@ create or replace package body uc_ai_chat_client as
         l_out.put('text', clean_message_text(l_text));
         get_text(p_args, 'type', false, l_text, l_reason);
         l_out.put('type', coalesce(l_text, c_type_success));
+
+      when c_tool_ask_user then
+        check_questions(p_args, l_qs, l_reason);
+        l_out.put('questions', l_qs);
     end case;
     return l_out;
   end builtin_args;
@@ -1270,6 +1382,7 @@ create or replace package body uc_ai_chat_client as
         from uc_ai_chat_client_actions a
        where a.user_msg_id = p_user_msg_id
          and a.created_by  = p_user
+         and a.tool_code  <> c_tool_ask_user
          and a.claimed_at is null
          and a.created_at > l_cutoff
          and exists (
@@ -1449,6 +1562,92 @@ create or replace package body uc_ai_chat_client as
       );
   end write_approvals;
 
+  procedure write_questions(
+    p_session_id in varchar2,
+    p_user       in varchar2
+  )
+  accessible by (package uc_ai_chat, package test_uc_ai_chat_client)
+  as
+    c_scope constant varchar2(61 char) := c_scope_prefix || 'write_questions';
+    l_items   json_array_t := json_array_t();
+    l_payload json_object_t;
+    l_qs      json_array_t;
+    l_msg_id  number;
+    l_open    varchar2(4000 char);
+  begin
+    -- The ask_user calls of the newest turn, when it is done and of this user. A
+    -- new user message (the answer) makes another turn the newest, so the card goes.
+    -- @dblinter ignore(G-4387): a turn can hold several ask_user calls, each one a row
+    <<action_loop>>
+    for rec in (
+      select a.user_msg_id, a.payload
+        from uc_ai_chat_client_actions a
+        join uc_ai_chat_messages m
+          on m.id = a.user_msg_id
+       where a.session_id = p_session_id
+         and a.created_by = p_user
+         and a.tool_code  = c_tool_ask_user
+         and m.role        = 'user'
+         and m.turn_status = 'done'
+         and m.id = (select max(n.id)
+                       from uc_ai_chat_messages n
+                      where n.session_id = p_session_id
+                        and n.role = 'user')
+       order by a.seq
+    ) loop
+      begin
+        l_payload := treat(json_element_t.parse(rec.payload) as json_object_t);
+        l_qs := treat(l_payload.get_object('args').get('questions') as json_array_t);
+        <<question_loop>>
+        for i in 0 .. l_qs.get_size - 1 loop
+          exit action_loop when l_items.get_size >= c_max_questions;
+          l_items.append(l_qs.get(i));
+        end loop question_loop;
+        l_msg_id := rec.user_msg_id;
+      exception
+        when others then -- @dblinter ignore(G-5040): a payload that cannot be read is left out, the others are shown
+          uc_ai_logger.log_warn(
+            'ask_user payload could not be read',
+            c_scope,
+            'user message ' || rec.user_msg_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+          );
+      end;
+    end loop action_loop;
+
+    if l_items.get_size = 0 then
+      return;
+    end if;
+
+    apex_json.open_object('questions');
+    begin
+      apex_json.write('userMessageId', l_msg_id);
+      write_array('items', l_items, l_open);
+    exception
+      when others then -- @dblinter ignore(G-5040): everything that is open is closed below, the response stays valid JSON
+        uc_ai_logger.log_error(
+          'Could not write the questions',
+          c_scope,
+          'session ' || p_session_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+        );
+        <<close_loop>>
+        for k in reverse 1 .. nvl(length(l_open), 0) loop
+          if substr(l_open, k, 1) = 'o' then
+            apex_json.close_object;
+          else
+            apex_json.close_array;
+          end if;
+        end loop close_loop;
+    end;
+    apex_json.close_object;
+  exception
+    when others then -- @dblinter ignore(G-5040): a failure must not fail the fetch of the messages
+      uc_ai_logger.log_error(
+        'Could not write the questions',
+        c_scope,
+        'session ' || p_session_id || ': ' || sqlerrm || ' - Backtrace: ' || sys.dbms_utility.format_error_backtrace
+      );
+  end write_questions;
+
   function claim_action(
     p_action_id  in number,
     p_session_id in varchar2,
@@ -1542,6 +1741,8 @@ create or replace package body uc_ai_chat_client as
 
   procedure register_builtin_tools
   as
+    -- @dblinter ignore(g-2135): the tool id that merge_tool_from_schema returns is of no use here
+    l_id uc_ai_tools.id%type;
   begin
     merge_builtin(
       c_tool_refresh_region,
@@ -1611,6 +1812,54 @@ create or replace package body uc_ai_chat_client as
         },
         "required": ["text"]
       }]'
+    );
+
+    -- Not an action: the browser shows the questions as a card until the user
+    -- answers, so the description of this tool has its own ending.
+    l_id := uc_ai_tools_api.merge_tool_from_schema(
+      p_tool_code        => c_tool_ask_user,
+      p_description      => 'Asks the user 1 to 4 questions. Each question has 2 to 6 short options,'
+                         || ' and the user can also type an own answer unless allow_other is false.'
+                         || ' Use it when you need a decision or a missing detail from the user.'
+                         || ' After the call, end your answer at once with one short sentence. Do not answer'
+                         || ' the questions yourself. The answers come in the next message of the user.',
+      p_function_call    => 'return uc_ai_chat_client.validate_call(''' || c_tool_ask_user || ''', :ARGUMENTS);',
+      p_json_schema      => json_object_t.parse(q'[{
+        "type": "object",
+        "properties": {
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string",
+                  "maxLength": 300,
+                  "description": "The question as plain text."
+                },
+                "options": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 6,
+                  "items": { "type": "string", "maxLength": 100 },
+                  "description": "The answers the user can select, as short plain text."
+                },
+                "allow_other": {
+                  "type": "boolean",
+                  "description": "False when the user must select one of the options. The default is true."
+                }
+              },
+              "required": ["question", "options"]
+            }
+          }
+        },
+        "required": ["questions"]
+      }]'),
+      p_tags             => apex_t_varchar2('apex_client'),
+      p_code_mode_access => 'direct',
+      p_execution_target => 'client'
     );
   end register_builtin_tools;
 
