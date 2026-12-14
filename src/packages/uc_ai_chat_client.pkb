@@ -828,6 +828,9 @@ create or replace package body uc_ai_chat_client as
   )
   as
     l_names apex_t_varchar2;
+    l_types apex_t_varchar2;
+    l_req   apex_t_number;
+    l_args  json_object_t := p_args;
     l_el    json_element_t;
     l_name  varchar2(255 char);
     l_src   varchar2(4000 char);
@@ -835,25 +838,36 @@ create or replace package body uc_ai_chat_client as
     po_args := json_object_t();
     po_data := null;
 
-    select p.name
-      bulk collect into l_names
+    select p.name, p.data_type, p.required
+      bulk collect into l_names, l_types, l_req
       from uc_ai_tool_parameters p
      where p.tool_id = p_tool_id
        and p.parent_param_id is null
      order by p.id;
 
+    -- A tool with one object parameter: Anthropic and Google record the members
+    -- of that object, not the object (the dispatch unwraps it). Wrap them again.
+    -- An empty object of an optional parameter can mean that the model left it
+    -- out: it stays out. A required parameter is always there.
+    if l_names.count = 1 and l_types(1) = 'object' and not l_args.has(l_names(1))
+       and (l_args.get_size > 0 or l_req(1) = 1)
+    then
+      l_args := json_object_t();
+      l_args.put(l_names(1), p_args);
+    end if;
+
     <<param_loop>>
     for i in 1 .. l_names.count loop
       l_name := l_names(i);
-      continue param_loop when lower(l_name) = c_param_ctx or not p_args.has(l_name);
+      continue param_loop when lower(l_name) = c_param_ctx or not l_args.has(l_name);
 
-      l_el := p_args.get(l_name);
+      l_el := l_args.get(l_name);
       if l_name = c_param_data_source then
         if l_el is not null and not l_el.is_null then
           if not l_el.is_string then
             raise_application_error(-20000, 'data_source must be a text like tool:<tool_name>');
           end if;
-          l_src := trim(p_args.get_string(l_name));
+          l_src := trim(l_args.get_string(l_name));
           if lower(substr(l_src, 1, 5)) <> 'tool:' then
             raise_application_error(-20000, 'data_source must look like tool:<tool_name>');
           end if;
@@ -871,11 +885,11 @@ create or replace package body uc_ai_chat_client as
         if l_el is null or l_el.is_null then
           po_args.put_null(l_name);
         elsif l_el.is_string then
-          po_args.put(l_name, p_args.get_clob(l_name));
+          po_args.put(l_name, l_args.get_clob(l_name));
         elsif l_el.is_number then
-          po_args.put(l_name, p_args.get_number(l_name));
+          po_args.put(l_name, l_args.get_number(l_name));
         elsif l_el.is_boolean then
-          po_args.put(l_name, p_args.get_boolean(l_name));
+          po_args.put(l_name, l_args.get_boolean(l_name));
         else
           po_args.put(l_name, json_element_t.parse(l_el.to_clob));
         end if;

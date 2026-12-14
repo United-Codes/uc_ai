@@ -315,6 +315,11 @@ Every call names the channel in `p_approver`. A request of another channel is
 `uc_ai_a2a`: the chat decides its own requests, and its transcript stays with the
 chat.
 
+The resume turn uses the run context of the request. It does not keep the per-run
+overrides of the first run (`p_provider_override`, `p_model_override`,
+`p_config_override`). The resume turn uses the provider and model of the prompt
+profile.
+
 The example has three parts. A job starts a run and a page lists the requests. Then
 a page process decides. The example assumes the tool `SEND_INVOICE` with the mode
 `always` from [Require approval for a tool](#require-approval-for-a-tool). It also

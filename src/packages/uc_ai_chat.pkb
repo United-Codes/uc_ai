@@ -423,6 +423,31 @@ create or replace package body uc_ai_chat as
     return l_cnt > 0;
   end turn_in_progress;
 
+  -- Helper: serializes the turn start of one conversation. Send and Decide both
+  -- check turn_in_progress and then queue a job; two requests at the same time
+  -- could both pass the check. The lock on the first user row of the session
+  -- holds until the commit of the request (create_job commits, after the new
+  -- user row exists). A new conversation has no row and needs no lock.
+  -- ============================================================================
+  procedure lock_session(
+    p_session_id in varchar2
+  )
+  is
+    l_id uc_ai_chat_messages.id%type;
+  begin
+    select m.id
+      into l_id
+      from uc_ai_chat_messages m
+     where m.id = (select min(f.id)
+                     from uc_ai_chat_messages f
+                    where f.session_id = p_session_id
+                      and f.role = 'user')
+       for update;
+  exception
+    when no_data_found then -- @dblinter ignore(G-5040): a new conversation has nothing to lock
+      null;
+  end lock_session;
+
   -- Helper: a turn that ends without its job having run (cancelled, orphaned)
   -- must not leave the request of a resume turn decided and live. The row of the
   -- request that is still "approved" becomes failed (uc_ai_tool_approval.
@@ -2270,7 +2295,7 @@ end;]';
     if l_owner is null or p_user is null or l_owner != p_user then
       po_source := null;
       po_reason := 'not_found';
-    elsif l_status in ('pending', 'processing') then
+    elsif l_status in ('pending', 'processing') or turn_in_progress(p_session_id) then
       po_source := null;
       po_reason := 'turn_running';
     else
@@ -2311,8 +2336,11 @@ end;]';
       return;
     end if;
 
-    -- 2. A turn that still runs blocks the decision. Refused BEFORE decide, so the
-    -- request stays pending and the user can decide when the turn is done.
+    -- 2. A turn that still runs blocks the decision (its status, or the job of a
+    -- stopped turn). Refused BEFORE decide, so the request stays pending and the
+    -- user can decide when the turn is done. The lock keeps a Send or a second
+    -- decision of the same conversation out until the job is queued.
+    lock_session(p_session_id);
     read_resume_source(
       p_session_id => p_session_id,
       p_user       => p_user,
@@ -2969,6 +2997,9 @@ end;]';
       -- while the job of the stopped turn still runs, would start a second job
       -- on the same history: both read it, and both append to it. A stopped
       -- turn is 'cancelled' at once, so the job is what tells it is still busy.
+      if not l_ctx_reset then
+        lock_session(l_session_id);
+      end if;
       if not l_ctx_reset and turn_in_progress(l_session_id) then
         apex_debug.warn('%s | Session %s still has a running turn; send refused', c_scope, l_session_id);
         raise_application_error(-20006, 'The previous reply of this conversation is still running.');
@@ -3457,7 +3488,12 @@ end;]';
       l_session_id := apex_application.g_x02;
 
       -- Authorization: only the session owner may claim an action of it
-      assert_session_owner(p_session_id => l_session_id, p_user => l_curr_user);
+      assert_session_owner(
+        p_session_id    => l_session_id,
+        p_user          => l_curr_user,
+        p_agent_code    => l_cfg_code,
+        p_agent_version => l_cfg_version
+      );
 
       -- Not a whole number: the same answer as an unknown id
       if regexp_like(apex_application.g_x03, '^[0-9]{1,18}$') then
