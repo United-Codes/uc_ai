@@ -1,5 +1,6 @@
 import { query, turnRow } from "./support/db.js";
 import { expect, test, token } from "./support/fixtures.js";
+import { requestsWith } from "./support/mock.js";
 
 // Client tools (browser actions) and tool approval, against the real backend.
 // Page 13 has a policy for apex_show_message and apex_set_item on P13_TARGET.
@@ -167,6 +168,14 @@ test.describe("client tools", () => {
 		const card = chat.root.locator("form.uc-ai-questions");
 		await expect(card).toBeVisible({ timeout: 30_000 });
 		await chat.waitIdle();
+
+		// The model got the full schema: an array of question objects
+		const [first] = await requestsWith(t);
+		const tool = first.tools.find((x) => x.function?.name === "ask_user");
+		const items = tool.function.parameters.properties.questions.items;
+		expect(items.type).toBe("object");
+		expect(Object.keys(items.properties).sort()).toEqual(["allow_other", "options", "question"]);
+		expect(items.required.sort()).toEqual(["options", "question"]);
 
 		await alice.page.reload();
 		await chat.waitReady();

@@ -2438,6 +2438,7 @@ create or replace package body uc_ai_tools_api as
      where t.code = p_tool_code
        and parent_param_id is null
        and data_type = 'object'
+       and tp.is_array = 0 -- an array of objects is no wrapper
     ;
 
     return l_param_name;
@@ -2475,6 +2476,7 @@ create or replace package body uc_ai_tools_api as
     l_default_value varchar2(4000 char);
     l_is_array boolean := false;
     l_is_array_num number(1);
+    l_nested_src json_object_t;
     l_array_min_items number;
     l_array_max_items number;
     l_pattern varchar2(4000 char);
@@ -2672,9 +2674,14 @@ create or replace package body uc_ai_tools_api as
       ) returning id into l_current_param_id;
       
       -- Handle nested object properties
+      -- (an array of objects has them in its items schema)
       if l_data_type = 'object' then
-        l_nested_properties := treat(l_prop_obj.get('properties') as json_object_t);
-        l_nested_required := treat(l_prop_obj.get('required') as json_array_t);
+        l_nested_src := case
+                          when l_is_array then treat(l_prop_obj.get('items') as json_object_t)
+                          else l_prop_obj
+                        end;
+        l_nested_properties := treat(l_nested_src.get('properties') as json_object_t);
+        l_nested_required := treat(l_nested_src.get('required') as json_array_t);
         
         -- Convert required array to key list
         l_nested_required_keys_arr := json_key_list();

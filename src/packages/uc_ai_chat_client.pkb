@@ -950,7 +950,7 @@ create or replace package body uc_ai_chat_client as
     po_args := json_object_t();
     po_data := null;
 
-    select p.name, p.data_type, p.required
+    select p.name, case when p.is_array = 1 then 'array' else p.data_type end, p.required
       bulk collect into l_names, l_types, l_req
       from uc_ai_tool_parameters p
      where p.tool_id = p_tool_id
@@ -1667,6 +1667,7 @@ create or replace package body uc_ai_chat_client as
      where a.id = p_action_id
        and a.session_id = p_session_id
        and a.created_by = p_user
+       and a.tool_code <> c_tool_ask_user
        and a.claimed_at is null
        and a.created_at > l_cutoff
        and exists (
@@ -1698,7 +1699,8 @@ create or replace package body uc_ai_chat_client as
         from uc_ai_chat_client_actions a
        where a.id = p_action_id
          and a.session_id = p_session_id
-         and a.created_by = p_user;
+         and a.created_by = p_user
+         and a.tool_code <> c_tool_ask_user;
 
       if l_claimed_at is not null then
         l_reason := c_claim_already_claimed;
@@ -1721,7 +1723,8 @@ create or replace package body uc_ai_chat_client as
   procedure merge_builtin(
     p_tool_code   in varchar2,
     p_description in varchar2,
-    p_json_schema in varchar2
+    p_json_schema in varchar2,
+    p_ending      in varchar2 default c_client_note
   )
   as
     -- @dblinter ignore(g-2135): merge_tool_from_schema is a function; the tool id it
@@ -1730,7 +1733,7 @@ create or replace package body uc_ai_chat_client as
   begin
     l_id := uc_ai_tools_api.merge_tool_from_schema(
       p_tool_code        => p_tool_code,
-      p_description      => p_description || c_client_note,
+      p_description      => p_description || p_ending,
       p_function_call    => 'return uc_ai_chat_client.validate_call(''' || p_tool_code || ''', :ARGUMENTS);',
       p_json_schema      => json_object_t.parse(p_json_schema),
       p_tags             => apex_t_varchar2('apex_client'),
@@ -1741,8 +1744,6 @@ create or replace package body uc_ai_chat_client as
 
   procedure register_builtin_tools
   as
-    -- @dblinter ignore(g-2135): the tool id that merge_tool_from_schema returns is of no use here
-    l_id uc_ai_tools.id%type;
   begin
     merge_builtin(
       c_tool_refresh_region,
@@ -1816,15 +1817,12 @@ create or replace package body uc_ai_chat_client as
 
     -- Not an action: the browser shows the questions as a card until the user
     -- answers, so the description of this tool has its own ending.
-    l_id := uc_ai_tools_api.merge_tool_from_schema(
-      p_tool_code        => c_tool_ask_user,
-      p_description      => 'Asks the user 1 to 4 questions. Each question has 2 to 6 short options,'
-                         || ' and the user can also type an own answer unless allow_other is false.'
-                         || ' Use it when you need a decision or a missing detail from the user.'
-                         || ' After the call, end your answer at once with one short sentence. Do not answer'
-                         || ' the questions yourself. The answers come in the next message of the user.',
-      p_function_call    => 'return uc_ai_chat_client.validate_call(''' || c_tool_ask_user || ''', :ARGUMENTS);',
-      p_json_schema      => json_object_t.parse(q'[{
+    merge_builtin(
+      c_tool_ask_user,
+      'Asks the user 1 to 4 questions. Each question has 2 to 6 short options,'
+      || ' and the user can also type an own answer unless allow_other is false.'
+      || ' Use it when you need a decision or a missing detail from the user.',
+      q'[{
         "type": "object",
         "properties": {
           "questions": {
@@ -1856,10 +1854,9 @@ create or replace package body uc_ai_chat_client as
           }
         },
         "required": ["questions"]
-      }]'),
-      p_tags             => apex_t_varchar2('apex_client'),
-      p_code_mode_access => 'direct',
-      p_execution_target => 'client'
+      }]',
+      ' After the call, end your answer at once with one short sentence. Do not answer'
+      || ' the questions yourself. The answers come in the next message of the user.'
     );
   end register_builtin_tools;
 
