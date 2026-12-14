@@ -25,7 +25,7 @@ That one call does three things:
 
 1. It writes the row of the agent in `uc_ai_memory_config`, with the scope and the size caps.
 2. It adds the `memory` tool tag and `g_enable_tools` to the `model_config_json` of the prompt profile, so the tool reaches the model.
-3. From the next **new** session, UC AI appends the MEMORY PROTOCOL block to the rendered system prompt: view `/memories` first, record progress during the work, and expect an interruption.
+3. From the next **new** session, UC AI appends the MEMORY PROTOCOL block to the rendered system prompt. Since UC AI 26.6 the default block says what memory is for (what the model learns that its other tools cannot give it again), tells the model to view `/memories` at the start of a new conversation and read the files that matter for the request, and to trust a tool over a stale note. The model decides what to record.
 
 The full signature:
 
@@ -38,7 +38,9 @@ procedure enable_for_agent(
   p_update_profile  in boolean  default true,   -- also add the tool tag to the profile
   p_max_file_chars  in number   default null,   -- default 100000
   p_max_store_chars in number   default null,   -- null = unlimited
-  p_max_files       in number   default null    -- default 1000
+  p_max_files       in number   default null,   -- default 1000
+  p_protocol_mode   in varchar2 default null,   -- 'auto' | 'on_demand' | 'none'; null keeps the stored mode ('auto' for a new row)
+  p_protocol_text   in clob     default null    -- own text instead of the built-in block; null keeps the stored text
 );
 ```
 
@@ -96,7 +98,7 @@ Two rules apply to the value:
 
 ## Steering what the agent records
 
-The MEMORY PROTOCOL names the kinds of things that belong in a memory: decisions, preferences, learnings, and progress. It cannot know which information matters in your domain — put that in the `system_prompt_template` of the prompt profile:
+The MEMORY PROTOCOL says what memory is for, but gives no list of what to record — the model decides. It cannot know which information matters in your domain — put that in the `system_prompt_template` of the prompt profile:
 
 ```text
 MEMORY
@@ -123,6 +125,25 @@ end;
 ```
 
 The agent picks its own file names, which is enough for a file that only the agent writes and reads. Name an exact path when somebody else touches the file: a person who seeds a note with `put_file`, a second agent on the same store, or a report that reads one file. New prompt rules take effect on the next new session.
+
+### Protocol mode (UC AI 26.6+)
+
+`uc_ai_memory_config.protocol_mode` selects the MEMORY PROTOCOL block per agent. Use the constants `uc_ai_memory.c_protocol_auto` (default: view `/memories` at the start of a new conversation), `c_protocol_on_demand` (view memory only when the user refers to earlier context or the task needs it), and `c_protocol_none` (no block; the MEMORY tool still works, your own prompt must describe it). `protocol_text` replaces the built-in block in `auto` and `on_demand`.
+
+```sql
+begin
+  -- change an agent that already has memory; sets both values exactly as given
+  uc_ai_memory.set_protocol(
+    p_agent_code    => 'SUPPORT_AGENT',
+    p_protocol_mode => uc_ai_memory.c_protocol_on_demand,
+    p_protocol_text => null   -- null = built-in text
+  );
+  commit;
+end;
+/
+```
+
+`uc_ai_memory.get_memory_protocol(p_mode)` returns the built-in text of a mode (null for `none`). A change takes effect on the next new session.
 
 ## Caps, housekeeping, and direct access
 

@@ -162,7 +162,7 @@ begin
   l_result := uc_ai.ocr(
     p_document   => l_blob,
     p_media_type => 'application/pdf',
-    p_provider   => uc_ai.c_provider_mistral   -- or c_provider_oci, c_provider_ollama
+    p_provider   => uc_ai.c_provider_mistral   -- or c_provider_oci, c_provider_ollama, c_provider_tesseract
   );
 
   l_text := l_result.get_clob('markdown');                        -- all pages, joined with a blank line
@@ -185,8 +185,9 @@ The result object holds `markdown`, `pages` (each with `index` starting at 0, `m
 | `c_provider_mistral` | PDF, PNG, JPEG, WebP, AVIF, and a URL overload (`p_url`) | Default model `uc_ai_mistral.c_model_mistral_ocr`. Options such as `pages`, `table_format`, `confidence_scores_granularity` pass through. |
 | `c_provider_oci` | PDF, PNG, JPEG, TIFF | Needs `uc_ai_oci.g_compartment_id`, `uc_ai_oci.g_region` and the web credential. UC AI builds the Markdown from lines and tables. Oracle documents a limit of 5 pages for synchronous calls. UC AI checks only the size of the document (8 MB of raw bytes) and not the page count. Option `tables => true` adds table extraction. |
 | `c_provider_ollama` | PNG, JPEG, WebP (no PDF) | `p_model` is required (`ORA-20502` when null) and must be a vision model. Use an image with an opaque background. No boxes and no confidence, so review the result. |
+| `c_provider_tesseract` (UC AI 26.6+) | PDF, PNG, JPEG, TIFF, BMP, GIF | Tesseract through an Apache Tika 4.0/4.1 server that you run. No language model, no API key. Set `uc_ai.g_base_url` to the Tika URL (default `http://localhost:9998`). The options `language`, `ocr_strategy` and `config` need per-request configuration enabled in Tika. See https://www.united-codes.com/products/uc-ai/docs/providers/tesseract/ |
 
-Use the neutral options in `p_options` (a `json_object_t`): `pages` (0-based indexes) and `tables` (boolean). UC AI passes other keys on to the provider; use the key `extra_body` to add fields to the request body. `uc_ai.g_base_url` overrides the endpoint for Mistral and Ollama only. OCI builds its URL from `uc_ai_oci.g_region`.
+Use the neutral options in `p_options` (a `json_object_t`): `pages` (0-based indexes) and `tables` (boolean). UC AI passes other keys on to the provider; use the key `extra_body` to add fields to the request body. `uc_ai.g_base_url` overrides the endpoint for Mistral, Ollama and Tesseract only. OCI builds its URL from `uc_ai_oci.g_region`.
 
 An unsupported media type raises `ORA-20508` before any request. A provider error raises `ORA-20302`. A provider without OCR support raises `ORA-20306`. `warnings` holds non-fatal problems, for example OCI reporting that a page has no text. OCI raises `ORA-20302` only when the provider reports an error and returns no page.
 
