@@ -30,6 +30,7 @@ PROMPT - Installing utility functions...
 PROMPT - Installing API package specifications...
 @@src/packages/uc_ai_settings.pks
 @@src/packages/uc_ai_tools_api.pks
+@@src/packages/uc_ai_tool_approval.pks
 @@src/packages/uc_ai_message_api.pks
 @@src/packages/uc_ai_prompt_profiles_api.pks
 @@src/packages/uc_ai_memory.pks
@@ -43,12 +44,14 @@ PROMPT - Installing API package specifications...
 @@src/packages/uc_ai_transcription.pks
 @@src/packages/uc_ai_decisions.pks
 @@src/packages/uc_ai_agents_api.pks
+@@src/packages/uc_ai_tool_approval_api.pks
 @@src/packages/uc_ai_agent_exec_api.pks
 @@src/packages/uc_ai_agent_workflow_api.pks
 @@src/packages/uc_ai_utils.pks
 @@src/packages/uc_ai_a2a_core.pks
 @@src/packages/uc_ai_a2a.pks
 @@src/packages/uc_ai_chat_widgets.pks
+@@src/packages/uc_ai_chat_client.pks
 @@src/packages/uc_ai_chat.pks
 @@src/packages/uc_ai_chat_hook.pks
 
@@ -69,6 +72,7 @@ PROMPT Installing package bodies (implementations)...
 PROMPT - Installing API package bodies...
 @@src/packages/uc_ai_settings.pkb
 @@src/packages/uc_ai_tools_api.pkb
+@@src/packages/uc_ai_tool_approval.pkb
 @@src/packages/uc_ai_message_api.pkb
 @@src/packages/uc_ai_prompt_profiles_api.pkb
 @@src/packages/uc_ai_memory.pkb
@@ -82,12 +86,14 @@ PROMPT - Installing API package bodies...
 @@src/packages/uc_ai_transcription.pkb
 @@src/packages/uc_ai_decisions.pkb
 @@src/packages/uc_ai_agents_api.pkb
+@@src/packages/uc_ai_tool_approval_api.pkb
 @@src/packages/uc_ai_agent_exec_api.pkb
 @@src/packages/uc_ai_agent_workflow_api.pkb
 @@src/packages/uc_ai_utils.pkb
 @@src/packages/uc_ai_a2a_core.pkb
 @@src/packages/uc_ai_a2a.pkb
 @@src/packages/uc_ai_chat_widgets.pkb
+@@src/packages/uc_ai_chat_client.pkb
 @@src/packages/uc_ai_chat.pkb
 @@src/packages/uc_ai_chat_hook.pkb
 PROMPT - Installing AI provider package bodies...
@@ -102,6 +108,7 @@ PROMPT - Installing core UC AI package body...
 
 PROMPT Running post-installation scripts...
 @@src/post-scripts/check-logger.sql
+@@src/post-scripts/register_client_tools.sql
 @@src/post-scripts/register_memory_tool.sql
 
 PROMPT ===================================================

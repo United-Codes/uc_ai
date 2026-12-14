@@ -3393,6 +3393,24 @@ var UcApexChat = (function() {
 		return /* @__PURE__ */ from_namespace(content, flags, "svg");
 	}
 	/**
+	* Don't mark this as side-effect-free, hydration needs to walk all nodes
+	* @param {any} value
+	*/
+	function text$1(value = "") {
+		if (!hydrating) {
+			var t = create_text(value + "");
+			assign_nodes(t, t);
+			return t;
+		}
+		var node = hydrate_node;
+		if (node.nodeType !== 3) {
+			node.before(node = create_text());
+			set_hydrate_node(node);
+		} else merge_text_nodes(node);
+		assign_nodes(node, node);
+		return node;
+	}
+	/**
 	* @returns {TemplateNode | DocumentFragment}
 	*/
 	function comment() {
@@ -5567,6 +5585,44 @@ var UcApexChat = (function() {
 		});
 	}
 	/**
+	* Claim one client action before running it. The server marks it claimed in one
+	* statement, so only one caller gets `{claimed: true}`.
+	* @param {aiClaimActionParams} params
+	* @returns {Promise<aiClaimActionReturn>}
+	*/
+	function aiClaimAction({ sessionId, actionId, regionId }) {
+		debugTrace("aiClaimAction called", {
+			sessionId,
+			actionId
+		});
+		return pluginAjax({
+			method: "AI_CLAIM_ACTION",
+			x2: sessionId,
+			x3: actionId != null ? String(actionId) : "",
+			regionId
+		});
+	}
+	/**
+	* Approve or deny a tool call that waits for the decision of the user. The
+	* browser sends nothing but the two ids: the server takes the user from the
+	* APEX session and the agent from the region.
+	* @param {aiDecideParams} params
+	* @returns {Promise<aiDecideReturn>}
+	*/
+	function aiDecide({ sessionId, approvalId, approve, regionId }) {
+		debugTrace("aiDecide called", {
+			sessionId,
+			approvalId,
+			approve
+		});
+		return pluginAjax({
+			method: approve ? "AI_APPROVE" : "AI_DENY",
+			x2: sessionId,
+			x3: approvalId != null ? String(approvalId) : "",
+			regionId
+		});
+	}
+	/**
 	* Fetch developer debug details (agent config, session aggregates, latest
 	* execution internals) for the current AI session. Gated server-side behind the
 	* show_debug flag.
@@ -5793,14 +5849,14 @@ var UcApexChat = (function() {
 	}
 	//#endregion
 	//#region src/Spinner.svelte
-	var root$26 = /* @__PURE__ */ from_html(`<div class="uc-chat-message-loader svelte-gp4vwo" role="status" aria-label="Loading"><div class="margin-right-sm" style="height: 1em; width: 1em;" aria-hidden="true"></div> <div>Loading</div></div>`);
-	var $$css$30 = {
+	var root$27 = /* @__PURE__ */ from_html(`<div class="uc-chat-message-loader svelte-gp4vwo" role="status" aria-label="Loading"><div class="margin-right-sm" style="height: 1em; width: 1em;" aria-hidden="true"></div> <div>Loading</div></div>`);
+	var $$css$31 = {
 		hash: "svelte-gp4vwo",
 		code: ".uc-chat-message-loader.svelte-gp4vwo {margin:var(--uc-chat-space-2) 0;display:flex;place-content:center;gap:var(--uc-chat-space-1);font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.uc-chat-message-loader .u-Processing {scale:0.6;}.uc-chat-message-loader .u-Processing.rendered {margin-top:0.6em;}"
 	};
 	function Spinner($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$30);
+		append_styles$1($$anchor, $$css$31);
 		let spinnerTarget = /* @__PURE__ */ state(void 0);
 		let lSpinner;
 		onMount(() => {
@@ -5810,7 +5866,7 @@ var UcApexChat = (function() {
 		onDestroy(() => {
 			if (lSpinner) lSpinner.remove();
 		});
-		var div = root$26();
+		var div = root$27();
 		bind_this(child(div), ($$value) => set(spinnerTarget, $$value), () => get(spinnerTarget));
 		next(2);
 		reset(div);
@@ -5820,25 +5876,25 @@ var UcApexChat = (function() {
 	create_custom_element(Spinner, {}, [], [], { mode: "open" });
 	//#endregion
 	//#region src/AiDebugDialog.svelte
-	var root_2$28 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error svelte-w40hu0" role="alert"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> <p>Could not load debug details.</p> <button type="button" class="t-Button t-Button--small">Retry</button></div>`);
-	var root_3$21 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">Debug details are disabled for this region.</p>`);
-	var root_5$10 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error-box svelte-w40hu0" role="alert"><div class="uc-ai-debug-error-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> Turn failed</div> <pre class="svelte-w40hu0"> </pre></div>`);
-	var root_6$7 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Session</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Session ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Turns</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Messages</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Last activity</dt><dd class="svelte-w40hu0"> </dd></dl></section>`);
+	var root_2$29 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error svelte-w40hu0" role="alert"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> <p>Could not load debug details.</p> <button type="button" class="t-Button t-Button--small">Retry</button></div>`);
+	var root_3$22 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">Debug details are disabled for this region.</p>`);
+	var root_5$11 = /* @__PURE__ */ from_html(`<div class="uc-ai-debug-error-box svelte-w40hu0" role="alert"><div class="uc-ai-debug-error-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-exclamation-triangle"></span> Turn failed</div> <pre class="svelte-w40hu0"> </pre></div>`);
+	var root_6$8 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Session</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Session ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Turns</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Messages</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Last activity</dt><dd class="svelte-w40hu0"> </dd></dl></section>`);
 	var root_8$4 = /* @__PURE__ */ from_html(`<dt class="svelte-w40hu0">Duration</dt><dd class="svelte-w40hu0"> </dd>`, 1);
 	var root_9$1 = /* @__PURE__ */ from_html(`<dt class="svelte-w40hu0">Error</dt><dd class="uc-ai-debug-err svelte-w40hu0"> </dd>`, 1);
 	var root_7$6 = /* @__PURE__ */ from_html(`<dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Execution ID</dt><dd class="uc-ai-debug-mono svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Status</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Iterations</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tool calls</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Tokens</dt> <dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Started</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Completed</dt><dd class="svelte-w40hu0"> </dd> <!> <!></dl>`);
 	var root_10$3 = /* @__PURE__ */ from_html(`<p class="uc-ai-debug-muted svelte-w40hu0">No completed turn yet.</p>`);
 	var root_13$3 = /* @__PURE__ */ from_html(`<details class="uc-ai-debug-raw svelte-w40hu0"><summary class="svelte-w40hu0"><span class="svelte-w40hu0"> </span> <button type="button" class="uc-ai-debug-copy svelte-w40hu0"><span aria-hidden="true"></span></button></summary> <pre class="svelte-w40hu0"><code> </code></pre></details>`);
 	var root_11$3 = /* @__PURE__ */ from_html(`<section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Raw</h3> <!></section>`);
-	var root_4$14 = /* @__PURE__ */ from_html(`<!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Agent</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Code</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Version</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Type</dt><dd class="svelte-w40hu0"> </dd></dl></section> <!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Latest execution</h3> <!></section> <!>`, 1);
-	var root$25 = /* @__PURE__ */ from_html(`<dialog class="uc-ai-debug-dialog svelte-w40hu0"><div class="uc-ai-debug-header svelte-w40hu0"><h2 class="uc-ai-debug-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-bug"></span> Debug info</h2> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple" title="Close" aria-label="Close"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div> <div class="uc-ai-debug-body svelte-w40hu0"><!></div></dialog>`);
-	var $$css$29 = {
+	var root_4$15 = /* @__PURE__ */ from_html(`<!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Agent</h3> <dl class="uc-ai-debug-grid svelte-w40hu0"><dt class="svelte-w40hu0">Code</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Version</dt><dd class="svelte-w40hu0"> </dd> <dt class="svelte-w40hu0">Type</dt><dd class="svelte-w40hu0"> </dd></dl></section> <!> <section class="uc-ai-debug-section svelte-w40hu0"><h3 class="svelte-w40hu0">Latest execution</h3> <!></section> <!>`, 1);
+	var root$26 = /* @__PURE__ */ from_html(`<dialog class="uc-ai-debug-dialog svelte-w40hu0"><div class="uc-ai-debug-header svelte-w40hu0"><h2 class="uc-ai-debug-title svelte-w40hu0"><span aria-hidden="true" class="fa fa-bug"></span> Debug info</h2> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple" title="Close" aria-label="Close"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div> <div class="uc-ai-debug-body svelte-w40hu0"><!></div></dialog>`);
+	var $$css$30 = {
 		hash: "svelte-w40hu0",
 		code: ".uc-ai-debug-dialog.svelte-w40hu0 {padding:0;border:1px solid var(--uc-chat-component-border-color);width:90vw;max-width:34em;max-height:80vh;background:var(--uc-chat-component-background-color);color:var(--uc-chat-component-text-title-color);border-radius:var(--uc-chat-component-border-radius);box-shadow:var(--uc-chat-shadow-md), var(--uc-chat-shadow-sm);outline:none;font-family:var(--uc-chat-font-base);overflow:hidden;}.uc-ai-debug-dialog.svelte-w40hu0::backdrop {background-color:var(--jui-overlay-background-color, rgba(0, 0, 0, 0.25));}.uc-ai-debug-dialog.svelte-w40hu0,\n  .uc-ai-debug-dialog.svelte-w40hu0::backdrop {transition:display 0.2s allow-discrete,\n      overlay 0.2s allow-discrete,\n      opacity 0.2s;opacity:0;}.uc-ai-debug-dialog[open].svelte-w40hu0 {opacity:1;display:flex;flex-direction:column;&::backdrop {opacity:1;}}\n\n  @starting-style {.uc-ai-debug-dialog[open].svelte-w40hu0,\n    .uc-ai-debug-dialog[open].svelte-w40hu0::backdrop {opacity:0;}\n  }\n\n  @media (prefers-reduced-motion) {.uc-ai-debug-dialog.svelte-w40hu0,\n    .uc-ai-debug-dialog.svelte-w40hu0::backdrop {transition:none;}\n  }.uc-ai-debug-header.svelte-w40hu0 {display:flex;align-items:center;justify-content:space-between;padding:0.5em 0.75em;border-bottom:1px solid var(--uc-chat-component-border-color);flex:0 0 auto;}.uc-ai-debug-title.svelte-w40hu0 {margin:0;font-size:1.05em;font-weight:500;display:flex;align-items:center;gap:0.5em;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-body.svelte-w40hu0 {padding:0.75em;overflow-y:auto;min-height:0;}.uc-ai-debug-section.svelte-w40hu0 {margin-bottom:1em;}.uc-ai-debug-section.svelte-w40hu0:last-child {margin-bottom:0;}.uc-ai-debug-section.svelte-w40hu0 > h3:where(.svelte-w40hu0) {margin:0 0 0.4em;font-size:0.75em;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-grid.svelte-w40hu0 {display:grid;grid-template-columns:minmax(6em, auto) 1fr;gap:0.25em 0.75em;margin:0;font-size:0.85em;}.uc-ai-debug-grid.svelte-w40hu0 > dt:where(.svelte-w40hu0) {color:var(--uc-chat-component-text-muted-color);font-weight:400;}.uc-ai-debug-grid.svelte-w40hu0 > dd:where(.svelte-w40hu0) {margin:0;word-break:break-word;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-mono.svelte-w40hu0 {font-family:ui-monospace, \"SF Mono\", Menlo, Consolas, monospace;font-size:0.95em;}.uc-ai-debug-err.svelte-w40hu0 {color:var(--uc-chat-danger-color, #c62828);}.uc-ai-debug-error-box.svelte-w40hu0 {margin-bottom:1em;border:1px solid var(--uc-chat-danger-color, #c62828);border-left:3px solid var(--uc-chat-danger-color, #c62828);border-radius:0.4em;background-color:rgba(198, 40, 40, 0.06);}.uc-ai-debug-error-title.svelte-w40hu0 {display:flex;align-items:center;gap:0.4em;padding:0.4em 0.6em;font-weight:600;font-size:0.85em;color:var(--uc-chat-danger-color, #c62828);}.uc-ai-debug-error-box.svelte-w40hu0 pre:where(.svelte-w40hu0) {margin:0;padding:0 0.6em 0.6em;white-space:pre-wrap;word-break:break-word;font-size:0.85em;line-height:1.45;color:var(--uc-chat-component-text-title-color);}.uc-ai-debug-muted.svelte-w40hu0 {margin:0;font-size:0.85em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-error.svelte-w40hu0 {display:flex;flex-direction:column;align-items:center;gap:0.5em;padding:1em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-debug-raw.svelte-w40hu0 {border:1px solid var(--uc-chat-component-border-color);border-radius:0.4em;margin-bottom:0.4em;font-size:0.85em;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0) {display:flex;align-items:center;justify-content:space-between;gap:0.5em;cursor:pointer;padding:0.4em 0.6em;list-style:none;user-select:none;color:var(--uc-chat-component-text-muted-color);font-weight:500;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0)::-webkit-details-marker {display:none;}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0)::before {content:\"\\25B6\";font-size:0.7em;transition:transform 0.15s;flex-shrink:0;margin-right:0.25em;}.uc-ai-debug-raw[open].svelte-w40hu0 > summary:where(.svelte-w40hu0)::before {transform:rotate(90deg);}.uc-ai-debug-raw.svelte-w40hu0 > summary:where(.svelte-w40hu0) > span:where(.svelte-w40hu0):first-of-type {flex:1;}.uc-ai-debug-copy.svelte-w40hu0 {border:none;background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0 0.25em;font-size:1em;}.uc-ai-debug-raw.svelte-w40hu0 pre:where(.svelte-w40hu0) {margin:0;padding:0.5em 0.6em;background-color:var(--uc-chat-footer-background-color);overflow-x:auto;font-size:0.95em;line-height:1.45;border-top:1px solid var(--uc-chat-component-border-color);}"
 	};
 	function AiDebugDialog($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$29);
+		append_styles$1($$anchor, $$css$30);
 		let regionId = prop($$props, "regionId", 7), sessionId = prop($$props, "sessionId", 7), agentCode = prop($$props, "agentCode", 7), agentVersion = prop($$props, "agentVersion", 7);
 		let dialog = /* @__PURE__ */ state(void 0);
 		let loading = /* @__PURE__ */ state(false);
@@ -5970,7 +6026,7 @@ var UcApexChat = (function() {
 				flushSync();
 			}
 		};
-		var dialog_1 = root$25();
+		var dialog_1 = root$26();
 		var div = child(dialog_1);
 		var button = sibling(child(div), 2);
 		reset(div);
@@ -5980,20 +6036,20 @@ var UcApexChat = (function() {
 			Spinner($$anchor, {});
 		};
 		var consequent_1 = ($$anchor) => {
-			var div_2 = root_2$28();
+			var div_2 = root_2$29();
 			var button_1 = sibling(child(div_2), 4);
 			reset(div_2);
 			delegated("click", button_1, retry);
 			append($$anchor, div_2);
 		};
 		var consequent_2 = ($$anchor) => {
-			append($$anchor, root_3$21());
+			append($$anchor, root_3$22());
 		};
 		var consequent_10 = ($$anchor) => {
-			var fragment_1 = root_4$14();
+			var fragment_1 = root_4$15();
 			var node_1 = first_child(fragment_1);
 			var consequent_3 = ($$anchor) => {
-				var div_3 = root_5$10();
+				var div_3 = root_5$11();
 				var pre = sibling(child(div_3), 2);
 				var text = child(pre, true);
 				reset(pre);
@@ -6019,7 +6075,7 @@ var UcApexChat = (function() {
 			reset(section);
 			var node_2 = sibling(section, 2);
 			var consequent_4 = ($$anchor) => {
-				var section_1 = root_6$7();
+				var section_1 = root_6$8();
 				var dl_1 = sibling(child(section_1), 2);
 				var dd_3 = sibling(child(dl_1));
 				var text_4 = child(dd_3, true);
@@ -6240,6 +6296,7 @@ var UcApexChat = (function() {
 	var AI_ROLE_ASSISTANT = "assistant";
 	var AI_ROLE_TOOL_RESULT = "tool_result";
 	var AI_ROLE_TOOL_STEP = "tool_step";
+	var AI_ROLE_ACTION_NOTE = "action_note";
 	var GUARDRAIL_KIND_BUDGET = "budget";
 	var GUARDRAIL_KIND_RATE = "rate";
 	var GUARDRAIL_KIND_TOOL_RATE = "tool_rate";
@@ -6296,14 +6353,14 @@ var UcApexChat = (function() {
 	var FEEDBACK_THANKS = "Thanks for the feedback.";
 	//#endregion
 	//#region src/AiGuardrailBanner.svelte
-	var root$24 = /* @__PURE__ */ from_html(`<div><span aria-hidden="true"></span> <span class="uc-ai-guardrail-text svelte-s7otyc"> </span> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple uc-ai-guardrail-close svelte-s7otyc" title="Dismiss" aria-label="Dismiss notice"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div>`);
-	var $$css$28 = {
+	var root$25 = /* @__PURE__ */ from_html(`<div><span aria-hidden="true"></span> <span class="uc-ai-guardrail-text svelte-s7otyc"> </span> <button type="button" class="t-Button t-Button--noLabel t-Button--icon t-Button--simple uc-ai-guardrail-close svelte-s7otyc" title="Dismiss" aria-label="Dismiss notice"><span aria-hidden="true" class="t-Icon fa fa-close"></span></button></div>`);
+	var $$css$29 = {
 		hash: "svelte-s7otyc",
 		code: "\n  /* A coloured left rail is now unique to notices. It used to be shared with the\n     tool card, where it meant nothing in particular — so severity and \"this is a\n     tool\" looked like the same thing. */.uc-ai-guardrail.svelte-s7otyc {display:flex;align-items:center;gap:var(--uc-chat-space-2);flex:0 0 auto;padding:var(--uc-chat-space-2) var(--uc-chat-space-2)\n      var(--uc-chat-space-2) var(--uc-chat-space-3);font-size:0.85em;line-height:1.35;\n    /* Tint the theme's own warning colour into the surface rather than shipping\n       a hand-picked amber. The old #fff8e1 / #7a4f00 pair stayed cream-on-brown\n       in dark mode, where it was the brightest thing on the screen. Text keeps\n       the theme's text colour: --ut-palette-warning is #ffc628 in Vita and\n       would fail contrast as a foreground. */color:var(--uc-chat-component-text-title-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-warning-color) 14%,\n      var(--uc-chat-surface-background-color)\n    );border-left:3px solid var(--uc-chat-warning-color);z-index:1;}.uc-ai-guardrail.svelte-s7otyc > .t-Icon:where(.svelte-s7otyc) {color:var(--uc-chat-warning-color);flex:0 0 auto;}\n\n  /* A hit is a refusal, not a caution — reuse the error colour already used for\n     failed turns so the two read as the same severity. */.uc-ai-guardrail.is-hit.svelte-s7otyc {background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 10%,\n      var(--uc-chat-surface-background-color)\n    );border-left-color:var(--uc-chat-danger-color);}.uc-ai-guardrail.is-hit.svelte-s7otyc > .t-Icon:where(.svelte-s7otyc) {color:var(--uc-chat-danger-color);}.uc-ai-guardrail-text.svelte-s7otyc {flex:1;min-width:0;}\n\n  /* An inline dismiss inside a tinted strip, not a toolbar button: t-Button--simple\n     still paints a border and a background, which read as a boxed X floating on\n     the tint. Strip the chrome, keep the hit area and the focus ring. */.uc-ai-guardrail-close.svelte-s7otyc {flex:0 0 auto;color:inherit;background-color:transparent;border-color:transparent;box-shadow:none;}.uc-ai-guardrail-close.svelte-s7otyc:hover {background-color:color-mix(\n      in srgb,\n      var(--uc-chat-component-text-title-color) 8%,\n      transparent\n    );border-color:transparent;}"
 	};
 	function AiGuardrailBanner($$anchor, $$props) {
 		push($$props, true);
-		append_styles$1($$anchor, $$css$28);
+		append_styles$1($$anchor, $$css$29);
 		/**
 		* Guardrail notice strip, shown between the transcript and the composer.
 		*
@@ -6356,7 +6413,7 @@ var UcApexChat = (function() {
 				flushSync();
 			}
 		};
-		var div = root$24();
+		var div = root$25();
 		let classes;
 		var span = child(div);
 		var span_1 = sibling(span, 2);
@@ -6382,6 +6439,416 @@ var UcApexChat = (function() {
 		kind: {},
 		text: {},
 		onDismiss: {}
+	}, [], [], { mode: "open" });
+	//#endregion
+	//#region src/approvals.js
+	var MAX_ARGUMENT_CHARS = 2e4;
+	var APPROVAL_PENDING = "pending";
+	var APPROVAL_APPROVED = "approved";
+	var APPROVAL_DENIED = "denied";
+	var APPROVAL_EXPIRED = "expired";
+	var APPROVAL_UNAVAILABLE = "unavailable";
+	/**
+	* @param {any} raw - `approvals` of a fetch response
+	* @returns {aiApprovalObject[]}
+	*/
+	function normalizeApprovals(raw) {
+		if (!Array.isArray(raw)) return [];
+		let out = [];
+		for (let a of raw) {
+			if (!a || typeof a !== "object") continue;
+			if (!Number.isInteger(a.approvalId) || a.approvalId < 0) continue;
+			if (typeof a.toolCode !== "string" || !a.toolCode) continue;
+			out.push({
+				approvalId: a.approvalId,
+				toolCode: a.toolCode,
+				toolDescription: typeof a.toolDescription === "string" ? a.toolDescription : void 0,
+				arguments: typeof a.arguments === "string" ? a.arguments : "",
+				createdAt: typeof a.createdAt === "string" ? a.createdAt : void 0,
+				expiresAt: typeof a.expiresAt === "string" ? a.expiresAt : void 0
+			});
+		}
+		return out;
+	}
+	var INVISIBLE_RE = /[\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}\u{feff}]/gu;
+	function showInvisible(text) {
+		return text.replace(INVISIBLE_RE, (c) => `\\u${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}`);
+	}
+	function cut(text, max) {
+		if (text.length <= max) return {
+			text,
+			cut: false
+		};
+		let end = max;
+		let last = text.charCodeAt(end - 1);
+		if (last >= 55296 && last <= 56319) end -= 1;
+		return {
+			text: text.slice(0, end),
+			cut: true
+		};
+	}
+	/**
+	* The arguments as the card shows them. The text is pretty-printed only when
+	* that changes nothing but whitespace: the compact form of the parsed value
+	* must equal the raw text. Duplicate keys, number forms such as 1.0 or very big
+	* numbers, escapes, and re-ordered keys all fail this test, and the card then
+	* shows the raw text exactly as the model sent it.
+	*
+	* @param {string} raw
+	* @param {number} [max]
+	* @returns {{text: string, cut: boolean, total: number}}
+	*/
+	function formatApprovalArguments(raw, max = MAX_ARGUMENT_CHARS) {
+		let source = typeof raw === "string" ? raw : "";
+		let shown = source;
+		try {
+			let parsed = JSON.parse(source);
+			if (parsed !== null && typeof parsed === "object") {
+				if (JSON.stringify(parsed) === source.trim()) shown = JSON.stringify(parsed, null, 2);
+			}
+		} catch {}
+		let { text, cut: wasCut } = cut(shown, max);
+		return {
+			text: showInvisible(text),
+			cut: wasCut,
+			total: shown.length
+		};
+	}
+	/**
+	* Plain text of the tool description, cut to a short length.
+	* @param {string|undefined} raw
+	* @returns {string}
+	*/
+	function formatToolDescription(raw) {
+		if (typeof raw !== "string") return "";
+		let { text, cut: wasCut } = cut(raw.replace(/\s+/g, " ").trim(), 500);
+		return showInvisible(wasCut ? `${text}…` : text);
+	}
+	/**
+	* What the reply of AI_APPROVE / AI_DENY means for the card and the chat.
+	*
+	* kind "started": the resume turn is queued. Poll for `userMessageId`.
+	* kind "saved":   the decision is stored but no turn was queued.
+	* kind "refused": nothing changed. `state` is the card state to show.
+	*
+	* @param {any} res
+	* @param {boolean} approve
+	* @returns {{kind: "started", state: string, userMessageId: number}
+	*   | {kind: "saved", state: string, message: string}
+	*   | {kind: "refused", state: string, message: string}}
+	*/
+	function decisionOutcome(res, approve) {
+		let state = approve ? APPROVAL_APPROVED : APPROVAL_DENIED;
+		if (res && res.decided === true) {
+			if (Number.isInteger(res.userMessageId)) return {
+				kind: "started",
+				state,
+				userMessageId: res.userMessageId
+			};
+			return {
+				kind: "saved",
+				state,
+				message: "Your decision is saved, but the follow-up could not start. Send a message to continue."
+			};
+		}
+		switch (res?.reason) {
+			case "expired": return {
+				kind: "refused",
+				state: APPROVAL_EXPIRED,
+				message: "This request expired. The call did not run."
+			};
+			case "already_decided": return {
+				kind: "refused",
+				state: APPROVAL_UNAVAILABLE,
+				message: "This request was already decided, maybe in another tab."
+			};
+			case "forbidden": return {
+				kind: "refused",
+				state: APPROVAL_UNAVAILABLE,
+				message: "You are not allowed to decide this request."
+			};
+			case "agent_mismatch": return {
+				kind: "refused",
+				state: APPROVAL_UNAVAILABLE,
+				message: "This chat region does not match the conversation."
+			};
+			case "not_found": return {
+				kind: "refused",
+				state: APPROVAL_UNAVAILABLE,
+				message: "This request is no longer available."
+			};
+			case "turn_running": return {
+				kind: "refused",
+				state: APPROVAL_PENDING,
+				message: "A response is still running. Decide when it is done."
+			};
+			default: return {
+				kind: "refused",
+				state: APPROVAL_PENDING,
+				message: "The decision was not accepted. Try again."
+			};
+		}
+	}
+	/**
+	* Message for a failed AI_APPROVE / AI_DENY call (a transport or an ORA error).
+	* Fallback only: the server answers a caller who may not decide, and a region
+	* for another agent, with the reasons "forbidden" and "agent_mismatch" (see
+	* `decisionOutcome`). Older servers raise -20002 and -20005 instead.
+	* @param {any} err
+	* @returns {string}
+	*/
+	function decisionErrorMessage(err) {
+		let text = "";
+		try {
+			text = String(err?.responseText ?? err?.message ?? err ?? "");
+		} catch {
+			text = "";
+		}
+		if (/20002\b/.test(text)) return "You are not allowed to decide this request.";
+		if (/20005\b/.test(text)) return "This chat region does not match the conversation.";
+		return "The decision could not be sent. Try again.";
+	}
+	/**
+	* Text for the aria-live region when new requests appear.
+	* @param {aiApprovalObject[]} fresh - requests the page did not know before
+	* @returns {string}
+	*/
+	function approvalAnnouncement(fresh) {
+		if (!fresh.length) return "";
+		if (fresh.length === 1) return `The assistant needs your approval to run ${fresh[0].toolCode}.`;
+		return `The assistant needs your approval for ${fresh.length} tool calls.`;
+	}
+	//#endregion
+	//#region src/AiApprovalCard.svelte
+	var root_1$23 = /* @__PURE__ */ from_html(`<p class="uc-ai-approval-description svelte-16yhlm8"> </p>`);
+	var root_3$21 = /* @__PURE__ */ from_html(`<p class="uc-ai-approval-cut svelte-16yhlm8"> </p>`);
+	var root_2$28 = /* @__PURE__ */ from_html(`<pre class="uc-ai-approval-args svelte-16yhlm8" role="region" tabindex="0" aria-label="Arguments of the call"> </pre> <!>`, 1);
+	var root_4$14 = /* @__PURE__ */ from_html(`<p class="uc-ai-approval-description svelte-16yhlm8">The call has no arguments.</p>`);
+	var root_5$10 = /* @__PURE__ */ from_html(`<button type="button" class="t-Button t-Button--small t-Button--hot uc-ai-approval-btn svelte-16yhlm8">Approve</button> <button type="button" class="t-Button t-Button--small uc-ai-approval-btn svelte-16yhlm8">Deny</button>`, 1);
+	var root_6$7 = /* @__PURE__ */ from_html(`<strong> </strong>`);
+	var root$24 = /* @__PURE__ */ from_html(`<div class="uc-ai-approval-wrap svelte-16yhlm8"><div role="group"><div class="uc-ai-approval-header svelte-16yhlm8"><span aria-hidden="true" class="t-Icon fa fa-shield uc-ai-approval-icon svelte-16yhlm8"></span> <span class="uc-ai-approval-title">Approval needed: <span class="uc-ai-approval-tool svelte-16yhlm8"> </span></span></div> <!> <!> <div class="uc-ai-approval-footer svelte-16yhlm8"><!> <span class="uc-ai-approval-status svelte-16yhlm8" role="status" tabindex="-1"><!> <!></span></div></div></div>`);
+	var $$css$28 = {
+		hash: "svelte-16yhlm8",
+		code: ".uc-ai-approval-wrap.svelte-16yhlm8 {display:flex;justify-content:flex-start;padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1)\n      calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}\n\n  /* The same card shape as a tool step, with the warning accent of a guardrail\n     strip: this one asks for something, so it must not read as history. */.uc-ai-approval.svelte-16yhlm8 {width:100%;max-width:min(100%, 48em);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-warning-color) 8%,\n      var(--uc-chat-surface-background-color)\n    );border:1px solid var(--uc-chat-component-border-color);border-left:3px solid var(--uc-chat-warning-color);border-radius:var(--uc-chat-radius-md);overflow:hidden;font-size:0.85em;line-height:1.4;}\n\n  /* Once decided, the card is a record. Drop the accent fill. */.uc-ai-approval.svelte-16yhlm8:not(.is-pending) {background-color:transparent;border-left-color:var(--uc-chat-component-border-color);}.uc-ai-approval-header.svelte-16yhlm8 {display:flex;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3) 0;color:var(--uc-chat-component-text-title-color);font-weight:600;}.uc-ai-approval-icon.svelte-16yhlm8 {color:var(--uc-chat-warning-color);flex:0 0 auto;}.uc-ai-approval.svelte-16yhlm8:not(.is-pending) .uc-ai-approval-icon:where(.svelte-16yhlm8) {color:var(--uc-chat-component-text-muted-color);}.uc-ai-approval-tool.svelte-16yhlm8 {font-family:var(--uc-chat-font-mono);font-weight:500;overflow-wrap:anywhere;}.uc-ai-approval-description.svelte-16yhlm8 {margin:0;padding:var(--uc-chat-space-1) var(--uc-chat-space-3) 0;color:var(--uc-chat-component-text-muted-color);}.uc-ai-approval-args.svelte-16yhlm8 {margin:var(--uc-chat-space-2) 0 0;padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);font-family:var(--uc-chat-font-mono);font-size:0.95em;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:14em;overflow:auto;}.uc-ai-approval-cut.svelte-16yhlm8 {margin:0;padding:var(--uc-chat-space-1) var(--uc-chat-space-3) 0;color:var(--uc-chat-danger-color);}.uc-ai-approval-footer.svelte-16yhlm8 {display:flex;flex-wrap:wrap;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);}.uc-ai-approval-status.svelte-16yhlm8 {flex:1 1 10em;min-width:0;color:var(--uc-chat-component-text-muted-color);}.uc-ai-approval-btn[aria-disabled=\"true\"].svelte-16yhlm8 {opacity:0.55;cursor:not-allowed;}.uc-ai-approval-status.svelte-16yhlm8:focus-visible {outline:2px solid var(--uc-chat-accent-color);outline-offset:2px;}"
+	};
+	function AiApprovalCard($$anchor, $$props) {
+		push($$props, true);
+		append_styles$1($$anchor, $$css$28);
+		/**
+		* Approval card: a tool call that waits for the decision of the user.
+		*
+		* Everything on the card is plain text. The tool code and the description come
+		* from the developer, the arguments are the frozen text of the call exactly as
+		* the model sent it (see `formatApprovalArguments`). No `{@html}`, and no text
+		* of the model outside the arguments, because the user decides on the
+		* arguments and not on a summary.
+		*
+		* The pane owns the decision (it starts the resume turn and polls for it), so
+		* this component only reports a click.
+		*
+		* @typedef {Object} Props
+		* @property {aiApprovalObject} approval
+		* @property {string} status APPROVAL_* card state
+		* @property {string} [message] why a decision was not accepted, or a hint
+		* @property {boolean} [busy] a decision of this card is in flight
+		* @property {boolean} [disabled] a turn runs or another decision is in flight
+		* @property {(approvalId: number, approve: boolean) => void} onDecide
+		*/
+		/** @type {Props} */
+		let approval = prop($$props, "approval", 7), status = prop($$props, "status", 7), message = prop($$props, "message", 7, ""), busy = prop($$props, "busy", 7, false), disabled = prop($$props, "disabled", 7, false), onDecide = prop($$props, "onDecide", 7);
+		let titleId = /* @__PURE__ */ user_derived(() => `ucai-approval-${approval().approvalId}-title`);
+		let description = /* @__PURE__ */ user_derived(() => formatToolDescription(approval().toolDescription));
+		let args = /* @__PURE__ */ user_derived(() => formatApprovalArguments(approval().arguments));
+		let isPending = /* @__PURE__ */ user_derived(() => status() === APPROVAL_PENDING);
+		let statusEl = /* @__PURE__ */ state(void 0);
+		const STATE_LABEL = {
+			[APPROVAL_APPROVED]: "Approved",
+			[APPROVAL_DENIED]: "Denied",
+			[APPROVAL_EXPIRED]: "Expired",
+			[APPROVAL_UNAVAILABLE]: "Not available"
+		};
+		let stateLabel = /* @__PURE__ */ user_derived(() => STATE_LABEL[status()] ?? "");
+		let restoreFocus = false;
+		let lastButton = null;
+		function decide(approve, event) {
+			if (disabled()) return;
+			restoreFocus = true;
+			lastButton = event.currentTarget;
+			onDecide()(approval().approvalId, approve);
+		}
+		let _prevState = APPROVAL_PENDING;
+		let _prevBusy = false;
+		user_effect(() => {
+			let s = status();
+			let b = busy();
+			if (restoreFocus) {
+				if (s !== "pending" && s !== _prevState) {
+					restoreFocus = false;
+					tick().then(() => get(statusEl)?.focus());
+				} else if (s === "pending" && _prevBusy && !b) {
+					restoreFocus = false;
+					tick().then(() => lastButton?.focus());
+				}
+			}
+			_prevState = s;
+			_prevBusy = b;
+		});
+		var $$exports = {
+			get approval() {
+				return approval();
+			},
+			set approval($$value) {
+				approval($$value);
+				flushSync();
+			},
+			get status() {
+				return status();
+			},
+			set status($$value) {
+				status($$value);
+				flushSync();
+			},
+			get message() {
+				return message();
+			},
+			set message($$value = "") {
+				message($$value);
+				flushSync();
+			},
+			get busy() {
+				return busy();
+			},
+			set busy($$value = false) {
+				busy($$value);
+				flushSync();
+			},
+			get disabled() {
+				return disabled();
+			},
+			set disabled($$value = false) {
+				disabled($$value);
+				flushSync();
+			},
+			get onDecide() {
+				return onDecide();
+			},
+			set onDecide($$value) {
+				onDecide($$value);
+				flushSync();
+			}
+		};
+		var div = root$24();
+		var div_1 = child(div);
+		var div_2 = child(div_1);
+		var span = sibling(child(div_2), 2);
+		var span_1 = sibling(child(span));
+		var text = child(span_1, true);
+		reset(span_1);
+		reset(span);
+		reset(div_2);
+		var node = sibling(div_2, 2);
+		var consequent = ($$anchor) => {
+			var p = root_1$23();
+			var text_1 = child(p, true);
+			reset(p);
+			template_effect(() => set_text(text_1, get(description)));
+			append($$anchor, p);
+		};
+		if_block(node, ($$render) => {
+			if (get(description)) $$render(consequent);
+		});
+		var node_1 = sibling(node, 2);
+		var consequent_2 = ($$anchor) => {
+			var fragment = root_2$28();
+			var pre = first_child(fragment);
+			var text_2 = child(pre, true);
+			reset(pre);
+			var node_2 = sibling(pre, 2);
+			var consequent_1 = ($$anchor) => {
+				var p_1 = root_3$21();
+				var text_3 = child(p_1);
+				reset(p_1);
+				template_effect(() => set_text(text_3, `Only the first ${get(args).text.length ?? ""} of ${get(args).total ?? ""} characters are shown.
+          Deny the call if you cannot check the rest.`));
+				append($$anchor, p_1);
+			};
+			if_block(node_2, ($$render) => {
+				if (get(args).cut) $$render(consequent_1);
+			});
+			template_effect(() => set_text(text_2, get(args).text));
+			append($$anchor, fragment);
+		};
+		var alternate = ($$anchor) => {
+			append($$anchor, root_4$14());
+		};
+		if_block(node_1, ($$render) => {
+			if (get(args).text) $$render(consequent_2);
+			else $$render(alternate, -1);
+		});
+		var div_3 = sibling(node_1, 2);
+		var node_3 = child(div_3);
+		var consequent_3 = ($$anchor) => {
+			var fragment_1 = root_5$10();
+			var button = first_child(fragment_1);
+			var button_1 = sibling(button, 2);
+			template_effect(() => {
+				set_attribute(button, "aria-label", `Approve ${approval().toolCode ?? ""}`);
+				set_attribute(button, "aria-disabled", disabled());
+				set_attribute(button_1, "aria-label", `Deny ${approval().toolCode ?? ""}`);
+				set_attribute(button_1, "aria-disabled", disabled());
+			});
+			delegated("click", button, (e) => decide(true, e));
+			delegated("click", button_1, (e) => decide(false, e));
+			append($$anchor, fragment_1);
+		};
+		if_block(node_3, ($$render) => {
+			if (get(isPending)) $$render(consequent_3);
+		});
+		var span_2 = sibling(node_3, 2);
+		var node_4 = child(span_2);
+		var consequent_4 = ($$anchor) => {
+			var strong = root_6$7();
+			var text_4 = child(strong);
+			reset(strong);
+			template_effect(() => set_text(text_4, `${get(stateLabel) ?? ""}.`));
+			append($$anchor, strong);
+		};
+		if_block(node_4, ($$render) => {
+			if (get(stateLabel)) $$render(consequent_4);
+		});
+		var node_5 = sibling(node_4, 2);
+		var consequent_5 = ($$anchor) => {
+			var text_5 = text$1();
+			template_effect(() => set_text(text_5, message()));
+			append($$anchor, text_5);
+		};
+		if_block(node_5, ($$render) => {
+			if (message()) $$render(consequent_5);
+		});
+		reset(span_2);
+		bind_this(span_2, ($$value) => set(statusEl, $$value), () => get(statusEl));
+		reset(div_3);
+		reset(div_1);
+		reset(div);
+		template_effect(() => {
+			set_class(div_1, 1, `uc-ai-approval is-${status() ?? ""}`, "svelte-16yhlm8");
+			set_attribute(div_1, "aria-labelledby", get(titleId));
+			set_attribute(div_1, "aria-busy", busy());
+			set_attribute(div_1, "data-approval-id", approval().approvalId);
+			set_attribute(span, "id", get(titleId));
+			set_text(text, approval().toolCode);
+		});
+		append($$anchor, div);
+		return pop($$exports);
+	}
+	delegate(["click"]);
+	create_custom_element(AiApprovalCard, {
+		approval: {},
+		status: {},
+		message: {},
+		busy: {},
+		disabled: {},
+		onDecide: {}
 	}, [], [], { mode: "open" });
 	//#endregion
 	//#region src/AiFeedbackControl.svelte
@@ -11203,7 +11670,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	var root_9 = /* @__PURE__ */ from_html(`<!> <span class="ucai-w-il-body svelte-274jwy"><span class="ucai-w-il-title svelte-274jwy"> </span> <span class="ucai-w-il-detail svelte-274jwy"><!> <!> <!></span></span> <!>`, 1);
 	var root_17$1 = /* @__PURE__ */ from_html(`<h4 class="ucai-w-title"> </h4>`);
 	var root_19$1 = /* @__PURE__ */ from_html(`<button type="button" class="ucai-w-il-row is-action svelte-274jwy"><!></button>`);
-	var root_20 = /* @__PURE__ */ from_html(`<div class="ucai-w-il-row svelte-274jwy"><!></div>`);
+	var root_20$1 = /* @__PURE__ */ from_html(`<div class="ucai-w-il-row svelte-274jwy"><!></div>`);
 	var root_18$1 = /* @__PURE__ */ from_html(`<li class="ucai-w-il-item svelte-274jwy"><!></li>`);
 	var root$20 = /* @__PURE__ */ from_html(`<div class="ucai-w ucai-w-il"><!> <ul class="ucai-w-il-list svelte-274jwy" role="list"></ul></div>`);
 	var $$css$24 = {
@@ -11317,7 +11784,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				append($$anchor, button);
 			};
 			var alternate_1 = ($$anchor) => {
-				var div_1 = root_20();
+				var div_1 = root_20$1();
 				content(child(div_1), () => get(row), () => `${uid}-d${i}`);
 				reset(div_1);
 				append($$anchor, div_1);
@@ -11750,16 +12217,17 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	var root_11 = /* @__PURE__ */ from_html(`<span class="uc-ai-copy-feedback svelte-1ajl9q">Copied</span>`);
 	var root_12 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg-feedback svelte-1ajl9q"><!></div>`);
 	var root_2$19 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-msg-assistant svelte-1ajl9q"><!> <div><div class="uc-ai-avatar svelte-1ajl9q" aria-hidden="true"><span></span></div> <div><!></div></div> <div class="uc-ai-msg-meta svelte-1ajl9q"><span class="uc-ai-msg-time"> </span> <!> <button type="button" class="uc-ai-copy-btn svelte-1ajl9q"><span aria-hidden="true"></span> <!></button></div> <!></div>`);
-	var root_14 = /* @__PURE__ */ from_html(`<span> </span>`);
-	var root_15 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Input</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <pre class="svelte-1ajl9q"><code> </code></pre></details>`);
-	var root_16 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-row uc-ai-tool-running svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview uc-ai-tool-pending svelte-1ajl9q">running…</span></div>`);
-	var root_18 = /* @__PURE__ */ from_html(`<pre class="svelte-1ajl9q"><code> </code></pre>`);
-	var root_19 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-text-output svelte-1ajl9q"> </div>`);
-	var root_17 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <!></details>`);
-	var root_13 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-tool-step-wrap svelte-1ajl9q"><div><div class="uc-ai-tool-step-header svelte-1ajl9q"><span aria-hidden="true"><span></span></span> <span class="uc-ai-tool-step-name svelte-1ajl9q"> </span> <!></div> <div class="uc-ai-tool-step-body svelte-1ajl9q"><!> <!></div></div></div>`);
+	var root_13 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-action-note-wrap svelte-1ajl9q"><div><span aria-hidden="true"></span> <span> </span></div></div>`);
+	var root_15 = /* @__PURE__ */ from_html(`<span> </span>`);
+	var root_16 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Input</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <pre class="svelte-1ajl9q"><code> </code></pre></details>`);
+	var root_17 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-row uc-ai-tool-running svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview uc-ai-tool-pending svelte-1ajl9q">running…</span></div>`);
+	var root_19 = /* @__PURE__ */ from_html(`<pre class="svelte-1ajl9q"><code> </code></pre>`);
+	var root_20 = /* @__PURE__ */ from_html(`<div class="uc-ai-tool-text-output svelte-1ajl9q"> </div>`);
+	var root_18 = /* @__PURE__ */ from_html(`<details class="uc-ai-tool-row svelte-1ajl9q"><summary class="svelte-1ajl9q"><span class="uc-ai-tool-label svelte-1ajl9q">Output</span> <span class="uc-ai-tool-preview svelte-1ajl9q"> </span></summary> <!></details>`);
+	var root_14 = /* @__PURE__ */ from_html(`<div class="uc-ai-msg uc-ai-tool-step-wrap svelte-1ajl9q"><div><div class="uc-ai-tool-step-header svelte-1ajl9q"><span aria-hidden="true"><span></span></span> <span class="uc-ai-tool-step-name svelte-1ajl9q"> </span> <!></div> <div class="uc-ai-tool-step-body svelte-1ajl9q"><!> <!></div></div></div>`);
 	var $$css$20 = {
 		hash: "svelte-1ajl9q",
-		code: "\n  /* ======================================================================\n     Layout\n     ----------------------------------------------------------------------\n     The assistant column used to have FOUR different left edges: the meta row\n     (2.6em at 0.7em font-size), the reasoning block (2.6em at 0.78em), the\n     bubble (avatar + gap) and the tool card (3.35em). Because `em` resolves\n     against each element's own font-size, none of those nominally-equal\n     indents produced the same pixel. The gutter is now owned by the COLUMN,\n     which is always at 1em, and the avatar hangs back into it — so every child\n     shares one edge no matter what it scales its text to.\n     ====================================================================== */.uc-ai-msg.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);}.uc-ai-msg-user.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-end;}.uc-ai-msg-assistant.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-start;padding-left:calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-msg-row.svelte-1ajl9q {display:flex;align-items:flex-start;gap:calc(var(--uc-chat-ai-gutter) - var(--uc-chat-ai-avatar-size));\n    /* Pull the avatar out into the gutter the column reserved for it. */margin-left:calc(-1 * var(--uc-chat-ai-gutter));max-width:calc(100% + var(--uc-chat-ai-gutter));}\n\n  /* ======================================================================\n     Avatar\n     ----------------------------------------------------------------------\n     Was a 135deg gradient between --uc-chat-color-31 and --uc-chat-color-41 —\n     a variable this component never defines, so the second stop fell back to\n     the first and the whole gradient painted a flat colour anyway. A drop\n     shadow on a 32px circle is decoration, not hierarchy. Both are gone; the\n     fill is the app's own primary, and the glyph its guaranteed contrast.\n     ====================================================================== */.uc-ai-avatar.svelte-1ajl9q {width:var(--uc-chat-ai-avatar-size);height:var(--uc-chat-ai-avatar-size);border-radius:50%;background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);display:flex;align-items:center;justify-content:center;flex-shrink:0;\n    /* Must stay at 1em: `width: 2em` resolves against the element's OWN\n       font-size, so the old `font-size: 0.85em` quietly made the avatar 27px\n       wide while the column reserved a 32px gutter for it — which is how the\n       bubble ended up 5px left of everything below it. The glyph is scaled\n       instead. */font-size:1em;}.uc-ai-avatar.svelte-1ajl9q > span:where(.svelte-1ajl9q) {font-size:0.85em;line-height:1;}\n\n  /* ======================================================================\n     Bubbles\n     ----------------------------------------------------------------------\n     One radius for both sides. The old asymmetric \"tail\" corner (1em / 0.25em)\n     is the single most dated thing in the component and it made the two\n     speakers look like they came from different design systems.\n     ====================================================================== */.uc-ai-msg-bubble.svelte-1ajl9q {border-radius:var(--uc-chat-radius-lg);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);line-height:1.5;font-size:0.9em;word-break:break-word;}\n\n  /* A bubble that holds a widget fills the column: a chart or table sizes\n     itself from its container, and a shrink-to-fit bubble has none. */.uc-ai-msg-row-wide.svelte-1ajl9q {width:calc(100% + var(--uc-chat-ai-gutter));}.uc-ai-msg-bubble-wide.svelte-1ajl9q {flex:1 1 auto;min-width:0;}\n\n  /* Text and widgets in the order the server cut them. Stat cards are compact\n     slots, so a run of them wraps side by side; everything else takes the row. */.ucai-parts.svelte-1ajl9q {display:flex;flex-wrap:wrap;align-items:stretch;gap:var(--uc-chat-space-2);min-width:0;}.ucai-part-text.svelte-1ajl9q {flex:1 1 100%;min-width:0;}.ucai-part-rejected.svelte-1ajl9q {margin:var(--uc-chat-space-1) 0 0;font-size:0.8em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-bubble-user.svelte-1ajl9q {background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);\n    /* Cap the measure so a pasted paragraph does not stretch edge to edge in a\n       wide region. */max-width:min(85%, 40em);}\n\n  /* Fill + hairline, and nothing else. It previously carried a fill AND a\n     border AND a shadow, so every message asked to be read as \"raised\" and the\n     transcript had no depth left to spend on anything that mattered. */.uc-ai-msg-bubble-assistant.svelte-1ajl9q {background-color:var(--uc-chat-surface-background-color);border:1px solid var(--uc-chat-component-border-color);max-width:min(100%, 48em);}\n\n  /* A failed turn is the one message that may shout: tinted fill plus a danger\n     outline, matching the guardrail strip's \"refusal\" treatment. The old\n     3px left rail is dropped — it was the same device the tool card used for\n     something entirely different. */.uc-ai-msg-bubble-error.svelte-1ajl9q {border-color:var(--uc-chat-danger-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 8%,\n      var(--uc-chat-surface-background-color)\n    );}.uc-ai-msg-bubble-assistant p:first-child {margin-top:0;}.uc-ai-msg-bubble-assistant p:last-child {margin-bottom:0;}\n  /* Headings inside an answer were rendering at browser default sizes — an\n     `###` came out larger than the region title. Scale them to the bubble. */\n    .uc-ai-msg-bubble-assistant h1,\n    .uc-ai-msg-bubble-assistant h2,\n    .uc-ai-msg-bubble-assistant h3,\n    .uc-ai-msg-bubble-assistant h4\n   {font-size:1.05em;font-weight:600;line-height:1.35;margin:var(--uc-chat-space-3) 0 var(--uc-chat-space-1);}\n    .uc-ai-msg-bubble-assistant h1:first-child,\n    .uc-ai-msg-bubble-assistant h2:first-child,\n    .uc-ai-msg-bubble-assistant h3:first-child,\n    .uc-ai-msg-bubble-assistant h4:first-child\n   {margin-top:0;}\n  /* An inset payload is expressed by its fill alone — adding a border as well\n     made every code block look like a nested card. */.uc-ai-msg-bubble-assistant pre {background-color:var(--uc-chat-inset-background-color);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-radius:var(--uc-chat-radius-md);overflow-x:auto;font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant code {font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant ul, .uc-ai-msg-bubble-assistant ol {padding-left:1.5em;margin:var(--uc-chat-space-2) 0;}.uc-ai-msg-bubble-assistant blockquote {border-left:2px solid var(--uc-chat-component-border-color);margin:var(--uc-chat-space-2) 0;padding:0.1em 0 0.1em var(--uc-chat-space-3);color:var(--uc-chat-component-text-muted-color);}\n\n  /* ======================================================================\n     Meta row\n     ====================================================================== */.uc-ai-msg-meta.svelte-1ajl9q {display:flex;gap:var(--uc-chat-space-2);margin-top:var(--uc-chat-space-1);\n    /* Aligned by the column, not by a hand-tuned indent that the 0.7em\n       font-size then silently shrank. */margin-left:0;font-size:0.7em;color:var(--uc-chat-component-text-muted-color);\n    /* Weight 200 exists in almost no UI font: it either snapped back to\n       regular or, in a theme with real light weights (Redwood), rendered\n       spindly. */font-weight:400;flex-wrap:wrap;align-items:center;min-height:1.6em;}\n\n  /* Feedback sits on its own line below the meta row, aligned with the bubble\n     column. Full width so the comment box has room to open beneath it. */.uc-ai-msg-feedback.svelte-1ajl9q {align-self:stretch;max-width:min(100%, 48em);margin-top:var(--uc-chat-space-1);font-size:0.75em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-tokens.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-1);}\n\n  /* Copy button: hover/focus-reveal but always in the tab order. */.uc-ai-copy-btn.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);border:none;border-radius:var(--uc-chat-radius-sm);background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0.15em 0.3em;font-size:1em;opacity:0;transition:opacity 0.15s;}.uc-ai-copy-btn.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);color:var(--uc-chat-component-text-title-color);}.uc-ai-msg-assistant.svelte-1ajl9q:hover .uc-ai-copy-btn:where(.svelte-1ajl9q),\n  .uc-ai-copy-btn.svelte-1ajl9q:focus-visible {opacity:1;}\n\n  /* Nothing hovers on a touch screen. */\n  @media (hover: none) {.uc-ai-copy-btn.svelte-1ajl9q {opacity:1;}\n  }.uc-ai-copy-feedback.svelte-1ajl9q {font-size:0.95em;}\n\n  /* ======================================================================\n     Reasoning (collapsible)\n     ====================================================================== */.uc-ai-reasoning.svelte-1ajl9q {margin:0 0 var(--uc-chat-space-1) 0;max-width:min(100%, 48em);font-size:0.78em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-reasoning-summary.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);cursor:pointer;user-select:none;padding:0.2em 0.5em;margin-left:-0.5em;border-radius:var(--uc-chat-radius-sm);list-style:none;font-style:italic;}.uc-ai-reasoning-summary.svelte-1ajl9q::-webkit-details-marker {display:none;}.uc-ai-reasoning-summary.svelte-1ajl9q::before {content:\"\\25B6\";font-size:0.65em;font-style:normal;transition:transform 0.15s;}.uc-ai-reasoning[open].svelte-1ajl9q .uc-ai-reasoning-summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-reasoning-summary.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);}\n\n  /* An inset panel, exactly like an expanded tool payload — both are \"the\n     detail behind the answer\", so they now look like one idea instead of two\n     (a quoted rule here, a filled panel there). */.uc-ai-reasoning-body.svelte-1ajl9q {margin-top:var(--uc-chat-space-1);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);border-radius:var(--uc-chat-radius-md);font-style:italic;white-space:pre-wrap;line-height:1.5;max-height:14em;overflow-y:auto;}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-reasoning-summary.svelte-1ajl9q::before {transition:none;}\n  }\n\n  /* ======================================================================\n     Tool step (combined call + result)\n     ----------------------------------------------------------------------\n     Was: white card, grey header bar, grey payloads, and a 3px coloured left\n     rail. The rail is generic \"AI product\" chrome that meant nothing (its\n     colour repeated what the status word already said), and the header grey\n     was literally the same token as the canvas behind the card. Now the card is\n     one surface divided by hairlines, and status lives in exactly one place:\n     the icon and the word next to it.\n     ====================================================================== */.uc-ai-tool-step-wrap.svelte-1ajl9q {display:flex;justify-content:flex-start;padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1)\n      calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-tool-step.svelte-1ajl9q {width:100%;max-width:min(100%, 48em);\n    /* Deliberately unfilled. A tool call is supporting detail, so it must not\n       carry the same \"raised surface\" as the answer it supports — the two used\n       to be the identical white card and competed for the eye. */background-color:transparent;border:1px solid var(--uc-chat-component-border-color);border-radius:var(--uc-chat-radius-md);overflow:hidden;font-size:0.8em;line-height:1.4;}.uc-ai-tool-step.is-error.svelte-1ajl9q {border-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 45%,\n      var(--uc-chat-component-border-color)\n    );}.uc-ai-tool-step-header.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-bottom:1px solid var(--uc-chat-component-inner-border-color);}\n\n  /* A bare glyph. The circular chip it used to sit in was a third bordered box\n     inside an already bordered box inside a bordered card. */.uc-ai-tool-step-icon.svelte-1ajl9q {display:inline-flex;align-items:center;justify-content:center;color:var(--uc-chat-component-text-muted-color);flex-shrink:0;}.uc-ai-tool-step-icon.svelte-1ajl9q > .fa:where(.svelte-1ajl9q) {font-size:1em;line-height:1;}.uc-ai-tool-step-icon.is-success.svelte-1ajl9q {color:var(--uc-chat-success-color);}.uc-ai-tool-step-icon.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-icon.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-name.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);font-weight:500;color:var(--uc-chat-component-text-title-color);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n\n  /* Plain text, not a pill. The pastel pills (#e8f5e9 / #fce4ec / #e3f2fd) came\n     from no palette at all and stayed pastel in dark mode, where they glowed. */.uc-ai-tool-step-status.svelte-1ajl9q {font-size:0.9em;font-weight:500;color:var(--uc-chat-component-text-muted-color);text-transform:lowercase;flex-shrink:0;}.uc-ai-tool-step-status.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-status.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-body.svelte-1ajl9q {display:flex;flex-direction:column;}.uc-ai-tool-row.svelte-1ajl9q {border-top:1px solid var(--uc-chat-component-inner-border-color);}.uc-ai-tool-row.svelte-1ajl9q:first-child {border-top:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q),\n  .uc-ai-tool-running.svelte-1ajl9q {display:flex;align-items:baseline;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);cursor:pointer;list-style:none;user-select:none;}.uc-ai-tool-running.svelte-1ajl9q {cursor:default;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::-webkit-details-marker {display:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {content:\"\\25B6\";font-size:0.65em;color:var(--uc-chat-component-text-muted-color);transition:transform 0.15s;flex-shrink:0;}.uc-ai-tool-row[open].svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q):hover {background-color:var(--uc-chat-hover-background-color);}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transition:none;}\n  }.uc-ai-tool-label.svelte-1ajl9q {font-weight:600;color:var(--uc-chat-component-text-muted-color);text-transform:uppercase;font-size:0.8em;letter-spacing:0.06em;flex-shrink:0;min-width:4.75em;}.uc-ai-tool-preview.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);color:var(--uc-chat-component-text-muted-color);font-size:0.95em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}.uc-ai-tool-pending.svelte-1ajl9q {font-style:italic;}\n\n  /* Full-bleed inset panels rather than blocks indented under the label: the\n     fill already says \"this is the expanded payload\", so the indent was doing\n     the same job a second time and left a ragged left edge. */.uc-ai-tool-row.svelte-1ajl9q pre:where(.svelte-1ajl9q) {margin:0;padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);overflow-x:auto;font-family:var(--uc-chat-font-mono);font-size:0.95em;line-height:1.45;}.uc-ai-tool-text-output.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);white-space:pre-wrap;line-height:1.45;font-size:0.95em;}"
+		code: "\n  /* ======================================================================\n     Layout\n     ----------------------------------------------------------------------\n     The assistant column used to have FOUR different left edges: the meta row\n     (2.6em at 0.7em font-size), the reasoning block (2.6em at 0.78em), the\n     bubble (avatar + gap) and the tool card (3.35em). Because `em` resolves\n     against each element's own font-size, none of those nominally-equal\n     indents produced the same pixel. The gutter is now owned by the COLUMN,\n     which is always at 1em, and the avatar hangs back into it — so every child\n     shares one edge no matter what it scales its text to.\n     ====================================================================== */.uc-ai-msg.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);}.uc-ai-msg-user.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-end;}.uc-ai-msg-assistant.svelte-1ajl9q {display:flex;flex-direction:column;align-items:flex-start;padding-left:calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-msg-row.svelte-1ajl9q {display:flex;align-items:flex-start;gap:calc(var(--uc-chat-ai-gutter) - var(--uc-chat-ai-avatar-size));\n    /* Pull the avatar out into the gutter the column reserved for it. */margin-left:calc(-1 * var(--uc-chat-ai-gutter));max-width:calc(100% + var(--uc-chat-ai-gutter));}\n\n  /* ======================================================================\n     Avatar\n     ----------------------------------------------------------------------\n     Was a 135deg gradient between --uc-chat-color-31 and --uc-chat-color-41 —\n     a variable this component never defines, so the second stop fell back to\n     the first and the whole gradient painted a flat colour anyway. A drop\n     shadow on a 32px circle is decoration, not hierarchy. Both are gone; the\n     fill is the app's own primary, and the glyph its guaranteed contrast.\n     ====================================================================== */.uc-ai-avatar.svelte-1ajl9q {width:var(--uc-chat-ai-avatar-size);height:var(--uc-chat-ai-avatar-size);border-radius:50%;background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);display:flex;align-items:center;justify-content:center;flex-shrink:0;\n    /* Must stay at 1em: `width: 2em` resolves against the element's OWN\n       font-size, so the old `font-size: 0.85em` quietly made the avatar 27px\n       wide while the column reserved a 32px gutter for it — which is how the\n       bubble ended up 5px left of everything below it. The glyph is scaled\n       instead. */font-size:1em;}.uc-ai-avatar.svelte-1ajl9q > span:where(.svelte-1ajl9q) {font-size:0.85em;line-height:1;}\n\n  /* ======================================================================\n     Bubbles\n     ----------------------------------------------------------------------\n     One radius for both sides. The old asymmetric \"tail\" corner (1em / 0.25em)\n     is the single most dated thing in the component and it made the two\n     speakers look like they came from different design systems.\n     ====================================================================== */.uc-ai-msg-bubble.svelte-1ajl9q {border-radius:var(--uc-chat-radius-lg);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);line-height:1.5;font-size:0.9em;word-break:break-word;}\n\n  /* A bubble that holds a widget fills the column: a chart or table sizes\n     itself from its container, and a shrink-to-fit bubble has none. */.uc-ai-msg-row-wide.svelte-1ajl9q {width:calc(100% + var(--uc-chat-ai-gutter));}.uc-ai-msg-bubble-wide.svelte-1ajl9q {flex:1 1 auto;min-width:0;}\n\n  /* Text and widgets in the order the server cut them. Stat cards are compact\n     slots, so a run of them wraps side by side; everything else takes the row. */.ucai-parts.svelte-1ajl9q {display:flex;flex-wrap:wrap;align-items:stretch;gap:var(--uc-chat-space-2);min-width:0;}.ucai-part-text.svelte-1ajl9q {flex:1 1 100%;min-width:0;}.ucai-part-rejected.svelte-1ajl9q {margin:var(--uc-chat-space-1) 0 0;font-size:0.8em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-bubble-user.svelte-1ajl9q {background-color:var(--uc-chat-accent-color);color:var(--uc-chat-accent-contrast-color);\n    /* Cap the measure so a pasted paragraph does not stretch edge to edge in a\n       wide region. */max-width:min(85%, 40em);}\n\n  /* Fill + hairline, and nothing else. It previously carried a fill AND a\n     border AND a shadow, so every message asked to be read as \"raised\" and the\n     transcript had no depth left to spend on anything that mattered. */.uc-ai-msg-bubble-assistant.svelte-1ajl9q {background-color:var(--uc-chat-surface-background-color);border:1px solid var(--uc-chat-component-border-color);max-width:min(100%, 48em);}\n\n  /* A failed turn is the one message that may shout: tinted fill plus a danger\n     outline, matching the guardrail strip's \"refusal\" treatment. The old\n     3px left rail is dropped — it was the same device the tool card used for\n     something entirely different. */.uc-ai-msg-bubble-error.svelte-1ajl9q {border-color:var(--uc-chat-danger-color);background-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 8%,\n      var(--uc-chat-surface-background-color)\n    );}.uc-ai-msg-bubble-assistant p:first-child {margin-top:0;}.uc-ai-msg-bubble-assistant p:last-child {margin-bottom:0;}\n  /* Headings inside an answer were rendering at browser default sizes — an\n     `###` came out larger than the region title. Scale them to the bubble. */\n    .uc-ai-msg-bubble-assistant h1,\n    .uc-ai-msg-bubble-assistant h2,\n    .uc-ai-msg-bubble-assistant h3,\n    .uc-ai-msg-bubble-assistant h4\n   {font-size:1.05em;font-weight:600;line-height:1.35;margin:var(--uc-chat-space-3) 0 var(--uc-chat-space-1);}\n    .uc-ai-msg-bubble-assistant h1:first-child,\n    .uc-ai-msg-bubble-assistant h2:first-child,\n    .uc-ai-msg-bubble-assistant h3:first-child,\n    .uc-ai-msg-bubble-assistant h4:first-child\n   {margin-top:0;}\n  /* An inset payload is expressed by its fill alone — adding a border as well\n     made every code block look like a nested card. */.uc-ai-msg-bubble-assistant pre {background-color:var(--uc-chat-inset-background-color);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-radius:var(--uc-chat-radius-md);overflow-x:auto;font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant code {font-size:0.9em;font-family:var(--uc-chat-font-mono);}.uc-ai-msg-bubble-assistant ul, .uc-ai-msg-bubble-assistant ol {padding-left:1.5em;margin:var(--uc-chat-space-2) 0;}.uc-ai-msg-bubble-assistant blockquote {border-left:2px solid var(--uc-chat-component-border-color);margin:var(--uc-chat-space-2) 0;padding:0.1em 0 0.1em var(--uc-chat-space-3);color:var(--uc-chat-component-text-muted-color);}\n\n  /* ======================================================================\n     Meta row\n     ====================================================================== */.uc-ai-msg-meta.svelte-1ajl9q {display:flex;gap:var(--uc-chat-space-2);margin-top:var(--uc-chat-space-1);\n    /* Aligned by the column, not by a hand-tuned indent that the 0.7em\n       font-size then silently shrank. */margin-left:0;font-size:0.7em;color:var(--uc-chat-component-text-muted-color);\n    /* Weight 200 exists in almost no UI font: it either snapped back to\n       regular or, in a theme with real light weights (Redwood), rendered\n       spindly. */font-weight:400;flex-wrap:wrap;align-items:center;min-height:1.6em;}\n\n  /* Feedback sits on its own line below the meta row, aligned with the bubble\n     column. Full width so the comment box has room to open beneath it. */.uc-ai-msg-feedback.svelte-1ajl9q {align-self:stretch;max-width:min(100%, 48em);margin-top:var(--uc-chat-space-1);font-size:0.75em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-msg-tokens.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-1);}\n\n  /* Copy button: hover/focus-reveal but always in the tab order. */.uc-ai-copy-btn.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);border:none;border-radius:var(--uc-chat-radius-sm);background:transparent;color:var(--uc-chat-component-text-muted-color);cursor:pointer;padding:0.15em 0.3em;font-size:1em;opacity:0;transition:opacity 0.15s;}.uc-ai-copy-btn.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);color:var(--uc-chat-component-text-title-color);}.uc-ai-msg-assistant.svelte-1ajl9q:hover .uc-ai-copy-btn:where(.svelte-1ajl9q),\n  .uc-ai-copy-btn.svelte-1ajl9q:focus-visible {opacity:1;}\n\n  /* Nothing hovers on a touch screen. */\n  @media (hover: none) {.uc-ai-copy-btn.svelte-1ajl9q {opacity:1;}\n  }.uc-ai-copy-feedback.svelte-1ajl9q {font-size:0.95em;}\n\n  /* ======================================================================\n     Reasoning (collapsible)\n     ====================================================================== */.uc-ai-reasoning.svelte-1ajl9q {margin:0 0 var(--uc-chat-space-1) 0;max-width:min(100%, 48em);font-size:0.78em;color:var(--uc-chat-component-text-muted-color);}.uc-ai-reasoning-summary.svelte-1ajl9q {display:inline-flex;align-items:center;gap:var(--uc-chat-space-1);cursor:pointer;user-select:none;padding:0.2em 0.5em;margin-left:-0.5em;border-radius:var(--uc-chat-radius-sm);list-style:none;font-style:italic;}.uc-ai-reasoning-summary.svelte-1ajl9q::-webkit-details-marker {display:none;}.uc-ai-reasoning-summary.svelte-1ajl9q::before {content:\"\\25B6\";font-size:0.65em;font-style:normal;transition:transform 0.15s;}.uc-ai-reasoning[open].svelte-1ajl9q .uc-ai-reasoning-summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-reasoning-summary.svelte-1ajl9q:hover {background-color:var(--uc-chat-hover-background-color);}\n\n  /* An inset panel, exactly like an expanded tool payload — both are \"the\n     detail behind the answer\", so they now look like one idea instead of two\n     (a quoted rule here, a filled panel there). */.uc-ai-reasoning-body.svelte-1ajl9q {margin-top:var(--uc-chat-space-1);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);border-radius:var(--uc-chat-radius-md);font-style:italic;white-space:pre-wrap;line-height:1.5;max-height:14em;overflow-y:auto;}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-reasoning-summary.svelte-1ajl9q::before {transition:none;}\n  }\n\n  /* ======================================================================\n     Tool step (combined call + result)\n     ----------------------------------------------------------------------\n     Was: white card, grey header bar, grey payloads, and a 3px coloured left\n     rail. The rail is generic \"AI product\" chrome that meant nothing (its\n     colour repeated what the status word already said), and the header grey\n     was literally the same token as the canvas behind the card. Now the card is\n     one surface divided by hairlines, and status lives in exactly one place:\n     the icon and the word next to it.\n     ====================================================================== */.uc-ai-tool-step-wrap.svelte-1ajl9q {display:flex;justify-content:flex-start;padding:var(--uc-chat-space-1) var(--uc-chat-space-3)\n      var(--uc-chat-space-1)\n      calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-tool-step.svelte-1ajl9q {width:100%;max-width:min(100%, 48em);\n    /* Deliberately unfilled. A tool call is supporting detail, so it must not\n       carry the same \"raised surface\" as the answer it supports — the two used\n       to be the identical white card and competed for the eye. */background-color:transparent;border:1px solid var(--uc-chat-component-border-color);border-radius:var(--uc-chat-radius-md);overflow:hidden;font-size:0.8em;line-height:1.4;}.uc-ai-tool-step.is-error.svelte-1ajl9q {border-color:color-mix(\n      in srgb,\n      var(--uc-chat-danger-color) 45%,\n      var(--uc-chat-component-border-color)\n    );}.uc-ai-tool-step-header.svelte-1ajl9q {display:flex;align-items:center;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);border-bottom:1px solid var(--uc-chat-component-inner-border-color);}\n\n  /* A bare glyph. The circular chip it used to sit in was a third bordered box\n     inside an already bordered box inside a bordered card. */.uc-ai-tool-step-icon.svelte-1ajl9q {display:inline-flex;align-items:center;justify-content:center;color:var(--uc-chat-component-text-muted-color);flex-shrink:0;}.uc-ai-tool-step-icon.svelte-1ajl9q > .fa:where(.svelte-1ajl9q) {font-size:1em;line-height:1;}.uc-ai-tool-step-icon.is-success.svelte-1ajl9q {color:var(--uc-chat-success-color);}.uc-ai-tool-step-icon.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-icon.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-name.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);font-weight:500;color:var(--uc-chat-component-text-title-color);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}\n\n  /* Plain text, not a pill. The pastel pills (#e8f5e9 / #fce4ec / #e3f2fd) came\n     from no palette at all and stayed pastel in dark mode, where they glowed. */.uc-ai-tool-step-status.svelte-1ajl9q {font-size:0.9em;font-weight:500;color:var(--uc-chat-component-text-muted-color);text-transform:lowercase;flex-shrink:0;}.uc-ai-tool-step-status.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}.uc-ai-tool-step-status.is-running.svelte-1ajl9q {color:var(--uc-chat-accent-color);}.uc-ai-tool-step-body.svelte-1ajl9q {display:flex;flex-direction:column;}.uc-ai-tool-row.svelte-1ajl9q {border-top:1px solid var(--uc-chat-component-inner-border-color);}.uc-ai-tool-row.svelte-1ajl9q:first-child {border-top:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q),\n  .uc-ai-tool-running.svelte-1ajl9q {display:flex;align-items:baseline;gap:var(--uc-chat-space-2);padding:var(--uc-chat-space-2) var(--uc-chat-space-3);cursor:pointer;list-style:none;user-select:none;}.uc-ai-tool-running.svelte-1ajl9q {cursor:default;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::-webkit-details-marker {display:none;}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {content:\"\\25B6\";font-size:0.65em;color:var(--uc-chat-component-text-muted-color);transition:transform 0.15s;flex-shrink:0;}.uc-ai-tool-row[open].svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transform:rotate(90deg);}.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q):hover {background-color:var(--uc-chat-hover-background-color);}\n\n  @media (prefers-reduced-motion: reduce) {.uc-ai-tool-row.svelte-1ajl9q > summary:where(.svelte-1ajl9q)::before {transition:none;}\n  }.uc-ai-tool-label.svelte-1ajl9q {font-weight:600;color:var(--uc-chat-component-text-muted-color);text-transform:uppercase;font-size:0.8em;letter-spacing:0.06em;flex-shrink:0;min-width:4.75em;}.uc-ai-tool-preview.svelte-1ajl9q {font-family:var(--uc-chat-font-mono);color:var(--uc-chat-component-text-muted-color);font-size:0.95em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;}.uc-ai-tool-pending.svelte-1ajl9q {font-style:italic;}\n\n  /* Full-bleed inset panels rather than blocks indented under the label: the\n     fill already says \"this is the expanded payload\", so the indent was doing\n     the same job a second time and left a ragged left edge. */.uc-ai-tool-row.svelte-1ajl9q pre:where(.svelte-1ajl9q) {margin:0;padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);overflow-x:auto;font-family:var(--uc-chat-font-mono);font-size:0.95em;line-height:1.45;}.uc-ai-tool-text-output.svelte-1ajl9q {padding:var(--uc-chat-space-2) var(--uc-chat-space-3);background-color:var(--uc-chat-inset-background-color);white-space:pre-wrap;line-height:1.45;font-size:0.95em;}\n\n  /* A quiet line under the answer: the action already happened on the page, the\n     note only says so. Same left edge as the tool step and the answer. */.uc-ai-action-note-wrap.svelte-1ajl9q {display:flex;justify-content:flex-start;padding-top:0;padding-bottom:var(--uc-chat-space-1);padding-left:calc(var(--uc-chat-space-3) + var(--uc-chat-ai-gutter));}.uc-ai-action-note.svelte-1ajl9q {display:flex;align-items:baseline;gap:var(--uc-chat-space-2);font-size:0.8em;line-height:1.4;color:var(--uc-chat-component-text-muted-color);overflow-wrap:anywhere;}.uc-ai-action-note.is-error.svelte-1ajl9q {color:var(--uc-chat-danger-color);}"
 	};
 	function AiMessageBubble($$anchor, $$props) {
 		push($$props, true);
@@ -12030,130 +12498,152 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			delegated("click", button, copyMessage);
 			append($$anchor, div_3);
 		};
-		var consequent_15 = ($$anchor) => {
+		var consequent_10 = ($$anchor) => {
 			var div_13 = root_13();
 			var div_14 = child(div_13);
 			let classes_3;
-			var div_15 = child(div_14);
-			var span_7 = child(div_15);
+			var span_7 = child(div_14);
 			let classes_4;
-			var span_8 = child(span_7);
+			var span_8 = sibling(span_7, 2);
+			var text_6 = child(span_8, true);
+			reset(span_8);
+			reset(div_14);
+			reset(div_13);
+			template_effect(() => {
+				classes_3 = set_class(div_14, 1, "uc-ai-action-note svelte-1ajl9q", null, classes_3, { "is-error": message().isError });
+				classes_4 = set_class(span_7, 1, "fa", null, classes_4, {
+					"fa-bolt": !message().isError,
+					"fa-exclamation-triangle": message().isError
+				});
+				set_text(text_6, message().content);
+			});
+			append($$anchor, div_13);
+		};
+		var consequent_16 = ($$anchor) => {
+			var div_15 = root_14();
+			var div_16 = child(div_15);
 			let classes_5;
-			reset(span_7);
-			var span_9 = sibling(span_7, 2);
-			var text_6 = child(span_9, true);
+			var div_17 = child(div_16);
+			var span_9 = child(div_17);
+			let classes_6;
+			var span_10 = child(span_9);
+			let classes_7;
 			reset(span_9);
-			var node_10 = sibling(span_9, 2);
-			var consequent_10 = ($$anchor) => {
-				var span_10 = root_14();
-				let classes_6;
-				var text_7 = child(span_10, true);
-				reset(span_10);
+			var span_11 = sibling(span_9, 2);
+			var text_7 = child(span_11, true);
+			reset(span_11);
+			var node_10 = sibling(span_11, 2);
+			var consequent_11 = ($$anchor) => {
+				var span_12 = root_15();
+				let classes_8;
+				var text_8 = child(span_12, true);
+				reset(span_12);
 				template_effect(() => {
-					classes_6 = set_class(span_10, 1, "uc-ai-tool-step-status svelte-1ajl9q", null, classes_6, {
+					classes_8 = set_class(span_12, 1, "uc-ai-tool-step-status svelte-1ajl9q", null, classes_8, {
 						"is-success": message().toolStatus === "success",
 						"is-error": message().toolStatus === "error",
 						"is-running": message().toolStatus === "running"
 					});
-					set_text(text_7, message().toolStatus);
+					set_text(text_8, message().toolStatus);
 				});
-				append($$anchor, span_10);
+				append($$anchor, span_12);
 			};
 			if_block(node_10, ($$render) => {
-				if (message().toolStatus) $$render(consequent_10);
+				if (message().toolStatus) $$render(consequent_11);
 			});
-			reset(div_15);
-			var div_16 = sibling(div_15, 2);
-			var node_11 = child(div_16);
-			var consequent_11 = ($$anchor) => {
-				var details_1 = root_15();
+			reset(div_17);
+			var div_18 = sibling(div_17, 2);
+			var node_11 = child(div_18);
+			var consequent_12 = ($$anchor) => {
+				var details_1 = root_16();
 				var summary = child(details_1);
-				var span_11 = sibling(child(summary), 2);
-				var text_8 = child(span_11, true);
-				reset(span_11);
+				var span_13 = sibling(child(summary), 2);
+				var text_9 = child(span_13, true);
+				reset(span_13);
 				reset(summary);
 				var pre = sibling(summary, 2);
 				var code = child(pre);
-				var text_9 = child(code, true);
+				var text_10 = child(code, true);
 				reset(code);
 				reset(pre);
 				reset(details_1);
 				template_effect(($0, $1) => {
-					set_text(text_8, $0);
-					set_text(text_9, $1);
+					set_text(text_9, $0);
+					set_text(text_10, $1);
 				}, [() => previewText(message().toolInput), () => formatJson(message().toolInput)]);
 				append($$anchor, details_1);
 			};
 			if_block(node_11, ($$render) => {
-				if (message().toolInput) $$render(consequent_11);
+				if (message().toolInput) $$render(consequent_12);
 			});
 			var node_12 = sibling(node_11, 2);
-			var consequent_12 = ($$anchor) => {
-				append($$anchor, root_16());
+			var consequent_13 = ($$anchor) => {
+				append($$anchor, root_17());
 			};
-			var consequent_14 = ($$anchor) => {
-				var details_2 = root_17();
+			var consequent_15 = ($$anchor) => {
+				var details_2 = root_18();
 				var summary_1 = child(details_2);
-				var span_12 = sibling(child(summary_1), 2);
-				var text_10 = child(span_12, true);
-				reset(span_12);
+				var span_14 = sibling(child(summary_1), 2);
+				var text_11 = child(span_14, true);
+				reset(span_14);
 				reset(summary_1);
 				var node_13 = sibling(summary_1, 2);
-				var consequent_13 = ($$anchor) => {
-					var pre_1 = root_18();
+				var consequent_14 = ($$anchor) => {
+					var pre_1 = root_19();
 					var code_1 = child(pre_1);
-					var text_11 = child(code_1, true);
+					var text_12 = child(code_1, true);
 					reset(code_1);
 					reset(pre_1);
-					template_effect(($0) => set_text(text_11, $0), [() => formatJson(message().toolOutput)]);
+					template_effect(($0) => set_text(text_12, $0), [() => formatJson(message().toolOutput)]);
 					append($$anchor, pre_1);
 				};
 				var d_1 = /* @__PURE__ */ user_derived(() => isJson(message().toolOutput));
 				var alternate_1 = ($$anchor) => {
-					var div_18 = root_19();
-					var text_12 = child(div_18, true);
-					reset(div_18);
-					template_effect(() => set_text(text_12, message().toolOutput));
-					append($$anchor, div_18);
+					var div_20 = root_20();
+					var text_13 = child(div_20, true);
+					reset(div_20);
+					template_effect(() => set_text(text_13, message().toolOutput));
+					append($$anchor, div_20);
 				};
 				if_block(node_13, ($$render) => {
-					if (get(d_1)) $$render(consequent_13);
+					if (get(d_1)) $$render(consequent_14);
 					else $$render(alternate_1, -1);
 				});
 				reset(details_2);
-				template_effect(($0) => set_text(text_10, $0), [() => previewText(message().toolOutput)]);
+				template_effect(($0) => set_text(text_11, $0), [() => previewText(message().toolOutput)]);
 				append($$anchor, details_2);
 			};
 			if_block(node_12, ($$render) => {
-				if (message().toolStatus === "running") $$render(consequent_12);
-				else if (message().toolOutput) $$render(consequent_14, 1);
+				if (message().toolStatus === "running") $$render(consequent_13);
+				else if (message().toolOutput) $$render(consequent_15, 1);
 			});
+			reset(div_18);
 			reset(div_16);
-			reset(div_14);
-			reset(div_13);
+			reset(div_15);
 			template_effect(() => {
-				classes_3 = set_class(div_14, 1, "uc-ai-tool-step svelte-1ajl9q", null, classes_3, {
+				classes_5 = set_class(div_16, 1, "uc-ai-tool-step svelte-1ajl9q", null, classes_5, {
 					"is-running": message().toolStatus === "running",
 					"is-error": message().toolStatus === "error"
 				});
-				classes_4 = set_class(span_7, 1, "uc-ai-tool-step-icon svelte-1ajl9q", null, classes_4, {
+				classes_6 = set_class(span_9, 1, "uc-ai-tool-step-icon svelte-1ajl9q", null, classes_6, {
 					"is-success": message().toolStatus === "success",
 					"is-error": message().toolStatus === "error",
 					"is-running": message().toolStatus === "running"
 				});
-				classes_5 = set_class(span_8, 1, "fa svelte-1ajl9q", null, classes_5, {
+				classes_7 = set_class(span_10, 1, "fa svelte-1ajl9q", null, classes_7, {
 					"fa-wrench": message().toolStatus !== "running",
 					"fa-spinner": message().toolStatus === "running",
 					"fa-anim-spin": message().toolStatus === "running"
 				});
-				set_text(text_6, message().toolName ?? "tool");
+				set_text(text_7, message().toolName ?? "tool");
 			});
-			append($$anchor, div_13);
+			append($$anchor, div_15);
 		};
 		if_block(node, ($$render) => {
 			if (message().role === "user") $$render(consequent);
 			else if (message().role === "assistant") $$render(consequent_9, 1);
-			else if (showTools() && message().role === "tool_step") $$render(consequent_15, 2);
+			else if (message().role === "action_note") $$render(consequent_10, 2);
+			else if (showTools() && message().role === "tool_step") $$render(consequent_16, 3);
 		});
 		append($$anchor, fragment);
 		return pop($$exports);
@@ -12529,7 +13019,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			guardrail: null,
 			hasMessages: false,
 			showWelcome: false,
-			contextConflict: false
+			contextConflict: false,
+			approvals: [],
+			approvalUi: {}
 		});
 		setContext(AI_STATE_KEY, state);
 		return state;
@@ -12572,7 +13064,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	var root_3$11 = /* @__PURE__ */ from_html(`<div class="uc-ai-welcome svelte-1mci0g4"><!></div>`);
 	var root_5$5 = /* @__PURE__ */ from_html(`<div class="uc-ai-day-info svelte-1mci0g4"><span class="uc-ai-day-info-text svelte-1mci0g4"> </span></div>`);
 	var root_4$5 = /* @__PURE__ */ from_html(`<!> <!>`, 1);
-	var root$15 = /* @__PURE__ */ from_html(`<div class="uc-ai-message-list svelte-1mci0g4"><!> <!> <!> <!></div>`);
+	var root$15 = /* @__PURE__ */ from_html(`<div class="uc-ai-message-list svelte-1mci0g4"><!> <!> <!> <!> <!></div>`);
 	var $$css$18 = {
 		hash: "svelte-1mci0g4",
 		code: ".uc-ai-message-list.svelte-1mci0g4 {height:100%;overflow-y:auto;display:flex;flex-direction:column;padding-block:var(--uc-chat-space-2);}.uc-ai-empty-state.svelte-1mci0g4 {flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--uc-chat-component-text-muted-color);gap:var(--uc-chat-space-2);}.uc-ai-empty-icon.svelte-1mci0g4 {font-size:2.5em;opacity:0.4;}.uc-ai-empty-state.svelte-1mci0g4 > p:where(.svelte-1mci0g4) {font-size:1em;\n    /* Weight 300 is a light face most UI stacks do not ship, so this either\n       snapped to regular or rendered spindly depending on the theme font. */font-weight:400;margin:0;}\n\n  /* Welcome greeting: top-aligned so it reads like the first chat message. */.uc-ai-welcome.svelte-1mci0g4 {display:flex;flex-direction:column;}\n\n  /* The greeting is canned copy, not something that was said at a moment: the\n     meta row was stamping it with the page-load time and offering to copy it.\n     Hidden here rather than in the bubble, so real messages are untouched. */.uc-ai-welcome.svelte-1mci0g4 .uc-ai-msg-meta {display:none;}\n\n  /* A centred date chip rather than text notched out of a horizontal rule. The\n     notch trick needs an opaque backdrop to paint over the line, and the canvas\n     is now a translucent tint — repainting it would have shown as a lighter\n     patch. A chip also matches the pill language the prompt chips already use. */.uc-ai-day-info.svelte-1mci0g4 {text-align:center;margin:var(--uc-chat-space-3) var(--uc-chat-space-3)\n      var(--uc-chat-space-2);}.uc-ai-day-info-text.svelte-1mci0g4 {display:inline-block;padding:0.2em 0.7em;font-size:0.7em;line-height:1.4;color:var(--uc-chat-component-text-muted-color);background-color:var(--uc-chat-surface-background-color);border:1px solid var(--uc-chat-component-border-color);border-radius:var(--uc-chat-radius-pill);font-weight:400;}\n\n  /* The thinking indicator owns its own styles — see AiThinkingIndicator.svelte. */"
@@ -12580,7 +13072,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 	function AiMessageList($$anchor, $$props) {
 		push($$props, true);
 		append_styles$1($$anchor, $$css$18);
-		let regionId = prop($$props, "regionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), avatarIcon = prop($$props, "avatarIcon", 7, "fa fa-robot"), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, AI_ANIM_DOTS), thinkingDetail = prop($$props, "thinkingDetail", 7, AI_DETAIL_TOOLS), onGuardrail = prop($$props, "onGuardrail", 7, void 0), onTurnInProgress = prop($$props, "onTurnInProgress", 7, void 0), collectFeedback = prop($$props, "collectFeedback", 7, false), onFeedback = prop($$props, "onFeedback", 7, void 0);
+		let regionId = prop($$props, "regionId", 7), showReasoning = prop($$props, "showReasoning", 7, false), showTools = prop($$props, "showTools", 7, false), showMetadata = prop($$props, "showMetadata", 7, false), avatarIcon = prop($$props, "avatarIcon", 7, "fa fa-robot"), welcomeMessage = prop($$props, "welcomeMessage", 7, ""), thinkingAnimation = prop($$props, "thinkingAnimation", 7, AI_ANIM_DOTS), thinkingDetail = prop($$props, "thinkingDetail", 7, AI_DETAIL_TOOLS), onGuardrail = prop($$props, "onGuardrail", 7, void 0), onTurnInProgress = prop($$props, "onTurnInProgress", 7, void 0), collectFeedback = prop($$props, "collectFeedback", 7, false), onFeedback = prop($$props, "onFeedback", 7, void 0), onApprovals = prop($$props, "onApprovals", 7, void 0), onDecide = prop($$props, "onDecide", 7, void 0);
 		let welcomeText = /* @__PURE__ */ user_derived(() => welcomeMessage()?.trim() || "Ask me anything...");
 		let welcomeDate = (/* @__PURE__ */ new Date()).toISOString();
 		let welcomeItem = /* @__PURE__ */ user_derived(() => ({
@@ -12715,6 +13207,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			if (gen !== listGen) return;
 			if (res.sessionTitle) aiState.sessionTitle = res.sessionTitle;
 			if (initialLoad && res.feedback) aiState.feedback = res.feedback;
+			if (initialLoad) onApprovals()?.(res.approvals);
 			if (initialLoad && res.guardrail) onGuardrail()?.(res.guardrail);
 			if (initialLoad && (res.turn?.status === "pending" || res.turn?.status === "processing")) onTurnInProgress()?.(res.turn);
 			if (!res.messages || res.messages.length === 0) {
@@ -12836,6 +13329,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			if (processing && !_wasProcessing && isNearBottom()) scrollToBottom();
 			_wasProcessing = processing;
 		});
+		let _approvalCount = 0;
+		user_effect(() => {
+			let count = aiState.approvals.length;
+			if (count > _approvalCount && isNearBottom()) scrollToBottom();
+			_approvalCount = count;
+		});
 		user_effect(() => {
 			aiState.hasMessages = get(items).length > 0;
 			aiState.showWelcome = get(items).length === 0 && !get(loading) && !get(loadError);
@@ -12940,6 +13439,20 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			set onFeedback($$value = void 0) {
 				onFeedback($$value);
 				flushSync();
+			},
+			get onApprovals() {
+				return onApprovals();
+			},
+			set onApprovals($$value = void 0) {
+				onApprovals($$value);
+				flushSync();
+			},
+			get onDecide() {
+				return onDecide();
+			},
+			set onDecide($$value = void 0) {
+				onDecide($$value);
+				flushSync();
 			}
 		};
 		var div = root$15();
@@ -13033,6 +13546,34 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			append($$anchor, fragment_1);
 		});
 		var node_6 = sibling(node_3, 2);
+		each(node_6, 17, () => aiState.approvals, (approval) => approval.approvalId, ($$anchor, approval) => {
+			const ui = /* @__PURE__ */ user_derived(() => aiState.approvalUi[get(approval).approvalId]);
+			{
+				let $0 = /* @__PURE__ */ user_derived(() => get(ui)?.state ?? "pending");
+				let $1 = /* @__PURE__ */ user_derived(() => get(ui)?.message ?? "");
+				let $2 = /* @__PURE__ */ user_derived(() => get(ui)?.busy ?? false);
+				let $3 = /* @__PURE__ */ user_derived(() => aiState.isProcessing || !onDecide());
+				AiApprovalCard($$anchor, {
+					get approval() {
+						return get(approval);
+					},
+					get status() {
+						return get($0);
+					},
+					get message() {
+						return get($1);
+					},
+					get busy() {
+						return get($2);
+					},
+					get disabled() {
+						return get($3);
+					},
+					onDecide: (id, approve) => onDecide()?.(id, approve)
+				});
+			}
+		});
+		var node_7 = sibling(node_6, 2);
 		var consequent_4 = ($$anchor) => {
 			AiThinkingIndicator($$anchor, {
 				get variant() {
@@ -13049,7 +13590,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				}
 			});
 		};
-		if_block(node_6, ($$render) => {
+		if_block(node_7, ($$render) => {
 			if (aiState.isProcessing) $$render(consequent_4);
 		});
 		reset(div);
@@ -13071,7 +13612,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		onGuardrail: {},
 		onTurnInProgress: {},
 		collectFeedback: {},
-		onFeedback: {}
+		onFeedback: {},
+		onApprovals: {},
+		onDecide: {}
 	}, [], [
 		"appendMessages",
 		"confirmMessage",
@@ -13159,6 +13702,288 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		onSelect: {},
 		disabled: {}
 	}, [], [], { mode: "open" });
+	//#endregion
+	//#region src/clientActions.js
+	var HANDLER_TIMEOUT_MS = 15e3;
+	var MAX_NOTE_LENGTH = 200;
+	var REGION_ID_RE = /^[A-Za-z][A-Za-z0-9_-]{0,254}$/;
+	var ITEM_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,254}$/;
+	var PAGE_RE = /^[A-Za-z0-9_-]{1,255}$/;
+	var TOOL_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
+	/**
+	* @typedef {Object} clientActionContext
+	* @property {string} [regionId] - region that polled the turn
+	* @property {string} [sessionId]
+	* @property {number} [userMessageId]
+	*
+	* @typedef {Object} clientToolHandler
+	* @property {(action: aiClientAction, context: clientActionContext) => (string|void|Promise<string|void>)} run
+	* @property {(action: aiClientAction, context: clientActionContext) => boolean} [canRun]
+	*   checked before the claim; false leaves the action unclaimed
+	*
+	* @typedef {Object} clientActionEnv
+	* @property {any} apex
+	* @property {Location} location
+	* @property {Document} document
+	*/
+	/** @returns {clientActionEnv} */
+	function defaultEnv() {
+		return {
+			apex: globalThis.apex,
+			location: globalThis.location,
+			document: globalThis.document
+		};
+	}
+	/**
+	* Keep only well formed actions, in seq order. The server sends a list; anything
+	* else (absent member, wrong type) means there is nothing to do.
+	* @param {any} raw
+	* @returns {aiClientAction[]}
+	*/
+	function normalizeActions(raw) {
+		if (!Array.isArray(raw)) return [];
+		let out = [];
+		for (let a of raw) {
+			if (!a || typeof a !== "object") continue;
+			if (!Number.isInteger(a.actionId) || a.actionId < 0) continue;
+			if (typeof a.name !== "string" || !a.name) continue;
+			let action = {
+				actionId: a.actionId,
+				seq: Number.isFinite(a.seq) ? a.seq : 0,
+				name: a.name,
+				args: a.args && typeof a.args === "object" ? a.args : {}
+			};
+			if (Array.isArray(a.data)) action.data = a.data;
+			if (typeof a.url === "string") action.url = a.url;
+			out.push(action);
+		}
+		return out.sort((x, y) => x.seq - y.seq || x.actionId - y.actionId);
+	}
+	/**
+	* Resolve a server url to an absolute href, or null. Only http(s) on the origin
+	* of the current page is accepted.
+	* @param {any} url
+	* @param {Location} location
+	* @returns {string|null}
+	*/
+	function sameOriginHref(url, location) {
+		if (typeof url !== "string" || !url.trim()) return null;
+		try {
+			let target = new URL(url, location.href);
+			if (target.protocol !== "http:" && target.protocol !== "https:") return null;
+			return target.origin === location.origin ? target.href : null;
+		} catch {
+			return null;
+		}
+	}
+	function regionExists(id, env) {
+		if (typeof id !== "string" || !REGION_ID_RE.test(id)) return false;
+		if (!env.document?.getElementById(id)) return false;
+		return typeof env.apex?.region?.(id)?.refresh === "function";
+	}
+	var BLOCKED_ITEM_TYPE_RE = /rte|rich|display|html|editor/i;
+	var BLOCKED_INPUT_TYPES = new Set([
+		"file",
+		"button",
+		"submit",
+		"reset",
+		"image"
+	]);
+	function itemWritable(name, env) {
+		if (typeof name !== "string" || !ITEM_NAME_RE.test(name)) return false;
+		let item = env.apex?.item?.(name);
+		let node = item?.node || env.document?.getElementById(name);
+		if (!node) return false;
+		let tag = String(node.tagName || "").toLowerCase();
+		if (tag !== "input" && tag !== "select" && tag !== "textarea") return false;
+		if (tag === "input" && BLOCKED_INPUT_TYPES.has(String(node.type).toLowerCase())) return false;
+		let type = item?.item_type;
+		if (typeof type === "string" && BLOCKED_ITEM_TYPE_RE.test(type)) return false;
+		return true;
+	}
+	/**
+	* The four built-in tools. Each reads its own fixed keys and nothing else.
+	* @type {Record<string, {canRun: Function, run: Function}>}
+	*/
+	var BUILTIN_HANDLERS = {
+		apex_refresh_region: {
+			canRun: (action, _ctx, env = defaultEnv()) => regionExists(action.args.region, env),
+			run: (action, _ctx, env = defaultEnv()) => {
+				env.apex.region(action.args.region).refresh();
+				return `Refreshed region ${action.args.region}`;
+			}
+		},
+		apex_navigate: {
+			canRun: (action, _ctx, env = defaultEnv()) => PAGE_RE.test(String(action.args.page ?? "")) && sameOriginHref(action.url, env.location) !== null,
+			run: (action, _ctx, env = defaultEnv()) => {
+				let href = sameOriginHref(action.url, env.location);
+				if (!href) throw new Error("apex_navigate: no same-origin url");
+				let note = `Opening page ${action.args.page}`;
+				setTimeout(() => {
+					if (typeof env.apex?.navigation?.redirect === "function") env.apex.navigation.redirect(href);
+					else env.location.assign(href);
+				}, 0);
+				return note;
+			}
+		},
+		apex_set_item: {
+			canRun: (action, _ctx, env = defaultEnv()) => itemWritable(action.args.item, env) && (typeof action.args.value === "string" || typeof action.args.value === "number"),
+			run: (action, _ctx, env = defaultEnv()) => {
+				env.apex.item(action.args.item).setValue(String(action.args.value));
+				return `Set item ${action.args.item}`;
+			}
+		},
+		apex_show_message: {
+			canRun: (action, _ctx, env = defaultEnv()) => typeof action.args.text === "string" && action.args.text.length > 0 && typeof env.apex?.message?.showPageSuccess === "function",
+			run: (action, _ctx, env = defaultEnv()) => {
+				let text = action.args.text;
+				if (action.args.type === "error") env.apex.message.showErrors([{
+					type: "error",
+					location: "page",
+					message: text,
+					unsafe: true
+				}]);
+				else env.apex.message.showPageSuccess(env.apex.util.escapeHTML(text));
+				return "Showed a message";
+			}
+		}
+	};
+	/** @type {Map<string, clientToolHandler>} */
+	var customHandlers = /* @__PURE__ */ new Map();
+	/**
+	* Register the handler for a custom client tool. A second call for the same name
+	* replaces the first. A custom handler also replaces a built-in one of that name.
+	* @param {string} name - the tool code, for example "acme_show_chart"
+	* @param {(action: aiClientAction, context: clientActionContext) => (string|void|Promise<string|void>)} handler
+	* @param {{canRun?: (action: aiClientAction, context: clientActionContext) => boolean}} [options]
+	*/
+	function registerClientTool(name, handler, options = {}) {
+		if (typeof name !== "string" || !TOOL_NAME_RE.test(name)) throw new TypeError("registerClientTool: name must be a tool code");
+		if (typeof handler !== "function") throw new TypeError("registerClientTool: handler must be a function");
+		customHandlers.set(name.toLowerCase(), {
+			run: handler,
+			canRun: typeof options?.canRun === "function" ? options.canRun : void 0
+		});
+		debugInfo("Client tool registered", name);
+	}
+	/**
+	* @param {string} name
+	* @returns {boolean} true when a handler was removed
+	*/
+	function unregisterClientTool(name) {
+		if (typeof name !== "string") return false;
+		return customHandlers.delete(name.toLowerCase());
+	}
+	/**
+	* The handler for an action name, or null. Custom handlers win. The name must
+	* match a registered one exactly (ignoring case): no prefix, no pattern.
+	* @param {string} name
+	* @returns {clientToolHandler|null}
+	*/
+	function findHandler(name) {
+		if (typeof name !== "string") return null;
+		let key = name.toLowerCase();
+		let custom = customHandlers.get(key);
+		if (custom) return custom;
+		return Object.hasOwn(BUILTIN_HANDLERS, key) ? BUILTIN_HANDLERS[key] : null;
+	}
+	var HandlerTimeoutError = class extends Error {
+		name = "HandlerTimeoutError";
+	};
+	function withTimeout(promise, ms) {
+		let timer;
+		let timeout = new Promise((_, reject) => {
+			timer = setTimeout(() => reject(new HandlerTimeoutError("handler timed out")), ms);
+		});
+		return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+	}
+	function cleanNote(value) {
+		if (typeof value !== "string") return null;
+		let text = value.replace(/\s+/g, " ").trim();
+		if (!text) return null;
+		return text.length > MAX_NOTE_LENGTH ? `${text.slice(0, MAX_NOTE_LENGTH - 1)}…` : text;
+	}
+	/**
+	* Run the actions of one finished turn, one after the other in seq order.
+	*
+	* `seen` holds the ids of actions this page already handled. It is the guard
+	* against a second dispatch on a repeated poll. The server claim is the real
+	* guard: it also covers a second tab and a page reload.
+	*
+	* Never throws: a failing handler, claim or note callback only logs.
+	*
+	* @param {any} rawActions - `turn.clientActions` of a poll response
+	* @param {Object} deps
+	* @param {(actionId: number) => Promise<{claimed?: boolean, reason?: string}>} deps.claim
+	* @param {clientActionContext} deps.context
+	* @param {(note: string, action: aiClientAction, ok: boolean) => void} [deps.onNote]
+	* @param {Set<number>} [deps.seen]
+	* @param {clientActionEnv} [deps.env]
+	* @param {number} [deps.timeoutMs] - how long a handler may run (default 15 s)
+	* @returns {Promise<{ran: number[], skipped: number[], failed: number[]}>}
+	*/
+	async function runClientActions(rawActions, { claim, context, onNote, seen = /* @__PURE__ */ new Set(), env = defaultEnv(), timeoutMs = HANDLER_TIMEOUT_MS }) {
+		let result = {
+			ran: [],
+			skipped: [],
+			failed: []
+		};
+		for (let action of normalizeActions(rawActions)) {
+			let id = action.actionId;
+			try {
+				if (seen.has(id)) continue;
+				seen.add(id);
+				let handler = findHandler(action.name);
+				if (!handler) {
+					debugInfo("Client action ignored: no handler", action.name);
+					result.skipped.push(id);
+					continue;
+				}
+				let builtin = handler === BUILTIN_HANDLERS[action.name.toLowerCase()];
+				if (!(!handler.canRun ? true : builtin ? handler.canRun(action, context, env) : handler.canRun(action, context))) {
+					debugInfo("Client action skipped: not runnable on this page", {
+						name: action.name,
+						actionId: id
+					});
+					result.skipped.push(id);
+					continue;
+				}
+				let claimed = await claim(id);
+				if (!claimed?.claimed) {
+					debugTrace("Client action not claimed", {
+						actionId: id,
+						reason: claimed?.reason
+					});
+					result.skipped.push(id);
+					continue;
+				}
+				try {
+					let returned = await withTimeout(Promise.resolve(builtin ? handler.run(action, context, env) : handler.run(action, context)), timeoutMs);
+					result.ran.push(id);
+					let note = cleanNote(returned);
+					if (note) onNote?.(note, action, true);
+				} catch (e) {
+					debugError("Client action handler failed", action.name, e);
+					result.failed.push(id);
+					onNote?.(e instanceof HandlerTimeoutError ? `Action did not finish in time: ${action.name}` : `Action failed: ${action.name}`, action, false);
+				}
+			} catch (e) {
+				debugError("Client action could not be processed", e);
+				result.failed.push(id);
+			}
+		}
+		return result;
+	}
+	/** Install `window.uc.aiChat` so app code can register handlers. */
+	function installPublicApi() {
+		if (typeof window === "undefined") return;
+		if (!window.uc) window.uc = {};
+		window.uc.aiChat = Object.assign(window.uc.aiChat || {}, {
+			registerClientTool,
+			unregisterClientTool
+		});
+	}
+	installPublicApi();
 	//#endregion
 	//#region src/localModel.js
 	/**
@@ -13317,6 +14142,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		let sendError = /* @__PURE__ */ state("");
 		let sending = /* @__PURE__ */ state(false);
 		let textarea = null;
+		function focus() {
+			textarea?.focus();
+		}
 		async function handleSubmit() {
 			if (get(message).trim() === "" || get(sending) || disabled()) return;
 			set(sendError, "");
@@ -13380,6 +14208,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			}
 		}
 		var $$exports = {
+			focus,
 			get roomId() {
 				return roomId();
 			},
@@ -13493,7 +14322,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		placeholder: {},
 		disabled: {},
 		onStop: {}
-	}, [], [], { mode: "open" });
+	}, [], ["focus"], { mode: "open" });
 	//#endregion
 	//#region src/AiChatPane.svelte
 	var root_1$11 = /* @__PURE__ */ from_html(`<button type="button" class="t-Button t-Button--small t-Button--noLabel t-Button--icon t-Button--simple" title="Debug info" aria-label="Debug info"><span aria-hidden="true" class="t-Icon fa fa-bug"></span></button>`);
@@ -13518,13 +14347,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			agentVersion: agentVersion()
 		});
 		let messageList = /* @__PURE__ */ state(void 0);
+		let composer = /* @__PURE__ */ state(void 0);
 		let debugDialog = /* @__PURE__ */ state(void 0);
 		let pollInterval = null;
 		/** @type {{sessionId: string | null, userMessageId: number | null} | null} */
 		let activeTurn = null;
 		let feedbackWrites = 0;
 		let feedbackInFlight = 0;
+		let destroyed = false;
 		let dismissedGuardrail = null;
+		const dispatchedActionIds = /* @__PURE__ */ new Set();
 		let liveText = /* @__PURE__ */ state("");
 		let promptList = /* @__PURE__ */ user_derived(() => parseSuggestedPrompts(suggestedPrompts()));
 		let title = /* @__PURE__ */ user_derived(() => headerTitle()?.trim() || "AI Assistant");
@@ -13674,8 +14506,131 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			if (activeTurn || !turnInfo?.userMessageId) return;
 			let turn = beginTurn();
 			turn.userMessageId = turnInfo.userMessageId;
+			turn.resumed = true;
 			debugInfo("AI turn still running, resuming polling", { userMessageId: turn.userMessageId });
 			startPolling(turn);
+		}
+		function applyApprovals(raw, { announceNow = true, keepDecided = false } = {}) {
+			let next = normalizeApprovals(raw);
+			let before = aiState.approvals;
+			let known = new Set(before.map((a) => a.approvalId));
+			let fresh = next.filter((a) => !known.has(a.approvalId));
+			let listed = new Set(next.map((a) => a.approvalId));
+			let merged = next;
+			if (keepDecided) merged = [...before.filter((a) => {
+				let ui = aiState.approvalUi[a.approvalId];
+				return !listed.has(a.approvalId) && ui && (ui.busy || ui.state !== "pending");
+			}), ...next].sort((x, y) => x.approvalId - y.approvalId);
+			let shown = new Set(merged.map((a) => a.approvalId));
+			let focused = document.activeElement?.closest?.("[data-approval-id]");
+			let focusLost = focused && !shown.has(Number(focused.getAttribute("data-approval-id")));
+			let ui = {};
+			for (let a of merged) if (aiState.approvalUi[a.approvalId]) ui[a.approvalId] = aiState.approvalUi[a.approvalId];
+			aiState.approvals = merged;
+			aiState.approvalUi = ui;
+			if (focusLost) focusComposerSoon();
+			let note = approvalAnnouncement(fresh);
+			if (note && announceNow) announce(note);
+			return note;
+		}
+		async function focusComposerSoon() {
+			await tick();
+			await tick();
+			get(composer)?.focus();
+		}
+		function resetApprovals() {
+			aiState.approvals = [];
+			aiState.approvalUi = {};
+		}
+		async function handleDecision(approvalId, approve) {
+			if (aiState.isProcessing) return;
+			let sessionId = aiState.sessionId;
+			if (!sessionId) return;
+			let turn = beginTurn();
+			turn.approvalId = approvalId;
+			aiState.approvalUi[approvalId] = {
+				state: APPROVAL_PENDING,
+				message: "",
+				busy: true
+			};
+			let outcome;
+			try {
+				outcome = decisionOutcome(await aiDecide({
+					sessionId,
+					approvalId,
+					approve,
+					regionId: regionId()
+				}), approve);
+			} catch (e) {
+				debugError("AI decision failed", e);
+				outcome = {
+					kind: "refused",
+					state: APPROVAL_PENDING,
+					message: decisionErrorMessage(e)
+				};
+			}
+			if (activeTurn !== turn) {
+				if (outcome.kind === "started") aiCancel({
+					sessionId,
+					userMessageId: outcome.userMessageId,
+					regionId: regionId()
+				}).catch((e) => debugError("AI cancel of stopped decision failed", e));
+				return;
+			}
+			if (destroyed) return;
+			aiState.approvalUi[approvalId] = {
+				state: outcome.state,
+				message: outcome.kind === "refused" ? outcome.message : "",
+				busy: false
+			};
+			if (outcome.kind !== "started") {
+				endTurn();
+				if (outcome.kind === "saved") appendAssistantNotice(outcome.message);
+				return;
+			}
+			turn.userMessageId = outcome.userMessageId;
+			turn.cursorId = outcome.userMessageId - 1;
+			debugInfo("AI decision submitted, polling for the resume turn", {
+				approvalId,
+				userMessageId: outcome.userMessageId
+			});
+			startPolling(turn);
+		}
+		async function runTurnActions(turn, expectedUserMessageId) {
+			if (!turn?.clientActions) return;
+			if (Number(turn.userMessageId) !== Number(expectedUserMessageId)) return;
+			let sessionId = aiState.sessionId;
+			await tick();
+			try {
+				await runClientActions(turn.clientActions, {
+					claim: (actionId) => aiState.sessionId === sessionId ? aiClaimAction({
+						sessionId,
+						actionId,
+						regionId: regionId()
+					}) : Promise.resolve({
+						claimed: false,
+						reason: "session_changed"
+					}),
+					context: {
+						regionId: regionId(),
+						sessionId,
+						userMessageId: turn.userMessageId
+					},
+					seen: dispatchedActionIds,
+					onNote: (text, action, ok) => {
+						if (aiState.sessionId !== sessionId) return;
+						get(messageList)?.appendMessages([{
+							messageId: `action-${action.actionId}`,
+							role: AI_ROLE_ACTION_NOTE,
+							content: text,
+							isError: !ok,
+							messageDate: (/* @__PURE__ */ new Date()).toISOString()
+						}]);
+					}
+				});
+			} catch (e) {
+				debugError("Running client actions failed", e);
+			}
 		}
 		function startPolling(turn) {
 			stopPolling();
@@ -13691,7 +14646,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 				try {
 					let res = await aiGetMessages({
 						sessionId: turn.sessionId,
-						lastMessageId: turn.userMessageId,
+						lastMessageId: turn.cursorId ?? turn.userMessageId,
 						olderOrNewer: "newer",
 						regionId: regionId()
 					});
@@ -13702,6 +14657,11 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					if (res.sessionTitle) aiState.sessionTitle = res.sessionTitle;
 					if (res.feedback && feedbackSettled === feedbackWrites && feedbackInFlight === 0) aiState.feedback = res.feedback;
 					applyGuardrail(res.guardrail);
+					let approvalNote = applyApprovals(res.approvals, {
+						announceNow: false,
+						keepDecided: status === "pending" || status === "processing"
+					});
+					if (approvalNote && status !== "done") announce(approvalNote);
 					if (status === "error") {
 						let grKind = res.turn?.guardrail;
 						let content = grKind ? guardrailMessage("hit", grKind) : res.turn?.contextConflict ? AI_CONTEXT_CONFLICT_MESSAGE : res.turn?.errorDetail;
@@ -13715,7 +14675,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 						get(messageList)?.removeRunningPlaceholders();
 						endTurn();
 						let lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-						if (lastAssistant) announce(markdownToText(lastAssistant.content));
+						announce([lastAssistant ? markdownToText(lastAssistant.content) : "", approvalNote].filter(Boolean).join(" "));
+						runTurnActions(res.turn, turn.resumed ? null : turn.userMessageId).catch((e) => debugError("Client actions failed", e));
 						maybeGenerateTitle().catch((e) => debugError("Conversation title generation failed", e));
 					} else if (status === "error") {
 						get(messageList)?.removeRunningPlaceholders();
@@ -13746,6 +14707,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			}, POLL_INTERVAL_MS);
 		}
 		onDestroy(() => {
+			destroyed = true;
 			stopPolling();
 		});
 		async function ensureSession(turn) {
@@ -13801,6 +14763,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					aiState.sessionTitle = null;
 					aiState.feedback = null;
 					aiState.contextConflict = false;
+					resetApprovals();
 					get(messageList)?.appendMessages([{
 						messageId: res.userMessageId,
 						role: "user",
@@ -13813,6 +14776,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 					aiState.contextConflict = false;
 				}
 				applyGuardrail(res.guardrail);
+				if (destroyed) return;
 				turn.userMessageId = res.userMessageId;
 				debugInfo("AI message submitted, polling for response", { userMessageId: res.userMessageId });
 				startPolling(turn);
@@ -13833,6 +14797,15 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		}
 		async function handleStop() {
 			let turn = activeTurn;
+			if (turn?.approvalId != null && turn.userMessageId == null) {
+				endTurn();
+				aiState.approvalUi[turn.approvalId] = {
+					state: APPROVAL_UNAVAILABLE,
+					message: "Stopped. The call may not have run.",
+					busy: false
+				};
+				return;
+			}
 			endTurn("Response stopped.");
 			if (turn?.userMessageId == null) return;
 			try {
@@ -13889,6 +14862,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			aiState.sessionTitle = null;
 			aiState.feedback = null;
 			aiState.contextConflict = false;
+			resetApprovals();
 			get(messageList)?.adoptNewSession(res.sessionId);
 			aiState.sessionId = res.sessionId;
 			debugInfo("New AI session created", { sessionId: aiState.sessionId });
@@ -14100,7 +15074,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 			get collectFeedback() {
 				return collectFeedback();
 			},
-			onFeedback: handleFeedback
+			onFeedback: handleFeedback,
+			onApprovals: applyApprovals,
+			onDecide: handleDecision
 		}), ($$value) => set(messageList, $$value, true), () => get(messageList));
 		reset(div_5);
 		var node_3 = sibling(div_5, 2);
@@ -14149,14 +15125,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
 		if_block(node_5, ($$render) => {
 			if (aiState.showWelcome) $$render(consequent_4);
 		});
-		MessageComposer(sibling(node_5, 2), {
+		bind_this(MessageComposer(sibling(node_5, 2), {
 			onSend: handleSend,
 			placeholder: "Ask the AI...",
 			get disabled() {
 				return aiState.isProcessing;
 			},
 			onStop: handleStop
-		});
+		}), ($$value) => set(composer, $$value, true), () => get(composer));
 		reset(div_6);
 		var node_7 = sibling(div_6, 2);
 		var consequent_5 = ($$anchor) => {

@@ -373,6 +373,32 @@ Types](/products/uc-ai/docs/guides/chat-widgets-custom-types/).
   href="/products/uc-ai/docs/guides/chat-widgets/"
 />
 
+**Client tools** let the agent start a fixed action in the browser of the user:
+refresh a region, open a page, set a page item, or show a message. No region
+attribute turns them on. You enable them for an application and page with
+`uc_ai_chat_client.allow_tool`. The model never writes JavaScript. The plug-in runs
+the four built-in actions. For a custom tool, you register a handler in a Page
+Load dynamic action with `uc.aiChat.registerClientTool(name, handler)`, and you
+remove it with `uc.aiChat.unregisterClientTool(name)`. Needs UC AI 26.6. See
+[Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) and
+[Register a handler in the browser](/products/uc-ai/docs/guides/chat-client-tools/#register-a-handler-in-the-browser).
+
+**Tool approval** lets a tool wait for the approval of the user. No region attribute
+turns it on. You set an approval mode on the tool with `p_approval_mode`. When the
+model calls such a tool, UC AI does not run it. The chat shows a card with the
+code of the tool, its description, and the arguments as plain text. The card has
+the buttons **Approve** and **Deny**. A decision starts a new turn that runs the
+stored call. A text of arguments of more than 20000 characters is cut, and the card
+says so.
+The chat passes the user of the conversation and the approver `uc_ai_chat` to the
+run. Needs UC AI 26.6. See [Tool Approval](/products/uc-ai/docs/guides/tool-approval/).
+The states of the card are in [What the user sees](/products/uc-ai/docs/guides/tool-approval/#what-the-user-sees).
+The JSON that the browser reads and the two AJAX callbacks `AI_APPROVE` and
+`AI_DENY` are in [Contract for the plug-in](/products/uc-ai/docs/guides/tool-approval/#contract-for-the-plug-in).
+The plug-in shows only requests of its own approver, `uc_ai_chat`. Requests of a
+run that you start from PL/SQL with another approver are decided with
+[`uc_ai_tool_approval_api`](/products/uc-ai/docs/guides/tool-approval/#approve-and-continue-from-plsql).
+
 The title goes to `uc_ai_agent_sessions.title`. The rating goes to
 `uc_ai_agent_sessions.feedback_rating`, with `feedback_comment` and
 `feedback_at`. `uc_ai_agents_api.list_sessions` returns all four columns, so one
@@ -491,6 +517,10 @@ enforcer. The notices give no figure, no percentage, and no name of a limit.
   only allowed keys. The browser treats every value as plain text, so values
   cannot contain HTML, links, or images. The region decides which types the agent can use. See
   [Security and trust](/products/uc-ai/docs/guides/chat-widgets/#security-and-trust).
+- **The browser decides nothing about a request but yes or no.** `AI_APPROVE` and
+  `AI_DENY` take only the session id and the approval id. The server takes the user
+  from `APP_USER` and the arguments from the stored request. A user can decide only
+  a request of the own conversation.
 - **The answer is sanitized.** The plug-in shows the answer as Markdown. It
   removes scripts before the browser gets the answer. It also removes images and
   other resources from addresses that **Resource Policy** does not allow.
@@ -509,6 +539,8 @@ plug-in is 26.5. This table gives the UC AI version that introduced each feature
 | Auto Generate Title, Collect Feedback, Agent Run Context, Run Context Drift | 26.3 |
 | Widgets, Custom Widgets | 26.5 |
 | Resume Latest Conversation, Resource Policy, Resource Allow List | 26.6 |
+| Client tools | 26.6 |
+| Tool approval | 26.6 |
 
 <LinkCard
   title="The run context"

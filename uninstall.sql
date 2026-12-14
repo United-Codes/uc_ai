@@ -51,12 +51,14 @@ DROP PACKAGE uc_ai_anthropic;
 PROMPT Dropping API packages...
 DROP PACKAGE uc_ai_chat_hook;
 DROP PACKAGE uc_ai_chat;
+DROP PACKAGE uc_ai_chat_client;
 DROP PACKAGE uc_ai_chat_widgets;
 DROP PACKAGE uc_ai_a2a;
 DROP PACKAGE uc_ai_a2a_core;
 DROP PACKAGE uc_ai_utils;
 DROP PACKAGE uc_ai_agent_workflow_api;
 DROP PACKAGE uc_ai_agent_exec_api;
+DROP PACKAGE uc_ai_tool_approval_api;
 DROP PACKAGE uc_ai_agents_api;
 DROP PACKAGE uc_ai_decisions;
 DROP PACKAGE uc_ai_transcription;
@@ -70,6 +72,7 @@ DROP PACKAGE uc_ai_structured_output;
 DROP PACKAGE uc_ai_memory;
 DROP PACKAGE uc_ai_prompt_profiles_api;
 DROP PACKAGE uc_ai_message_api;
+DROP PACKAGE uc_ai_tool_approval;
 DROP PACKAGE uc_ai_tools_api;
 DROP PACKAGE uc_ai_settings;
 

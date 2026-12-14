@@ -74,6 +74,8 @@ different attribute configuration:
 | 9 | MAPPING | Input mapping with `&APP_USER.` and a page item; Session Init Code with `:ITEM` references |
 | 10 | RESOURCES | Three regions: `data_only`, `same_origin`, `allow_list` |
 | 11 | TWO | Two regions on one page; `P11_RIGHT` is not protected on purpose |
+| 12 | BAD-CTX | An Agent Run Context that is not valid JSON |
+| 13 | CLIENT | Client tools and tool approval: the policy allows `apex_show_message` and `apex_set_item` on `P13_TARGET` for this page only |
 
 The debug configuration of every region is a static `return '...'`, so the
 flags do not depend on session state. To change a page, edit
@@ -99,6 +101,9 @@ user message select the answer:
 | `#widget`, `#widgetbad`, `#widgetxss` | A valid stat card, one without `label`, one with HTML in it |
 | `#status`, `#files` | A status widget, a custom `e2e_files` widget |
 | `#markdown`, `#xss`, `#image` | Markdown, XSS payloads, images from three origins |
+| `#manytools` | 30 calls of `E2E_CALC` in one round |
+| `#approve` | Calls `E2E_SEND`, which needs approval. The resume turn answers `After the decision the tool returned ...` |
+| `#clientmsg`, `#clientitem` | Calls the client tool `apex_show_message`, or `apex_set_item` on `P13_TARGET` |
 
 Control endpoints: `GET /__requests` returns every request body (add
 `?contains=<text>` to filter), `POST /__reset` clears them, `GET /__health`.
@@ -125,10 +130,12 @@ rows of that turn in the database.
 - `tests/support/db.js`: queries through SQLcl. Each call takes a few seconds.
   `refusalReason()` reads the real ORA error of a refused Ajax call from the
   APEX debug log, because APEX sends only a generic error to the browser.
+  `exec()` runs one PL/SQL block, for example to create a state that the page
+  cannot create.
 - `tests/support/mock.js`: the requests the mock recorded.
 
 ## Known product bugs
 
 Tests marked with `test.fail` document a product bug. The reason in the test
 names the bug. When the bug is fixed, the test reports "expected to fail" and
-the `test.fail` line must go.
+the `test.fail` line must go. At the moment no test has this mark.

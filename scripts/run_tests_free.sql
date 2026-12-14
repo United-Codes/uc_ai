@@ -45,6 +45,9 @@ begin
   , 'test_uc_ai_memory'
   , 'test_uc_ai_run_context'
   , 'test_uc_ai_usage_log'
+  , 'test_uc_ai_tool_approval'
+  , 'test_uc_ai_tool_approval_view'
+  , 'test_uc_ai_tool_approval_api'
   , 'test_uc_ai_agent_prompt_addendum'
   , 'test_uc_ai_agent_apex_session'
   , 'test_uc_ai_history_management'
@@ -68,6 +71,7 @@ begin
   , 'test_uc_ai_tools_wire'
   , 'test_uc_ai_spec_wire'
   , 'test_uc_ai_a2a'
+  , 'test_uc_ai_chat_client'
   ));
 end;
 /

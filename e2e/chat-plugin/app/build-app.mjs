@@ -222,6 +222,25 @@ const PAGES = [
 		],
 	},
 	{
+		id: 13,
+		alias: "CLIENT",
+		title: "Client tools and approval",
+		items: [
+			{ name: "P13_TARGET", type: "text", label: "Target" },
+			{ name: "P13_SESSION", type: "hidden" },
+		],
+		regions: [
+			{
+				staticId: "chat_client",
+				attrs: {
+					header_title: "E2E Client",
+					debug_config: DEBUG_TOOLS,
+					session_item: "P13_SESSION",
+				},
+			},
+		],
+	},
+	{
 		id: 12,
 		alias: "BAD-CTX",
 		title: "Invalid run context template",

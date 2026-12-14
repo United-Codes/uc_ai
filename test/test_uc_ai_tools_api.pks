@@ -2,8 +2,15 @@ create or replace package test_uc_ai_tools_api as
 
   -- %suite(Tools API tests)
 
+  -- One test creates an APEX session, and that commits. utPLSQL cannot roll back
+  -- around a commit, so the rollback is manual: teardown_each rolls back.
+  -- %rollback(manual)
+
   -- %beforeeach
   procedure setup_test_data;
+
+  -- %aftereach
+  procedure teardown_each;
 
   -- %afterall
   procedure cleanup_test_data;
@@ -79,6 +86,65 @@ create or replace package test_uc_ai_tools_api as
 
   --%test(execute_agent_tool returns an error result for a null tool code)
   procedure test_execute_refuses_null_tool_code;
+
+  -- ---- Client tools (execution_target = 'client') ----
+
+  --%test(A client tool is forced to code mode access direct)
+  procedure test_client_tool_forced_direct;
+
+  --%test(A client tool with code mode access code, and an unknown target, are rejected)
+  procedure test_client_tool_code_access_rejected;
+
+  --%test(A client tool is hidden and refused outside an enabled chat turn)
+  procedure test_client_tool_hidden_outside_chat_turn;
+
+  --%test(A client tool is offered and runs in a chat turn that enabled it)
+  procedure test_client_tool_offered_in_enabled_turn;
+
+  --%test(A client tool is never part of the code mode catalog)
+  procedure test_client_tool_not_in_code_catalog;
+
+  --%test(A code-mode program that calls a client tool is refused like for an unknown tool)
+  procedure test_ptc_refuses_client_tool;
+
+  --%test(A client tool whose validator accepts gives the queued result)
+  procedure test_client_execute_returns_queued;
+
+  --%test(A client tool whose validator rejects gives the rejected result with the reason)
+  procedure test_client_execute_returns_rejected;
+
+  --%test(A reason with quotes, line breaks and control characters is valid JSON)
+  procedure test_client_reason_is_valid_json;
+
+  --%test(A validator that binds :ARGUMENTS in the wrapper still binds it exactly once)
+  procedure test_client_validator_binds_once;
+
+  --%test(A failing validator rejects the call, never raises and never shows the error)
+  procedure test_client_validator_error_does_not_raise;
+
+  --%test(Merge keeps the execution target unless a value is passed)
+  procedure test_merge_keeps_execution_target;
+
+  --%test(A server tool is not changed by the client tool code)
+  procedure test_server_tool_unaffected;
+
+  --%test(A client tool called after the chat turn closed the gate gets the unavailable result, no error and no hook)
+  procedure test_client_gate_closed_mid_turn_unavailable;
+
+  --%test(A closed client gate gives the same unavailable result as every other refusal)
+  procedure test_client_gate_closed_like_other_refusals;
+
+  --%test(A failing client validator called many times does not leak cursors)
+  procedure test_client_validator_failures_do_not_leak;
+
+  --%test(A client tool takes only exact target and access values)
+  procedure test_client_target_and_access_values_strict;
+
+  --%test(A reason of more than 4000 characters is cut and the result is valid JSON)
+  procedure test_client_reason_is_truncated;
+
+  --%test(A client tool works in an APEX session, the path of the chat job)
+  procedure test_client_tool_in_apex_session;
 
   --%test(before_tool_call does not fire the hook for a tool that was not offered)
   procedure test_hook_skips_unoffered_tool;

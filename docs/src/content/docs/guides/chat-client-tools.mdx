@@ -1,0 +1,658 @@
+---
+title: Client Tools in the Chat
+description: Let the model of an APEX Chat region start a fixed action in the browser of the user, for example refresh a region or open a page. The model never writes JavaScript.
+sidebar:
+  order: 20
+---
+
+import { Aside, LinkCard } from "@astrojs/starlight/components";
+
+A client tool lets the model start a fixed action in the browser of the chat user.
+The built-in actions refresh a region, open a page, set a page item, and show a
+message. You can add actions of your own, for example a chart.
+
+The model does not write JavaScript. It calls a tool with arguments, the same way
+it calls any other tool. The server checks the arguments against a policy that you
+define. After the turn, the browser runs code that is already on the page.
+The model chooses only the values that the policy allows.
+
+A client tool is a normal row of `UC_AI_TOOLS` with `execution_target = 'client'`.
+Its function body does not run the action. The body is a validator: it returns
+`null` when the call is valid, and a reason when the call is not valid.
+
+<Aside type="note" title="Release and browser side">
+Client tools need UC AI 26.6 or later and the APEX Chat plug-in that ships with
+it. This page describes the policy, the checks, the stored actions, and the data
+that the browser gets. The plug-in has handlers for the four built-in tools. For a
+custom tool, you register a handler with `uc.aiChat.registerClientTool`. See
+[Register a handler in the browser](#register-a-handler-in-the-browser).
+</Aside>
+
+## How a client action reaches the browser
+
+One chat turn goes through these steps:
+
+1. The user sends a message. The plug-in reads the policy rows of the current
+   application and page. It copies them to the message row as a snapshot.
+2. The background job runs the agent. The model sees a client tool only when the
+   snapshot enables it.
+3. The model calls a client tool. The server makes sure that the snapshot still
+   enables the tool. The validator checks the arguments. The model gets
+   `{"status":"queued", ...}` or `{"status":"rejected","reason":"..."}`.
+4. After the run, the plug-in checks each queued call again against the snapshot.
+   It stores one action row for each valid call, in `UC_AI_CHAT_CLIENT_ACTIONS`.
+5. The browser polls for the messages of the turn. When the turn has the status
+   `done`, the answer contains the list of actions.
+6. The browser claims each action once. If the claim succeeds, the browser runs
+   the action.
+
+A client tool is fire-and-forget. The reply `queued` means that the arguments are
+valid and the server queued the action. The model gets no result of the action,
+and it does not know whether the browser ran it. The text of the reply tells the
+model this.
+
+The server stores the actions in the same transaction as the answer. If the turn
+fails, the plug-in queues no action. The model has received `queued` already when
+the plug-in drops an action later, so only the log shows the drop. See [Limits of
+a turn](#limits-of-a-turn).
+
+## The built-in tools
+
+`install_uc_ai.sql` and `upgrade_uc_ai.sql` register four client tools. They have
+the tag `apex_client`. A tool is hidden from the model until a policy row enables
+it. See [Enable client tools with the policy](#enable-client-tools-with-the-policy).
+
+| Tool | Arguments | What the server checks |
+| --- | --- | --- |
+| `apex_refresh_region` | `region` | The static id of the region starts with a letter. It has at most 255 characters and only letters, digits, `_` and `-`. It must be in the allowed values. The comparison is case-sensitive. |
+| `apex_navigate` | `page` | The page id or alias has only letters, digits, `_` and `-`. A value with `:`, `/`, `.` or a space is not valid, so a URL is never accepted. The value must be in the allowed values. The comparison ignores case. |
+| `apex_set_item` | `item`, `value` | The item name has at most 255 characters and only letters, digits and `_`. It must be in the allowed values. The comparison ignores case. The value is text or a number with at most 4000 characters. |
+| `apex_show_message` | `text`, `type` | The text has 1 to 500 characters after the server removes control characters, which includes line breaks and tabs. The type is `success` (the default) or `error`. |
+
+The server checks the characters of a value before it converts the value to upper
+case. A letter that becomes an ASCII letter in upper case, for example the dotless
+`ı`, does not pass.
+
+When a call is not valid, the model gets a reason in words and can try again. The
+reason lists the allowed values, at most 20. The model can therefore learn the
+allowed values from a rejection. Do not treat the allowed values as secret.
+
+The action for `apex_navigate` holds the page as upper case text. The server adds
+the member `url` when the browser fetches the action. It builds the URL with
+`apex_page.get_url` from the page value that the server checked. See [The browser
+contract](#the-browser-contract).
+
+## Enable client tools with the policy
+
+The rows of the table `UC_AI_CHAT_CLIENT_POLICY` decide which client tools a chat
+can use, and with which values. The model and the browser cannot change them. You
+write the rows with two procedures of `uc_ai_chat_client`:
+
+```sql
+procedure allow_tool(
+  p_app_id    in number,
+  p_tool_code in varchar2,
+  p_value     in varchar2 default null,
+  p_page_id   in number   default null
+);
+
+procedure revoke_tool(
+  p_app_id    in number,
+  p_tool_code in varchar2,
+  p_value     in varchar2 default null,
+  p_page_id   in number   default null
+);
+```
+
+Neither procedure commits. Calling `allow_tool` again with the same arguments
+changes nothing. This example lets the chat of application 107 navigate to two
+pages everywhere, refresh one region, and show messages. It also lets the chat set
+one item on page 10 only:
+
+```sql
+begin
+  uc_ai_chat_client.allow_tool(107, 'apex_navigate', 'ORDERS');
+  uc_ai_chat_client.allow_tool(107, 'apex_navigate', '10');
+  uc_ai_chat_client.allow_tool(107, 'apex_refresh_region', 'orders');
+  uc_ai_chat_client.allow_tool(107, 'apex_show_message');
+  uc_ai_chat_client.allow_tool(
+    p_app_id    => 107
+  , p_tool_code => 'apex_set_item'
+  , p_value     => 'P10_CUSTOMER'
+  , p_page_id   => 10
+  );
+  commit;
+end;
+/
+```
+
+Use `revoke_tool` to remove rows. A row that does not exist is not an error:
+
+```sql
+begin
+  -- one value
+  uc_ai_chat_client.revoke_tool(107, 'apex_navigate', 'ORDERS');
+  -- every value of the tool on page 10
+  uc_ai_chat_client.revoke_tool(107, 'apex_set_item', p_page_id => 10);
+  commit;
+end;
+/
+```
+
+### What the values mean
+
+| Tool | Value of `p_value` |
+| --- | --- |
+| `apex_navigate` | A page id or a page alias. The procedure stores it in upper case. |
+| `apex_set_item` | An item name. The procedure stores it in upper case. |
+| `apex_refresh_region` | A static id of a region. The procedure stores it as you write it. |
+| `apex_show_message` | No value. The procedure raises an error when you pass one. |
+| A custom client tool | Optional. The code of a tool that the `data_source` of the custom tool can read. See [Add a data source](#add-a-data-source). |
+
+The server knows only the name of an item. It cannot tell the type of an item from
+the name, so it cannot refuse a Rich Text item or a display-only item. Allow only
+normal input items for `apex_set_item`. The browser code sets the value as plain
+text and refuses an item that is not an input, a select list, or a text area. See
+[Rules for the browser code](#rules-for-the-browser-code).
+
+The three tools that need a value do nothing without one. A call of `allow_tool`
+without a value raises an error for these tools. `revoke_tool` with a null value
+removes every value of the tool in the page scope that you name.
+
+### Page scope
+
+A row with `p_page_id` null applies to every page of the application. A row with
+a page applies to that page only. The plug-in combines both sets when the user
+sends a message. For page 10 of the example, the snapshot is:
+
+```json
+{"apex_navigate":["10","ORDERS"],"apex_refresh_region":["orders"],"apex_set_item":["P10_CUSTOMER"],"apex_show_message":[]}
+```
+
+A key is an enabled tool. The array holds the allowed values. An empty array
+means that the tool is on and has no values. For a tool that needs a value, this
+means that no call can succeed.
+
+A `revoke_tool` call with a null page only removes the rows that apply to every
+page. It does not remove rows of a single page.
+
+The plug-in takes the application id and the page id from `APP_ID` and
+`APP_PAGE_ID` when it sends the message. `uc_ai_chat_client.policy_snapshot(p_app_id, p_page_id)`
+returns the snapshot as text. Use it to read what a page gets. It returns `null`
+when no client tool is enabled.
+
+A running turn does not change when you change the policy rows. It uses the
+snapshot from the moment of the message. The snapshot holds only client tools
+with `active = 1`.
+
+### Errors of the policy procedures
+
+`allow_tool` and `revoke_tool` raise `ORA-20910` when the tool code or the value is
+not valid:
+
+- the code does not belong to a client tool
+- a built-in tool gets a value that breaks its rules, for example a URL as a page
+- `apex_show_message` gets a value
+- a custom tool gets a value that is not the code of an active tool
+
+### Tags and the prompt of the agent
+
+The agent of the region can use only tools that pass its tag filter. If the
+configuration of the agent lists tags, add the tag `apex_client` for the built-in
+tools. A custom client tool needs one of the tags of the agent.
+
+The model does not know the allowed values until a call fails. Name them in the
+prompt of the agent. For example, write that the tool `apex_navigate` can open the
+pages `ORDERS` and `10`.
+
+## Register a custom client tool
+
+Use `create_tool_from_schema` or `merge_tool_from_schema` with
+`p_execution_target => 'client'`. The parameter takes `'server'` or `'client'`. Any
+other value raises an error. The default of `create_tool_from_schema` is
+`'server'`. For `merge_tool_from_schema`, a null value keeps the target that is
+stored.
+
+The function body is the validator. It receives the arguments of the model in one
+bind variable, as for any other tool. The body returns `null` when the call is
+valid. It returns a text when the call is not valid. The model gets this text as
+the reason, so write it for the model.
+
+The validator gives one of two replies to the model, `queued` or `rejected`. If
+the validator raises an error, the server writes the error to the log and rejects
+the call. The error does not stop the run.
+
+A client tool is never part of code mode. The value `both` of
+`p_code_mode_access` becomes `direct`, and the value `code` raises an error. See
+[Programmatic tool calling](/products/uc-ai/docs/guides/programmatic-tool-calling/).
+
+### Example: a chart tool
+
+The tool `acme_show_chart` draws a chart in the browser. The model chooses a title,
+a chart type, and the tool whose result holds the rows.
+
+First, write the validator. It checks the values that the schema cannot check
+alone:
+
+```sql
+create or replace package acme_chart_pkg as
+  function validate_chart(p_arguments in clob) return varchar2;
+end acme_chart_pkg;
+/
+
+create or replace package body acme_chart_pkg as
+  function validate_chart(p_arguments in clob) return varchar2
+  as
+    l_args  json_object_t := json_object_t(p_arguments);
+    l_type  varchar2(20 char) := l_args.get_string('chart_type');
+    l_title varchar2(4000 char) := l_args.get_string('title');
+  begin
+    if l_type is null or l_type not in ('bar', 'line') then
+      return 'chart_type must be bar or line.';
+    end if;
+    if l_title is null or length(l_title) > 80 then
+      return 'title is required and has at most 80 characters.';
+    end if;
+    return null;
+  end validate_chart;
+end acme_chart_pkg;
+/
+```
+
+Then register the tool:
+
+```sql
+declare
+  l_schema  json_object_t;
+  l_tool_id uc_ai_tools.id%type;
+begin
+  l_schema := json_object_t.parse('{
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 80,
+        "description": "Title above the chart"
+      },
+      "chart_type": {
+        "type": "string",
+        "enum": ["bar", "line"],
+        "description": "Kind of chart"
+      },
+      "data_source": {
+        "type": "string",
+        "description": "tool:<tool_name>. The rows come from the result of that tool in this answer"
+      }
+    },
+    "required": ["title", "chart_type"]
+  }');
+
+  l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+    p_tool_code        => 'acme_show_chart'
+  , p_description      => 'Draws a chart on the page of the user. Pass data_source as tool:<tool_name> to chart the rows of a tool that you called in this answer.'
+  , p_function_call    => 'return acme_chart_pkg.validate_chart(:parameters);'
+  , p_json_schema      => l_schema
+  , p_tags             => apex_t_varchar2('acme_client')
+  , p_execution_target => 'client'
+  );
+  commit;
+end;
+/
+```
+
+A test with `uc_ai_tools_api.execute_tool` shows both replies. A call with
+`chart_type` `pie` returns `{"status":"rejected","reason":"chart_type must be bar or line."}`.
+A valid call returns `{"status":"queued", ...}`. `execute_tool` does not check the
+gates of the chat, so you can call it from a SQL script.
+
+### Add a data source
+
+A custom client tool can declare a parameter with the name `data_source`. When the
+call gives it the text `tool:<tool_name>`, the server reads the result of that tool
+in the same turn. The server puts the rows in the member `data` of the action. The
+parameter `data_source` itself does not go to the browser.
+
+The policy values of the custom tool are the tools that it can read. This call
+lets `acme_show_chart` read the result of the tool `get_sales`:
+
+```sql
+begin
+  uc_ai_chat_client.allow_tool(
+    p_app_id    => 107
+  , p_tool_code => 'acme_show_chart'
+  , p_value     => 'get_sales'
+  );
+  commit;
+end;
+/
+```
+
+`allow_tool` accepts only the code of an active tool, so a spelling error raises
+`ORA-20910`. The procedure stores the code as the table `UC_AI_TOOLS` spells it.
+The model can name the tool in any case, and with a provider prefix such as
+`functions.`.
+
+A custom tool without a value works, but it cannot use a `data_source`. The rule
+makes sure that the model cannot send the result of any tool in the turn to the
+browser. The rows must be a JSON array of at most 500 objects. Each cell is text,
+a number, a boolean, or `null`. If the value is not `tool:<name>`, the tool is not
+allowed, or the rows do not fit, the server drops the whole action.
+
+### What the server sends for a custom tool
+
+The payload of the action `args` has only the parameters that the tool declares at
+the top level of its schema. The reserved parameter `_ctx` never goes to the
+browser.
+
+A declared parameter of the type `object` or `array` is copied completely. The
+server does not remove the keys that the schema does not declare. The browser code
+must read only the keys that it knows. Nothing filters nested values.
+
+## The browser contract
+
+The browser gets the actions with the normal polling of the plug-in. The reply
+for a turn has the member `clientActions` only when all of these are true:
+
+- The call is not the initial load of the conversation. It has a cursor.
+- The call asks for newer messages.
+- The status of the turn is `done`.
+- The user message is the newest user message of the session.
+- At least one action is not claimed and not older than 600 seconds.
+
+If no action matches, the member is absent. It is never an empty array. The
+initial load and every page of older history never get actions, so a page reload
+does not run an action again.
+
+```json
+"turn": {
+  "userMessageId": 4711,
+  "status": "done",
+  "clientActions": [
+    { "actionId": 812, "seq": 1, "name": "apex_refresh_region",
+      "args": { "region": "orders" } },
+    { "actionId": 814, "seq": 3, "name": "acme_show_chart",
+      "args": { "title": "Sales", "chart_type": "bar" },
+      "data": [ { "month": "Jan", "total": 1200 } ] },
+    { "actionId": 815, "seq": 4, "name": "apex_navigate",
+      "args": { "page": "ORDERS" },
+      "url": "f?p=107:ORDERS:1234" }
+  ]
+}
+```
+
+| Member | Content |
+| --- | --- |
+| `actionId` | The ID to use in the claim call |
+| `seq` | The order of the actions. The browser runs them in this order |
+| `name` | The code of the tool |
+| `args` | The checked arguments. For a built-in tool the server writes only its own keys. See [The built-in tools](#the-built-in-tools) |
+| `data` | The rows of the data source. Present only when the action has rows |
+| `url` | Present only for `apex_navigate` |
+
+The server builds `url` with `apex_page.get_url` when the browser fetches the
+action. It builds the URL only in a live APEX session, and only for a page that
+exists in the application. If the server cannot build the URL, it leaves the
+action out and writes a log entry. The action stays unclaimed until it expires.
+
+The browser claims an action with the AJAX callback `AI_CLAIM_ACTION`. The
+parameter `x02` holds the session ID, and `x03` holds the action ID. The reply is
+`{"claimed":true}` or `{"claimed":false,"reason":"<reason>"}`:
+
+| Reason | Meaning |
+| --- | --- |
+| none (`claimed` is `true`) | The caller claimed the action and can run it now |
+| `already_claimed` | An earlier call claimed the action, for example in a second tab |
+| `expired` | The action is older than 600 seconds |
+| `not_found` | No action of this user in this session has this ID, the ID is not a number, or the turn is not `done` |
+
+One update statement makes the claim, so two calls at the same time cannot both
+succeed. The server does not tell an action of another user or session apart from
+an ID that does not exist. A caller who does not own the session gets the error
+`-20002`.
+
+### Rules for the browser code
+
+The server cannot enforce these rules. The plug-in obeys them for the claim and
+for the four built-in tools. A handler that you register must obey the rules that
+apply to its action:
+
+- Act only for a `userMessageId` that this page sent in its own lifetime. A
+  second tab on another page must not act and must not claim.
+- Run the actions in the order of `seq`, after the answer is shown.
+- Make sure that a handler for the action name exists before the claim. If no
+  handler exists, do not claim the action. The action expires.
+- Claim first. Run the action only when the reply is `{"claimed":true}`.
+- Show the text of `apex_show_message` as plain text, never as HTML.
+- Set the value of `apex_set_item` with `apex.item(<name>).setValue` on a normal
+  item. The server rejects a value of more than 4000 characters and does not clean
+  the value otherwise. Never render the value as HTML. Do not use `innerHTML`, and do not
+  use `apex.message` with markup.
+- Set the value of `apex_set_item` as plain text, and only on an item that is an
+  input, a select list, or a text area. Refuse a Rich Text item and a display-only
+  item. These items can take markup, or they show the value as HTML.
+- Run `apex_navigate` only when `url` is present and has the same origin as the
+  page.
+- Skip `apex_set_item` and `apex_refresh_region` when the item or the region is not
+  on the page.
+- Register a custom tool by its name. Do not write one handler that takes an item
+  name or a function name from the action.
+
+The server serves only the actions of the newest user message of a session. When
+the user sends a new message, the actions of the older turns are no longer served
+and cannot be claimed.
+
+## Register a handler in the browser
+
+The plug-in runs the built-in tools itself. A custom client tool needs a handler
+that you register in JavaScript. The plug-in file adds two functions to the global
+object `uc.aiChat`:
+
+```js
+uc.aiChat.registerClientTool("acme_show_chart", (action, context) => {
+  // action:  { actionId, seq, name, args, data? }
+  // context: { regionId, sessionId, userMessageId }
+  renderChart(action.args.title, action.args.chart_type, action.data);
+  return "Chart shown";
+});
+
+uc.aiChat.unregisterClientTool("acme_show_chart");
+```
+
+The first argument of `registerClientTool` is the code of the tool. The second is
+the handler. The third argument is optional: `{ canRun(action, context) }`. A
+second call for the same name replaces the first handler. `unregisterClientTool`
+removes the handler.
+
+Register the handler in a **Page Load** dynamic action, after the plug-in file has
+loaded. The tool `acme_show_chart` from [the example](#example-a-chart-tool) then
+has both parts: the validator on the server and the handler in the browser.
+
+The handler receives two objects:
+
+| Argument | Content |
+| --- | --- |
+| `action` | `actionId`, `seq`, `name`, `args`, and `data` when the action has rows. See [The browser contract](#the-browser-contract). |
+| `context` | `regionId` of the chat region, `sessionId`, and `userMessageId` of the turn |
+
+The handler can return a short text, or a promise of a text. The chat shows the
+text as a note under the answer. The plug-in cuts a note to 200 characters. If the
+handler raises an error, the chat shows the note "Action failed: NAME". A handler
+that runs for more than 15 seconds counts as not finished. The chat shows the note
+"Action did not finish in time: NAME", and the plug-in goes on with the next action.
+
+The plug-in matches the name of an action with a registered name exactly, and
+ignores the case. It does not accept a prefix or a pattern. A handler that you
+register replaces a built-in handler of the same name.
+
+This is what the plug-in does with the actions of a turn:
+
+1. The plug-in acts only for a turn that this page sent, with a message or with a
+   decision on an approval card. A second tab does not act for the turn.
+2. It runs the actions after the answer is on the screen, in the order of `seq`.
+3. For each action, it looks for a handler. If no handler exists, the plug-in does
+   not claim the action. The action expires on the server.
+4. It calls `canRun` when you give one. If `canRun` returns `false`, the plug-in
+   does not claim the action. Use `canRun` to test that the target is on the page.
+5. For a built-in tool, the plug-in also tests that the item or region is on the
+   page. A missing target means that the plug-in does not claim the action.
+6. It claims the action with `AI_CLAIM_ACTION`. It runs the handler only when the
+   reply is `{"claimed":true}`.
+
+The built-in handlers use the fixed keys of the action:
+
+| Tool | What the plug-in does |
+| --- | --- |
+| `apex_refresh_region` | Calls `apex.region(<static id>).refresh()` |
+| `apex_navigate` | Opens the `url` that the server built. The URL must have the origin of the page. |
+| `apex_set_item` | Calls `apex.item(<name>).setValue(<value>)`. The item must be an input, a select list, or a text area. |
+| `apex_show_message` | Shows the text as plain text. `success` uses `apex.message.showPageSuccess`. `error` uses `apex.message.showErrors`. |
+
+A note under the answer says what ran, for example "Refreshed region orders".
+
+Read only the keys that you know from `action.args` and `action.data`. The server
+does not filter nested values. Write one handler for each tool. See the warning in
+[Security model](#security-model).
+
+## Require approval for a client tool
+
+A client tool can need the approval of the user, like any other tool. Pass
+`p_approval_mode`, and optionally `p_approval_condition`, when you register the
+tool. See [Tool Approval](/products/uc-ai/docs/guides/tool-approval/). The
+approval does not change the policy: the policy rows still decide which client
+tools a page can use.
+
+The call goes through two turns:
+
+1. The model calls the tool. UC AI does not run the validator and stores no
+   action. The model gets the result `approval_pending`, and the chat shows a card.
+2. The user approves. The resume turn runs the stored call. The validator checks the
+   arguments against the snapshot of the resume turn. If the call is valid, the model
+   gets `queued`, and the plug-in stores the action for the resume turn.
+3. After the status of the resume turn is `done`, the browser fetches and claims the
+   action. The [rules for the browser code](#rules-for-the-browser-code) apply to
+   this action in the same way.
+
+The snapshot of the resume turn comes from the page that sends the decision, not
+from the page of the first turn. If this page does not enable the tool, the call
+fails, and the model gets the result of a tool that is not available. The same
+happens when two tabs decide at the same moment. See [Known limitations](/products/uc-ai/docs/guides/tool-approval/#known-limitations).
+
+A rejection also ends the request. If the validator returns a reason, the request
+gets the status `failed`. The model reads the reason and can call the tool again.
+The new call goes through the approval gate again.
+
+## Security model
+
+### What the server checks
+
+- **The policy decides, never the model.** The model sees a client tool only in a
+  chat turn whose snapshot enables it. The snapshot comes from the policy rows,
+  not from the browser.
+- **Every call is checked twice.** The validator checks it when the model calls the
+  tool. The plug-in checks it again against the snapshot when it builds the
+  actions.
+- **The payload has canonical keys only.** The text of the model is not passed on
+  as it is. A built-in action holds only its own keys, with the checked values.
+- **A page is never a URL.** The URL of `apex_navigate` is built on the server
+  from a page id or alias that the server checked.
+- **A claim works once.** The claim belongs to the user and the session of the
+  request.
+- **The gate fails closed.** The tool is offered only when exactly one user message
+  of the session has the status `processing`, its snapshot holds the tool, and the
+  running execution is the top-level execution of the turn. An error gives `false`.
+
+### What you must check
+
+- **The policy values.** Allow only values that are safe for every user of the
+  application. The server cannot know which item or page is harmful to set or to
+  open for one user.
+- **The validator of a custom tool.** The server checks nothing about a custom
+  tool except the policy for its `data_source`. Your validator must reject every
+  argument that the browser code must not receive.
+- **Nested values.** Keys inside an `object` or `array` parameter reach the browser.
+- **The browser handler.** Follow [the rules for the browser
+  code](#rules-for-the-browser-code).
+
+<Aside type="caution" title="Never write a generic dispatcher">
+A handler that reads an item name or a region name from the action, for example
+`apex.item(data.item).setValue(data.value)`, lets the model write to every item of
+the page. The model then chooses what the browser runs. This is the same as
+letting the model write JavaScript. Register one handler for each action name, and
+write the item or region name in the handler code.
+</Aside>
+
+### Prompt injection
+
+A model can call a client tool because of text in a document or a tool result that
+it read. The policy limits the damage: the model can only start allowed actions
+with allowed values. Allow only actions that you accept when an attacker controls
+the text that the model reads. Do not allow `apex_set_item` for an item that starts
+a process, for example an item that holds a role or an approval flag.
+
+### Where client tools are not available
+
+- **Code mode.** A client tool is not in the catalog of a code-mode program. A
+  program cannot start an action in the browser.
+- **Nested agents.** The gate accepts only the top-level execution of the turn. A
+  workflow step, an orchestrator delegate, and a handoff target run as nested
+  executions, so they do not get the tools.
+- **Parallel turns.** If two turns of one session are in the status `processing`
+  at the same time, the server cannot tie a call to a snapshot. It hides every
+  client tool.
+- **Calls outside a chat turn.** A call to `uc_ai.generate_text` outside the
+  plug-in has no snapshot. The tools are not offered.
+
+The server does the same checks again for each call of a client tool. The result
+can change during a run, for example when the user sends a second message. If the
+turn does not enable the tool at the time of the call, the server does not run the
+validator. The model gets the result
+`{"error": "The tool NAME is not available anymore. Do not call it again."}`, and
+the run goes on. This is the result for every tool that was not offered. See
+[When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
+
+## Limits of a turn
+
+The plug-in drops an action that breaks one of these limits. It writes a log entry
+and the turn does not fail. The model has received `queued` already.
+
+| Limit | Value |
+| --- | --- |
+| Actions of one turn | 10. The server keeps the first ones in call order. |
+| Size of one action | 262144 bytes |
+| Rows in `data` | 500 |
+| Calls of `apex_navigate` | One. The last call wins, and its action is always the last of the list. |
+| Time to claim | 600 seconds after the action is stored |
+
+The constants `c_max_actions`, `c_max_payload_bytes`, `c_max_data_rows` and
+`c_action_ttl_seconds` in the specification of `uc_ai_chat_client` hold these
+values.
+
+## Known limitations
+
+- **An action is not tied to a page.** A second tab or window of the same user and
+  session, on another page, gets the same `clientActions` with the polling. It can
+  claim the action first. The item or the region can be missing there or can be
+  the wrong one. The only protection is the browser rule: a page acts only for the
+  message that it sent.
+- **The model gets no result.** A client tool is fire-and-forget. The model does
+  not know whether the browser ran the action. Do not write a prompt that depends
+  on the result of an action.
+- **A dropped action is visible only in the log.** The model has received `queued`.
+- **The model must know the allowed values.** Name them in the prompt of the
+  agent. Otherwise the first call fails and the model reads the values from the
+  reason.
+- **Actions do not survive a new message.** The server serves only the actions of
+  the newest user message.
+- **Nothing filters nested values** of a custom tool.
+
+<LinkCard
+  title="Chat Widgets"
+  description="Show a stat card, a status, a key value list, a table, or a chart in the answer of an agent."
+  href="/products/uc-ai/docs/guides/chat-widgets/"
+/>
+
+<LinkCard
+  title="Tools / Functions"
+  description="Register a tool, restrict it with tags, and offer it only when a condition is true."
+  href="/products/uc-ai/docs/guides/tools/"
+/>

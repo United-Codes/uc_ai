@@ -13,6 +13,13 @@ define base_url = '&1'
 
 -- The tools of the E2E agents. The mock decides when a tool runs; these only
 -- return fixed data, free of dynamic SQL.
+-- Calls of E2E_SEND that really ran (tool approval tests): one row per run
+create table if not exists e2e_sent (
+  id         number generated always as identity primary key,
+  recipient  varchar2(100 char),
+  sent_at    timestamp default systimestamp not null
+);
+
 create or replace package e2e_tools
   authid definer
 as
@@ -30,6 +37,8 @@ as
   -- can see that the code ran in the job with the page values of the request.
   procedure set_marker(p_marker in varchar2);
   function init_marker return clob;
+  -- E2E_SEND (approval mode always): records the call in e2e_sent
+  function send(p_arguments in json_object_t) return clob;
 end e2e_tools;
 /
 
@@ -74,6 +83,16 @@ as
     l_out.put('marker', g_marker);
     return l_out.to_clob;
   end init_marker;
+
+  function send(p_arguments in json_object_t) return clob
+  is
+    pragma autonomous_transaction;
+    l_to varchar2(100 char) := substr(p_arguments.get_string('to'), 1, 100);
+  begin
+    insert into e2e_sent (recipient) values (l_to);
+    commit;
+    return '{"sent_to": "' || replace(l_to, '"') || '"}';
+  end send;
 end e2e_tools;
 /
 
@@ -205,6 +224,27 @@ begin
     }'),
     p_tags          => apex_t_varchar2('e2e')
   );
+  l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+    p_tool_code     => 'E2E_SEND',
+    p_description   => 'Sends a message to a person. Needs the approval of the user',
+    p_function_call => 'return e2e_tools.send(json_object_t(:arguments));',
+    p_json_schema   => json_object_t('{
+      "type": "object",
+      "properties": {"to": {"type": "string", "description": "Recipient"}},
+      "required": ["to"]
+    }'),
+    p_tags          => apex_t_varchar2('e2e'),
+    p_approval_mode => 'always'
+  );
+  commit;
+end;
+/
+
+-- Client tools: only page 13 of the E2E app may use them
+begin
+  delete from uc_ai_chat_client_policy where app_id = 2641;
+  uc_ai_chat_client.allow_tool(p_app_id => 2641, p_tool_code => 'apex_show_message', p_page_id => 13);
+  uc_ai_chat_client.allow_tool(p_app_id => 2641, p_tool_code => 'apex_set_item', p_value => 'P13_TARGET', p_page_id => 13);
   commit;
 end;
 /
@@ -246,7 +286,7 @@ declare
       p_model_config_json      => '{
         "g_enable_tools": true,
         "g_max_tool_calls": 100,
-        "g_tool_tags": ["e2e"],
+        "g_tool_tags": ["e2e", "apex_client"],
         "g_base_url": "&base_url",
         "g_enable_reasoning": true,
         "ollama": {"g_use_responses_api": false}

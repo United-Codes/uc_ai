@@ -1244,6 +1244,82 @@ wwv_flow_imp_page.create_page_plug(
 );
 end;
 /
+prompt --application/pages/page_00013
+begin
+wwv_flow_imp_page.create_page(
+ p_id=>13
+,p_name=>'Client tools and approval'
+,p_alias=>'CLIENT'
+,p_step_title=>'Client tools and approval'
+,p_autocomplete_on_off=>'OFF'
+,p_page_template_options=>'#DEFAULT#'
+,p_protection_level=>'N'
+,p_page_component_map=>'13'
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(901000000038)
+,p_plug_name=>'Controls'
+,p_region_name=>'controls'
+,p_region_template_options=>'#DEFAULT#'
+,p_plug_template=>4072358936313175081
+,p_plug_display_sequence=>5
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'expand_shortcuts', 'N',
+  'output_as', 'HTML',
+  'show_line_breaks', 'Y')).to_clob
+);
+wwv_flow_imp_page.create_page_plug(
+ p_id=>wwv_flow_imp.id(901000000039)
+,p_plug_name=>'E2E Client'
+,p_region_name=>'chat_client'
+,p_region_template_options=>'#DEFAULT#:t-Region--noPadding:t-Region--removeHeader js-removeLandmark:t-Region--scrollBody'
+,p_plug_template=>4072358936313175081
+,p_plug_display_sequence=>10
+
+,p_plug_source_type=>'PLUGIN_COM.UNITED_CODES.UC_AI_CHAT'
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'agent_code', 'E2E_AGENT',
+  'agent_input_mapping', wwv_flow_string.join(wwv_flow_t_varchar2(
+    '{',
+    '  "question": "#USER_MESSAGE#"',
+    '}')),
+  'avatar_icon', 'fa-robot',
+  'debug_config', 'return ''{"show_tools": true, "show_errors": true}'';',
+  'display_mode', 'region',
+  'header_title', 'E2E Client',
+  'session_item', 'P13_SESSION',
+  'thinking_animation', 'dots',
+  'thinking_detail', 'tools',
+  'welcome_message', 'Ask me anything...')).to_clob
+);
+wwv_flow_imp_page.create_page_item(
+ p_id=>wwv_flow_imp.id(901000000040)
+,p_name=>'P13_TARGET'
+,p_item_sequence=>10
+,p_item_plug_id=>wwv_flow_imp.id(901000000038)
+,p_prompt=>'Target'
+,p_display_as=>'NATIVE_TEXT_FIELD'
+,p_cSize=>30
+,p_field_template=>1609121967514267634
+,p_item_template_options=>'#DEFAULT#'
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'disabled', 'N',
+  'submit_when_enter_pressed', 'N',
+  'subtype', 'TEXT',
+  'trim_spaces', 'BOTH')).to_clob
+);
+wwv_flow_imp_page.create_page_item(
+ p_id=>wwv_flow_imp.id(901000000041)
+,p_name=>'P13_SESSION'
+,p_item_sequence=>20
+,p_item_plug_id=>wwv_flow_imp.id(901000000038)
+,p_display_as=>'NATIVE_HIDDEN'
+,p_protection_level=>'I'
+,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
+  'value_protected', 'Y')).to_clob
+);
+end;
+/
 prompt --application/pages/page_00012
 begin
 wwv_flow_imp_page.create_page(
@@ -1257,7 +1333,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_component_map=>'13'
 );
 wwv_flow_imp_page.create_page_plug(
- p_id=>wwv_flow_imp.id(901000000038)
+ p_id=>wwv_flow_imp.id(901000000042)
 ,p_plug_name=>'E2E Bad context'
 ,p_region_name=>'chat_bad_ctx'
 ,p_region_template_options=>'#DEFAULT#:t-Region--noPadding:t-Region--removeHeader js-removeLandmark:t-Region--scrollBody'
@@ -1295,7 +1371,7 @@ wwv_flow_imp_page.create_page(
 ,p_page_component_map=>'13'
 );
 wwv_flow_imp_page.create_page_plug(
- p_id=>wwv_flow_imp.id(901000000039)
+ p_id=>wwv_flow_imp.id(901000000043)
 ,p_plug_name=>'Controls'
 ,p_region_name=>'controls'
 ,p_region_template_options=>'#DEFAULT#'
@@ -1307,7 +1383,7 @@ wwv_flow_imp_page.create_page_plug(
   'show_line_breaks', 'Y')).to_clob
 );
 wwv_flow_imp_page.create_page_plug(
- p_id=>wwv_flow_imp.id(901000000040)
+ p_id=>wwv_flow_imp.id(901000000044)
 ,p_plug_name=>'Left chat'
 ,p_region_name=>'chat_left'
 ,p_region_template_options=>'#DEFAULT#:t-Region--noPadding:t-Region--removeHeader js-removeLandmark:t-Region--scrollBody'
@@ -1331,7 +1407,7 @@ wwv_flow_imp_page.create_page_plug(
   'welcome_message', 'Left welcome')).to_clob
 );
 wwv_flow_imp_page.create_page_plug(
- p_id=>wwv_flow_imp.id(901000000041)
+ p_id=>wwv_flow_imp.id(901000000045)
 ,p_plug_name=>'Right chat'
 ,p_region_name=>'chat_right'
 ,p_region_template_options=>'#DEFAULT#:t-Region--noPadding:t-Region--removeHeader js-removeLandmark:t-Region--scrollBody'
@@ -1356,20 +1432,20 @@ wwv_flow_imp_page.create_page_plug(
   'welcome_message', 'Right welcome')).to_clob
 );
 wwv_flow_imp_page.create_page_item(
- p_id=>wwv_flow_imp.id(901000000042)
+ p_id=>wwv_flow_imp.id(901000000046)
 ,p_name=>'P11_LEFT'
 ,p_item_sequence=>10
-,p_item_plug_id=>wwv_flow_imp.id(901000000039)
+,p_item_plug_id=>wwv_flow_imp.id(901000000043)
 ,p_display_as=>'NATIVE_HIDDEN'
 ,p_protection_level=>'I'
 ,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(
   'value_protected', 'Y')).to_clob
 );
 wwv_flow_imp_page.create_page_item(
- p_id=>wwv_flow_imp.id(901000000043)
+ p_id=>wwv_flow_imp.id(901000000047)
 ,p_name=>'P11_RIGHT'
 ,p_item_sequence=>20
-,p_item_plug_id=>wwv_flow_imp.id(901000000039)
+,p_item_plug_id=>wwv_flow_imp.id(901000000043)
 ,p_display_as=>'NATIVE_HIDDEN'
 ,p_protection_level=>'N'
 ,p_attributes=>wwv_flow_t_plugin_attributes(wwv_flow_t_varchar2(

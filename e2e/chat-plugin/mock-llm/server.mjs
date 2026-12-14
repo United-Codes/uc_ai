@@ -13,6 +13,9 @@
 //   #init        call tool E2E_INIT (what Session Init Code stored), then "Init: <json>"
 //   #table       call tool E2E_ROWS, then a table widget bound to tool:E2E_ROWS
 //   #chart       call tool E2E_ROWS, then a bar chart widget bound to tool:E2E_ROWS
+//   #approve     calls E2E_SEND (approval mode always)
+//   #clientmsg   calls the client tool apex_show_message
+//   #clientitem  calls the client tool apex_set_item on P13_TARGET
 //   #manytools   30 parallel E2E_CALC calls in one round, then the calculator answer
 //   #think       add thinking (reasoning) to the answer
 //   #slow:N      wait N seconds before the answer (every round)
@@ -55,6 +58,15 @@ const TOOL_SCENARIOS = {
 	table: { name: "E2E_ROWS", arguments: {} },
 	chart: { name: "E2E_ROWS", arguments: {} },
 	init: { name: "E2E_INIT", arguments: {} },
+	approve: { name: "E2E_SEND", arguments: { to: "bob" } },
+	clientmsg: {
+		name: "apex_show_message",
+		arguments: { text: "Hello from the agent", type: "success" },
+	},
+	clientitem: {
+		name: "apex_set_item",
+		arguments: { item: "P13_TARGET", value: "set by the agent" },
+	},
 };
 
 function widget(spec) {
@@ -96,6 +108,14 @@ function answer(body) {
 
 	if (tag("think")) {
 		message.thinking = "The user wants a short answer. I will keep it brief.";
+	}
+
+	// The resume turn of a tool approval: UC AI puts the real result into the
+	// tool message of the frozen call and adds a user message that says so.
+	if (last.role === "user" && /^I (approved|declined) call #\d+/.test(userText)) {
+		const toolMsg = [...messages].reverse().find((m) => m.role === "tool");
+		message.content = `After the decision the tool returned ${String(toolMsg?.content ?? "").trim()}.`;
+		return { status, delayMs, json: wrap(body, message) };
 	}
 
 	const toolResult = String(last.content ?? "").trim();

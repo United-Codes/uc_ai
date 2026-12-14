@@ -100,6 +100,13 @@ The procedure fires only for a call that will run. If the model calls a tool tha
 
 UC AI checks the gates of the tool again after the hook. Make sure that the hook does not change data that a server condition of the tool reads. Otherwise the second check can refuse a call that the hook already counted.
 
+A tool with an [approval mode](/products/uc-ai/docs/guides/tool-approval/) fires the hook two times for one approved call:
+
+- The hook fires when the model calls the tool, before UC AI stores the call. It fires also for a call that only freezes and does not run. A veto stops the run, and UC AI stores no request.
+- The hook fires again in the resume turn, directly before UC AI runs the approved call. A veto here stops this call only. The call does not run, the request gets the status `failed`, and the run goes on. The model gets the text of the veto in the result.
+
+A hook that counts tool calls counts an approved call two times. A call that the user denies, or that expires, fires the hook only once.
+
 The hook cannot read or change the arguments of the tool. To give a handler a value that the model cannot choose, use [the run context](/products/uc-ai/docs/guides/tools/#the-run-context).
 
 The procedure fires for an agent run and for a standalone `generate_text` call. In the standalone case, the agent context fields are null, and `p_created_by` falls back to the user of the database session.

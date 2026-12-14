@@ -1,0 +1,170 @@
+import { query, turnRow } from "./support/db.js";
+import { expect, test, token } from "./support/fixtures.js";
+
+// Client tools (browser actions) and tool approval, against the real backend.
+// Page 13 has a policy for apex_show_message and apex_set_item on P13_TARGET.
+// E2E_SEND needs approval (mode always) and records each real run in e2e_sent.
+
+/** Number of real runs of E2E_SEND. */
+function sentCount() {
+	return Number(query("select count(*) as n from e2e_sent")[0].n);
+}
+
+/** The approval row of the turn whose text holds the token. */
+function approvalOf(t) {
+	const sessionId = turnRow(t)[0].session_id;
+	return query(
+		`select id, status, tool_code, acting_user, approver
+		   from uc_ai_tool_approvals where session_id = :s order by id`,
+		{ s: sessionId },
+	);
+}
+
+function card(chat) {
+	return chat.root.locator(".uc-ai-approval");
+}
+
+test.describe("tool approval", () => {
+	test("a call that needs approval shows a card and does not run", async ({ alice }) => {
+		const t = token("appr");
+		const before = sentCount();
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`send it #approve ${t}`);
+
+		await expect(card(chat)).toBeVisible({ timeout: 30_000 });
+		await expect(card(chat)).toContainText("E2E_SEND");
+		await expect(card(chat).locator(".uc-ai-approval-args")).toContainText('"bob"');
+		await chat.waitIdle();
+		expect(sentCount()).toBe(before);
+
+		const [row] = approvalOf(t);
+		expect(row.status).toBe("pending");
+		expect(row.acting_user).toBe("E2E_ALICE");
+		expect(row.approver).toBe("uc_ai_chat");
+	});
+
+	test("approve runs the call once and the resume turn answers", async ({ alice }) => {
+		const t = token("appr");
+		const before = sentCount();
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`send it #approve ${t}`);
+		await expect(card(chat)).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		await card(chat).getByRole("button", { name: "Approve E2E_SEND" }).click();
+		await expect(chat.answer('"sent_to": "bob"')).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+		await expect(card(chat)).toHaveCount(0);
+
+		expect(sentCount()).toBe(before + 1);
+		expect(approvalOf(t)[0].status).toBe("executed");
+	});
+
+	test("deny does not run the call", async ({ alice }) => {
+		const t = token("appr");
+		const before = sentCount();
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`send it #approve ${t}`);
+		await expect(card(chat)).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		await card(chat).getByRole("button", { name: "Deny E2E_SEND" }).click();
+		await expect.poll(() => approvalOf(t)[0].status, { timeout: 30_000 }).toBe("denied");
+		// the resume turn tells the model, and the model answers with the result it got
+		await expect(chat.answer("After the decision the tool returned")).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+		await expect(card(chat)).toHaveCount(0, { timeout: 30_000 });
+		expect(sentCount()).toBe(before);
+	});
+
+	test("a request that waits shows again after a reload and can be approved", async ({ alice }) => {
+		const t = token("appr");
+		const before = sentCount();
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`send it #approve ${t}`);
+		await expect(card(chat)).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+
+		await alice.page.reload();
+		await chat.waitReady();
+		await expect(card(chat)).toBeVisible();
+		await card(chat).getByRole("button", { name: "Approve E2E_SEND" }).click();
+		await expect(chat.answer('"sent_to": "bob"')).toBeVisible({ timeout: 30_000 });
+		expect(sentCount()).toBe(before + 1);
+	});
+
+	test("another user cannot decide the request", async ({ alice, bob }) => {
+		const t = token("appr");
+		const before = sentCount();
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`send it #approve ${t}`);
+		await expect(card(chat)).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+		const [row] = approvalOf(t);
+		const sessionId = turnRow(t)[0].session_id;
+
+		await bob.open(13);
+		const res = await bob.chat("chat_client").rawCall({ x01: "AI_APPROVE", x02: sessionId, x03: String(row.id) });
+		expect(res.data?.decided).toBe(false);
+		expect(res.data?.reason).toBe("forbidden");
+		expect(approvalOf(t)[0].status).toBe("pending");
+		expect(sentCount()).toBe(before);
+	});
+});
+
+test.describe("client tools", () => {
+	test("apex_show_message shows the text as an APEX success message", async ({ alice }) => {
+		const t = token("cmsg");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`greet me #clientmsg ${t}`);
+		await expect(alice.page.locator("#APEX_SUCCESS_MESSAGE")).toContainText("Hello from the agent", {
+			timeout: 30_000,
+		});
+		await expect(chat.root.locator(".uc-ai-action-note")).toBeVisible();
+		await chat.waitIdle();
+	});
+
+	test("apex_set_item sets the allowed item", async ({ alice }) => {
+		const t = token("citem");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`fill it #clientitem ${t}`);
+		await expect(alice.page.locator("#P13_TARGET")).toHaveValue("set by the agent", { timeout: 30_000 });
+		await chat.waitIdle();
+	});
+
+	test("an action runs once: a reload does not run it again", async ({ alice }) => {
+		const t = token("cmsg");
+		await alice.open(13);
+		const chat = alice.chat("chat_client");
+		await chat.send(`greet me #clientmsg ${t}`);
+		await expect(alice.page.locator("#APEX_SUCCESS_MESSAGE")).toContainText("Hello from the agent", {
+			timeout: 30_000,
+		});
+		await chat.waitIdle();
+
+		await alice.page.reload();
+		await chat.waitReady();
+		await expect(chat.userBubbles.filter({ hasText: t })).toBeVisible();
+		// give a late action the time of two polls
+		await alice.page.waitForTimeout(4_000);
+		await expect(alice.page.locator("#APEX_SUCCESS_MESSAGE")).not.toContainText("Hello from the agent");
+	});
+
+	test("a page without a policy does not offer the client tools", async ({ alice }) => {
+		const t = token("cnone");
+		await alice.open(2);
+		const chat = alice.chat("chat_plain");
+		await chat.send(`greet me #clientmsg ${t}`);
+		await expect(chat.answer("not available")).toBeVisible({ timeout: 30_000 });
+		await chat.waitIdle();
+		await expect(alice.page.locator("#APEX_SUCCESS_MESSAGE")).not.toContainText("Hello from the agent");
+		expect(query("select count(*) as n from uc_ai_chat_client_actions where user_msg_id = :id", { id: turnRow(t)[0].id })[0].n).toBe(0);
+	});
+});
