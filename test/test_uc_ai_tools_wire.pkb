@@ -10,6 +10,7 @@ create or replace package body test_uc_ai_tools_wire as
   c_no_args    constant uc_ai_tools.code%type := 'WIRE_H_NO_ARGS';
   c_mixed      constant uc_ai_tools.code%type := 'WIRE_H_MIXED';
   c_big        constant uc_ai_tools.code%type := 'WIRE_H_BIG';
+  c_rows       constant uc_ai_tools.code%type := 'WIRE_H_ROWS';
 
   c_prompt     constant varchar2(200 char) := 'What is the weather in Paris?';
 
@@ -238,7 +239,7 @@ create or replace package body test_uc_ai_tools_wire as
     -- every tool of this suite, not just p_code: one test commits (it needs an
     -- APEX session), so a row can outlive its test and would then be offered
     -- alongside the tool the next test registers
-    delete from uc_ai_tools where code in (c_flat, c_wrapped, c_no_args, c_mixed, c_big);
+    delete from uc_ai_tools where code in (c_flat, c_wrapped, c_no_args, c_mixed, c_big, c_rows);
 
     l_tool_id := uc_ai_tools_api.create_tool_from_schema(
       p_tool_code     => p_code
@@ -761,6 +762,67 @@ create or replace package body test_uc_ai_tools_wire as
     ut.expect(g_last_args.get_string('mode'), 'sibling parameter kept').to_equal('fast');
     test_uc_ai_wire.expect_all_consumed(2);
   end two_top_level_params_no_error;
+
+
+  procedure array_of_objects_argument_reaches_tool
+  as
+    c_rows_args constant varchar2(200 char) := '{"rows":[{"name":"Tea","qty":2},{"name":"Cake","qty":1}]}';
+    l_result json_object_t;
+    l_rows   json_array_t;
+  begin
+    -- One parameter: an array of objects. It is no wrapper: before the fix the
+    -- providers that unwrap a sole object parameter read input.rows as an object
+    -- and gave the handler empty arguments.
+    register_tool(
+      c_rows
+    , '{"type":"object","properties":{'
+      || '"rows":{"type":"array","description":"Order lines","items":{"type":"object",'
+      || '"properties":{"name":{"type":"string","description":"Product"},'
+      || '"qty":{"type":"integer","description":"Quantity"}},"required":["name","qty"]}}},'
+      || '"required":["rows"]}'
+    , 'return test_uc_ai_tools_wire.capture_args(:args);'
+    );
+    ut.expect(uc_ai_tools_api.get_tools_object_param_name(c_rows), 'no wrapper name').to_be_null();
+
+    -- Anthropic
+    enqueue(test_uc_ai_wire_2.anthropic_message(
+      json_array_t('[{"type":"tool_use","id":"toolu_rows","name":"' || c_rows || '","input":' || c_rows_args || '}]')
+    , 'tool_use'));
+    enqueue(test_uc_ai_wire_2.anthropic_message(json_array_t('[{"type":"text","text":"Ordered."}]')));
+
+    l_result := uc_ai.generate_text(
+      p_user_prompt => 'Order two tea and one cake.'
+    , p_provider    => uc_ai.c_provider_anthropic
+    , p_model       => 'claude-haiku-4-5'
+    , p_config      => config
+    );
+
+    ut.expect(g_last_args, 'anthropic: handler called').to_be_not_null();
+    l_rows := g_last_args.get_array('rows');
+    ut.expect(l_rows, 'anthropic: rows is an array').to_be_not_null();
+    ut.expect(l_rows.to_string, 'anthropic: rows intact').to_equal(json_array_t('[{"name":"Tea","qty":2},{"name":"Cake","qty":1}]').to_string);
+    ut.expect(g_last_args.has(uc_ai.c_run_context_key), 'anthropic: run context at the top level').to_be_true();
+
+    -- Google
+    g_last_args := null;
+    enqueue(test_uc_ai_wire_2.google_candidate(
+      json_array_t('[{"functionCall":{"name":"' || c_rows || '","args":' || c_rows_args || '}}]')));
+    enqueue(test_uc_ai_wire_2.google_candidate(json_array_t('[{"text":"Ordered."}]')));
+
+    l_result := uc_ai.generate_text(
+      p_user_prompt => 'Order two tea and one cake.'
+    , p_provider    => uc_ai.c_provider_google
+    , p_model       => 'gemini-2.5-flash'
+    , p_config      => config
+    );
+
+    ut.expect(g_last_args, 'google: handler called').to_be_not_null();
+    l_rows := g_last_args.get_array('rows');
+    ut.expect(l_rows, 'google: rows is an array').to_be_not_null();
+    ut.expect(l_rows.to_string, 'google: rows intact').to_equal(json_array_t('[{"name":"Tea","qty":2},{"name":"Cake","qty":1}]').to_string);
+
+    test_uc_ai_wire.expect_all_consumed(4);
+  end array_of_objects_argument_reaches_tool;
 
 end test_uc_ai_tools_wire;
 /

@@ -13,6 +13,28 @@ create or replace package body test_uc_ai_tools_api as
   -- turn does not enable it): the error result of execute_agent_tool, no raise
   gc_unavailable constant varchar2(100 char) := 'unavailable';
 
+  -- One parameter: an array of objects with two fields, one of them required
+  gc_rows_schema constant varchar2(1000 char) := q'[{
+    "type": "object",
+    "properties": {
+      "rows": {
+        "type": "array",
+        "description": "The order lines",
+        "minItems": 1,
+        "maxItems": 5,
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string", "description": "Product name" },
+            "qty":  { "type": "integer", "description": "Quantity", "minimum": 1 }
+          },
+          "required": ["name"]
+        }
+      }
+    },
+    "required": ["rows"]
+  }]';
+
   /*
    * Setup procedure to initialize test environment
    */
@@ -2079,6 +2101,123 @@ create or replace package body test_uc_ai_tools_api as
       uc_ai_agents_api.set_execution_hook(null);
       raise;
   end test_hook_skips_unoffered_tool;
+
+  -- ==========================================================================
+  -- Arrays of objects
+  -- ==========================================================================
+
+  function register_rows_tool(
+    p_suffix in varchar2,
+    p_schema in varchar2 default gc_rows_schema
+  ) return uc_ai_tools.id%type
+  as
+  begin
+    return uc_ai_tools_api.create_tool_from_schema(
+      p_tool_code     => gc_test_prefix || p_suffix
+    , p_description   => 'Array of objects test tool'
+    , p_function_call => 'return ''ok'';'
+    , p_json_schema   => json_object_t.parse(p_schema)
+    , p_created_by    => gc_test_user
+    , p_tags          => apex_t_varchar2(gc_gate_tag)
+    );
+  end register_rows_tool;
+
+  procedure test_array_of_objects_child_params as
+    l_tool_id  uc_ai_tools.id%type;
+    l_rows_id  uc_ai_tool_parameters.id%type;
+    l_type     uc_ai_tool_parameters.data_type%type;
+    l_is_array uc_ai_tool_parameters.is_array%type;
+    l_required uc_ai_tool_parameters.required%type;
+    l_min      uc_ai_tool_parameters.array_min_items%type;
+    l_max      uc_ai_tool_parameters.array_max_items%type;
+    l_children varchar2(4000 char);
+  begin
+    l_tool_id := register_rows_tool('ROWS');
+
+    select p.id, p.data_type, p.is_array, p.required, p.array_min_items, p.array_max_items
+      into l_rows_id, l_type, l_is_array, l_required, l_min, l_max
+      from uc_ai_tool_parameters p
+     where p.tool_id = l_tool_id
+       and p.parent_param_id is null;
+
+    ut.expect(l_type, 'data type of the array').to_equal('object');
+    ut.expect(l_is_array, 'is_array').to_equal(1);
+    ut.expect(l_required, 'required').to_equal(1);
+    ut.expect(l_min, 'minItems').to_equal(1);
+    ut.expect(l_max, 'maxItems').to_equal(5);
+
+    select listagg(p.name || ':' || p.data_type || ':' || p.required, ',') within group (order by p.name)
+      into l_children
+      from uc_ai_tool_parameters p
+     where p.parent_param_id = l_rows_id;
+    ut.expect(l_children, 'the fields of the items schema').to_equal('name:string:1,qty:integer:0');
+  end test_array_of_objects_child_params;
+
+  procedure test_array_of_objects_tool_schema as
+    l_tool_id uc_ai_tools.id%type;
+    l_tools   json_array_t;
+    l_schema  json_object_t;
+    l_rows    json_object_t;
+    l_items   json_object_t;
+  begin
+    l_tool_id := register_rows_tool('ROWS');
+
+    -- Anthropic reads input_schema, the others parameters: check both keys
+    <<provider_loop>>
+    for rec in (
+      select column_value as provider
+        from table(sys.odcivarchar2list(uc_ai.c_provider_openai, uc_ai.c_provider_anthropic, uc_ai.c_provider_google))
+    ) loop
+      l_tools := uc_ai_tools_api.get_tools_array(
+        p_provider     => rec.provider
+      , p_tool_tags    => apex_t_varchar2(gc_gate_tag)
+      , p_enable_tools => true
+      );
+      ut.expect(l_tools.get_size, rec.provider || ': one tool').to_equal(1);
+
+      l_schema := treat(l_tools.get(0) as json_object_t);
+      l_schema := case rec.provider
+                    when uc_ai.c_provider_openai    then l_schema.get_object('function').get_object('parameters')
+                    when uc_ai.c_provider_anthropic then l_schema.get_object('input_schema')
+                    -- google: the functionDeclarations wrapper is added by the provider package
+                    else l_schema.get_object('parameters')
+                  end;
+
+      l_rows := l_schema.get_object('properties').get_object('rows');
+      ut.expect(l_rows.get_string('type'), rec.provider || ': rows is an array').to_equal('array');
+      ut.expect(l_rows.get_number('minItems'), rec.provider || ': minItems').to_equal(1);
+      ut.expect(l_rows.get_number('maxItems'), rec.provider || ': maxItems').to_equal(5);
+      l_items := l_rows.get_object('items');
+      ut.expect(l_items.get_string('type'), rec.provider || ': items are objects').to_equal('object');
+      ut.expect(l_items.get_object('properties').get_object('name').get_string('type'), rec.provider || ': name')
+        .to_equal('string');
+      ut.expect(l_items.get_object('properties').get_object('qty').get_string('type'), rec.provider || ': qty')
+        .to_equal('integer');
+      ut.expect(l_items.get_object('properties').get_object('qty').get_number('minimum'), rec.provider || ': qty minimum')
+        .to_equal(1);
+      ut.expect(l_items.get_array('required').to_string, rec.provider || ': required of the items')
+        .to_equal('["name"]');
+      ut.expect(l_schema.get_array('required').to_string, rec.provider || ': rows is required')
+        .to_equal('["rows"]');
+    end loop provider_loop;
+  end test_array_of_objects_tool_schema;
+
+  procedure test_object_param_name_ignores_array as
+    l_tool_id uc_ai_tools.id%type;
+  begin
+    l_tool_id := register_rows_tool('ROWS');
+    ut.expect(uc_ai_tools_api.get_tools_object_param_name(gc_test_prefix || 'ROWS'), 'sole array of objects')
+      .to_be_null();
+
+    -- control: a sole object parameter is the wrapper
+    l_tool_id := register_rows_tool(
+      'WRAPPER'
+    , '{"type":"object","properties":{"config":{"type":"object","description":"Config",'
+      || '"properties":{"color":{"type":"string","description":"Color"}}}},"required":["config"]}'
+    );
+    ut.expect(uc_ai_tools_api.get_tools_object_param_name(gc_test_prefix || 'WRAPPER'), 'sole object')
+      .to_equal('config');
+  end test_object_param_name_ignores_array;
 
 end test_uc_ai_tools_api;
 /

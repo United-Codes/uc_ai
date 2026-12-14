@@ -149,5 +149,16 @@ create or replace package test_uc_ai_tools_api as
   --%test(before_tool_call does not fire the hook for a tool that was not offered)
   procedure test_hook_skips_unoffered_tool;
 
+  -- ---- Arrays of objects ----
+
+  --%test(An array of objects gets the fields of its items schema as child parameters)
+  procedure test_array_of_objects_child_params;
+
+  --%test(The tool schema of an array of objects has items with properties and required)
+  procedure test_array_of_objects_tool_schema;
+
+  --%test(get_tools_object_param_name returns null for a sole array of objects, the name for a sole object)
+  procedure test_object_param_name_ignores_array;
+
 end test_uc_ai_tools_api;
 /
