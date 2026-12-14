@@ -145,12 +145,15 @@ tut-app-import:
 
 # --- Audits ------------------------------------------------------------------
 
-check-packages: ## Verify every package spec is registered in package_utils.sh
+check-packages: ## Verify every package spec is registered in package_utils.sh, and every registered package has a spec
 	@missing=0; \
 	for f in src/packages/*.pks; do \
 	  grep -q "$$(basename "$$f" .pks)" scripts/package_utils.sh || { echo "NOT REGISTERED: $$f"; missing=1; }; \
 	done; \
+	for p in $$(bash -c 'source scripts/package_utils.sh && printf "%s\n" "$${API_PACKAGES[@]}" "$${PROVIDER_PACKAGES[@]}" "$${SANDBOX_PACKAGES[@]}"'); do \
+	  [ -f "src/packages/$$p.pks" ] || { echo "REGISTERED BUT NO SPEC: src/packages/$$p.pks"; missing=1; }; \
+	done; \
 	if [ $$missing -eq 0 ]; then echo "All $$(ls src/packages/*.pks | wc -l | tr -d ' ') package specs are registered."; \
-	else echo "Unregistered packages are silently left out of every generated script."; exit 1; fi
+	else echo "Unregistered packages are silently left out of every generated script; a registered package without a spec breaks the install."; exit 1; fi
 
 check: check-packages lint test-free ## Registration audit + lint + the LLM-free tests
