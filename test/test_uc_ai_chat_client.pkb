@@ -30,6 +30,8 @@ create or replace package body test_uc_ai_chat_client as
   gc_pl_chart   constant varchar2(300 char) :=
     '{"name":"TEST_CT_CUSTOM","args":{"title":"Sales"},"data":[{"month":"Jan","total":1200}]}';
 
+  gc_policy_ask constant varchar2(100 char) := '{"ask_user":[]}';
+
   gc_queued   constant varchar2(100 char) := '{"status":"queued","message":"Queued."}';
   gc_rejected constant varchar2(100 char) := '{"status":"rejected","reason":"no"}';
 
@@ -2987,6 +2989,659 @@ create or replace package body test_uc_ai_chat_client as
       .to_equal(1);
     ut.expect(uc_ai_chat.c_page_size, 'the cap is above the tool rows of a long turn').to_be_greater_than(100);
   end test_select_page_ids;
+
+  -- ==========================================================================
+  -- ask_user
+  -- ==========================================================================
+
+
+  -- One question object. p_allow is the JSON text of allow_other, null leaves it out.
+  function question(
+    p_text    in varchar2,
+    p_options in apex_t_varchar2 default apex_t_varchar2('Yes', 'No'),
+    p_allow   in varchar2 default null
+  ) return json_object_t
+  as
+    l_q    json_object_t := json_object_t();
+    l_opts json_array_t  := json_array_t();
+  begin
+    l_q.put('question', p_text);
+    <<option_loop>>
+    for i in 1 .. p_options.count loop
+      l_opts.append(p_options(i));
+    end loop option_loop;
+    l_q.put('options', l_opts);
+    if p_allow is not null then
+      -- the DOM parser takes no bare scalar: read it as the member of an object
+      l_q.put('allow_other', json_object_t.parse('{"v":' || p_allow || '}').get('v'));
+    end if;
+    return l_q;
+  end question;
+
+  -- {"questions": [p_q, ... p_q] } with p_count copies of one question
+  function ask_args(
+    p_q     in json_object_t,
+    p_count in pls_integer default 1
+  ) return clob
+  as
+    l_list json_array_t  := json_array_t();
+    l_args json_object_t := json_object_t();
+  begin
+    <<copy_loop>>
+    for i in 1 .. p_count loop
+      l_list.append(p_q);
+    end loop copy_loop;
+    l_args.put('questions', l_list);
+    return l_args.to_clob;
+  end ask_args;
+
+  function ask(
+    p_args   in clob,
+    p_policy in clob default gc_policy_ask
+  ) return varchar2
+  as
+  begin
+    return uc_ai_chat_client.validate_call(uc_ai_chat_client.c_tool_ask_user, p_args, p_policy);
+  end ask;
+
+  -- p_count questions in the canonical form, texts p_prefix1, p_prefix2, ...
+  function canonical_qs(
+    p_count  in pls_integer,
+    p_prefix in varchar2
+  ) return varchar2
+  as
+    l_text varchar2(4000 char);
+  begin
+    <<question_loop>>
+    for i in 1 .. p_count loop
+      l_text := l_text || case when i > 1 then ',' end
+        || '{"question":"' || p_prefix || i || '","options":["a","b"],"allowOther":true}';
+    end loop question_loop;
+    return '[' || l_text || ']';
+  end canonical_qs;
+
+  -- An ask_user action row as store_actions writes it (no commit)
+  function add_ask(
+    p_turn    in number,
+    p_seq     in number,
+    p_qs      in varchar2,
+    p_user    in varchar2 default gc_user,
+    p_session in varchar2 default gc_session
+  ) return number
+  as
+    l_id number;
+  begin
+    insert into uc_ai_chat_client_actions (user_msg_id, session_id, seq, tool_code, payload, created_by)
+    values (p_turn, p_session, p_seq, uc_ai_chat_client.c_tool_ask_user,
+            '{"name":"ask_user","args":{"questions":' || p_qs || '}}', p_user)
+    returning id into l_id;
+    return l_id;
+  end add_ask;
+
+  -- What write_questions writes into an object, as the browser would read it
+  function questions_written(
+    p_session in varchar2 default gc_session,
+    p_user    in varchar2 default gc_user
+  ) return json_object_t
+  as
+    l_out clob;
+  begin
+    apex_json.initialize_clob_output;
+    apex_json.open_object;
+    uc_ai_chat_client.write_questions(p_session, p_user);
+    apex_json.close_object;
+    l_out := apex_json.get_clob_output;
+    apex_json.free_output;
+    return treat(json_element_t.parse(l_out) as json_object_t);
+  exception
+    when others then
+      apex_json.free_output;
+      raise;
+  end questions_written;
+
+  -- 'absent', or the items of the member "questions" in one serialisation
+  function question_items(
+    p_written in json_object_t
+  ) return varchar2
+  as
+  begin
+    if not p_written.has('questions') then
+      return 'absent';
+    end if;
+    return p_written.get_object('questions').get_array('items').to_string;
+  end question_items;
+
+  procedure test_ask_user_validate_limits
+  as
+    l_ok     json_object_t := question('Which region?');
+    l_list   json_array_t;
+    l_args   json_object_t;
+  begin
+    ut.expect(ask(ask_args(l_ok)), 'one question').to_be_null();
+    ut.expect(ask(ask_args(l_ok, 4)), 'four questions').to_be_null();
+    ut.expect(ask(ask_args(l_ok, 5)), 'five questions').to_equal('Ask 1 to 4 questions in one call.');
+    ut.expect(ask('{"questions":[]}'), 'no question').to_equal('Ask 1 to 4 questions in one call.');
+
+    -- options: 2 to 6
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a', 'b', 'c', 'd', 'e', 'f')))), 'six options').to_be_null();
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a', 'b', 'c', 'd', 'e', 'f', 'g')))), 'seven options')
+      .to_equal('Question 1 needs 2 to 6 options.');
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a')))), 'one option')
+      .to_equal('Question 1 needs 2 to 6 options.');
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2()))), 'no option')
+      .to_equal('Question 1 needs 2 to 6 options.');
+
+    -- question text: 1 to 300 characters after cleaning and trimming
+    ut.expect(ask(ask_args(question(rpad('q', 300, 'q')))), '300 characters').to_be_null();
+    ut.expect(ask(ask_args(question(rpad('q', 301, 'q')))), '301 characters')
+      .to_equal('The text of question 1 has more than 300 characters.');
+    ut.expect(ask(ask_args(question('  ' || rpad('q', 300, 'q') || chr(10) || chr(9) || '  '))), '300 plus blanks and control characters')
+      .to_be_null();
+    ut.expect(ask(ask_args(question('   '))), 'only blanks').to_equal('The text of question 1 is empty.');
+    ut.expect(ask(ask_args(question(chr(10) || chr(1)))), 'only control characters').to_equal('The text of question 1 is empty.');
+
+    -- option text: 1 to 100 characters after cleaning and trimming
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2(rpad('o', 100, 'o'), 'b')))), '100 characters').to_be_null();
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2(' ' || rpad('o', 100, 'o') || chr(10), 'b')))), '100 plus blank and line break')
+      .to_be_null();
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a', rpad('o', 101, 'o'))))), '101 characters')
+      .to_equal('Every option of question 1 must have 1 to 100 characters.');
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a', '  ')))), 'blank option')
+      .to_equal('Every option of question 1 must have 1 to 100 characters.');
+    ut.expect(ask(ask_args(question('Q', apex_t_varchar2('a', chr(9))))), 'control character option')
+      .to_equal('Every option of question 1 must have 1 to 100 characters.');
+
+    -- the reason names the question that is wrong
+    l_list := json_array_t();
+    l_list.append(l_ok);
+    l_list.append(l_ok);
+    l_list.append(question('Q', apex_t_varchar2('only')));
+    l_args := json_object_t();
+    l_args.put('questions', l_list);
+    ut.expect(ask(l_args.to_clob), 'third question').to_equal('Question 3 needs 2 to 6 options.');
+  end test_ask_user_validate_limits;
+
+  procedure test_ask_user_validate_shape
+  as
+  begin
+    ut.expect(ask('{}'), 'questions missing').to_equal('The argument questions must be an array.');
+    ut.expect(ask('{"questions":null}'), 'questions null').to_equal('The argument questions must be an array.');
+    ut.expect(ask('{"questions":"Which?"}'), 'questions text').to_equal('The argument questions must be an array.');
+    ut.expect(ask('{"questions":{"question":"Q","options":["a","b"]}}'), 'one object, no array')
+      .to_equal('The argument questions must be an array.');
+    ut.expect(ask('{"questions":["Which?"]}'), 'question is text').to_equal('Question 1 must be an object.');
+    ut.expect(ask('{"questions":[null]}'), 'question is null').to_equal('Question 1 must be an object.');
+    ut.expect(ask('{"questions":[{"options":["a","b"]}]}'), 'question text missing')
+      .to_equal('The argument question is required.');
+    ut.expect(ask('{"questions":[{"question":["Q"],"options":["a","b"]}]}'), 'question text is an array')
+      .to_equal('The argument question must be a string or a number.');
+    ut.expect(ask('{"questions":[{"question":"Q"}]}'), 'options missing').to_equal('Question 1 needs an array options.');
+    ut.expect(ask('{"questions":[{"question":"Q","options":"a,b"}]}'), 'options text').to_equal('Question 1 needs an array options.');
+    ut.expect(ask('{"questions":[{"question":"Q","options":["a",2]}]}'), 'number option')
+      .to_equal('Every option of question 1 must be a string.');
+    ut.expect(ask('{"questions":[{"question":"Q","options":["a",null]}]}'), 'null option')
+      .to_equal('Every option of question 1 must be a string.');
+    ut.expect(ask('{"questions":[{"question":"Q","options":["a",{"x":1}]}]}'), 'object option')
+      .to_equal('Every option of question 1 must be a string.');
+
+    -- allow_other: true, false or null (the default); anything else is rejected
+    ut.expect(ask(ask_args(question('Q', p_allow => 'true'))), 'allow_other true').to_be_null();
+    ut.expect(ask(ask_args(question('Q', p_allow => 'false'))), 'allow_other false').to_be_null();
+    ut.expect(ask(ask_args(question('Q', p_allow => 'null'))), 'allow_other null').to_be_null();
+    ut.expect(ask(ask_args(question('Q', p_allow => '"yes"'))), 'allow_other text')
+      .to_equal('The argument allow_other of question 1 must be true or false.');
+    ut.expect(ask(ask_args(question('Q', p_allow => '"true"'))), 'allow_other "true"')
+      .to_equal('The argument allow_other of question 1 must be true or false.');
+    ut.expect(ask(ask_args(question('Q', p_allow => '1'))), 'allow_other 1')
+      .to_equal('The argument allow_other of question 1 must be true or false.');
+    ut.expect(ask(ask_args(question('Q', p_allow => '[]'))), 'allow_other array')
+      .to_equal('The argument allow_other of question 1 must be true or false.');
+
+    ut.expect(ask('no json'), 'arguments no JSON').to_equal('The arguments must be a valid JSON object.');
+    ut.expect(ask('[]'), 'arguments an array').to_equal('The arguments must be a valid JSON object.');
+  end test_ask_user_validate_shape;
+
+  procedure test_ask_user_not_enabled
+  as
+    l_args clob := ask_args(question('Which region?'));
+    c_reason constant varchar2(100 char) := 'The tool ask_user is not enabled in this chat.';
+  begin
+    ut.expect(ask(l_args, null), 'no policy').to_equal(c_reason);
+    ut.expect(ask(l_args, '{}'), 'empty policy').to_equal(c_reason);
+    ut.expect(ask(l_args, gc_policy_all), 'policy of the other tools').to_equal(c_reason);
+    ut.expect(ask(l_args, 'no json'), 'policy does not parse').to_equal(c_reason);
+    ut.expect(ask(l_args, '{"ASK_USER":[]}'), 'the code in another case').to_equal(c_reason);
+    -- the policy is checked before the arguments
+    ut.expect(ask('{}', '{}'), 'bad arguments, not enabled').to_equal(c_reason);
+
+    ut.expect(ask(l_args, '{"ask_user":null}'), 'null list').to_be_null();
+    ut.expect(ask(l_args, '{"ask_user":["x"]}'), 'a value list is ignored').to_be_null();
+
+    -- the overload without a policy reads the snapshot of the running turn
+    set_ctx(gc_session, make_exec(gc_session));
+    ut.expect(uc_ai_chat_client.validate_call('ask_user', l_args), 'no turn').to_equal(c_reason);
+    ut.expect(make_turn(gc_session, 'processing', gc_policy_ask)).to_be_not_null();
+    ut.expect(uc_ai_chat_client.validate_call('ask_user', l_args), 'turn enables ask_user').to_be_null();
+  end test_ask_user_not_enabled;
+
+  procedure test_ask_user_call_status
+  as
+    l_exec number;
+    l_turn number;
+  begin
+    uc_ai_chat_client.register_builtin_tools;
+    l_exec := top_exec;
+    l_turn := make_turn(gc_session, 'processing', '{"ask_user":[],"apex_show_message":[]}');
+
+    ut.expect(call_status('ask_user', ask_args(question('Which region?'))), 'valid call').to_equal('queued');
+    ut.expect(call_status('ask_user', ask_args(question('Q', apex_t_varchar2('a')))), 'one option').to_equal('rejected');
+    ut.expect(call_status('ask_user', '{}'), 'no questions').to_equal('rejected');
+
+    -- a turn that does not enable ask_user never queues it
+    update uc_ai_chat_messages set client_tools = '{"apex_show_message":[]}' where id = l_turn;
+    ut.expect(nvl(call_status('ask_user', ask_args(question('Which region?'))), 'no status'), 'not enabled').not_to_equal('queued');
+  end test_ask_user_call_status;
+
+  procedure test_ask_user_canonical_args
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+    l_args  json_object_t := json_object_t();
+    l_qs    json_array_t  := json_array_t();
+    l_q     json_object_t;
+  begin
+    ensure_tool(uc_ai_chat_client.c_tool_ask_user);
+
+    l_q := question('  Which' || chr(10) || 'region?' || chr(9) || ' ', apex_t_varchar2(' North ', 'So' || chr(1) || 'uth'));
+    l_q.put('extra', 'not sent');
+    l_qs.append(l_q);
+    l_qs.append(question('Size', apex_t_varchar2('S', 'M', 'L'), 'false'));
+    l_qs.append(question('Color', apex_t_varchar2('Red', 'Blue'), 'null'));
+    l_qs.append(question('Gift', apex_t_varchar2('Yes', 'No'), 'true'));
+    l_args.put('questions', l_qs);
+    l_args.put('evil', 1);
+    l_args.put('_ctx', json_object_t('{"a":1}'));
+
+    add_call(l_calls, mk_call('functions.ask_user', l_args.to_clob, gc_queued, 'call_ask'));
+    -- a rejected call and a bad call that was "queued" give no action
+    add_call(l_calls, mk_call('ask_user', ask_args(question('Q', apex_t_varchar2('a'))), gc_rejected));
+    add_call(l_calls, mk_call('ask_user', ask_args(question('Q', apex_t_varchar2('a')))));
+    l_list := build(l_calls, gc_policy_ask);
+
+    ut.expect(names(l_list), 'one action').to_equal('ask_user');
+    ut.expect(act(l_list, 0).get_string('toolCallId')).to_equal('call_ask');
+    ut.expect(norm(args_of(l_list, 0)), 'canonical form').to_equal(norm(
+      '{"questions":['
+      || '{"question":"Whichregion?","options":["North","South"],"allowOther":true},'
+      || '{"question":"Size","options":["S","M","L"],"allowOther":false},'
+      || '{"question":"Color","options":["Red","Blue"],"allowOther":true},'
+      || '{"question":"Gift","options":["Yes","No"],"allowOther":true}]}'));
+
+    -- a policy without ask_user gives no action for the same call
+    ut.expect(build(l_calls, '{"apex_show_message":[]}').get_size, 'not enabled').to_equal(0);
+  end test_ask_user_canonical_args;
+
+  procedure test_allow_tool_ask_user_no_value
+  as
+    l_msg varchar2(4000 char);
+  begin
+    ensure_tool(uc_ai_chat_client.c_tool_ask_user);
+
+    begin
+      uc_ai_chat_client.allow_tool(gc_app, 'ask_user', 'x');
+      ut.fail('allow_tool with a value must raise');
+    exception
+      when others then
+        l_msg := sys.dbms_utility.format_error_stack;
+        ut.expect(sqlcode, 'allow with a value').to_equal(-20910);
+        ut.expect(l_msg).to_be_like('%ask_user takes no value%');
+    end;
+    ut.expect(policy_count('ask_user'), 'nothing written').to_equal(0);
+
+    ut.expect(allow_code('ask_user'), 'no value').to_equal(0);
+    ut.expect(allow_code('ask_user'), 'again').to_equal(0);
+    ut.expect(allow_code('ask_user', p_page => 5), 'for a page').to_equal(0);
+    ut.expect(policy_count('ask_user'), 'one row for the app, one for the page').to_equal(2);
+    ut.expect(norm(uc_ai_chat_client.policy_snapshot(gc_app, 1)), 'snapshot').to_equal(norm('{"ask_user":[]}'));
+
+    begin
+      uc_ai_chat_client.revoke_tool(gc_app, 'ask_user', 'x');
+      ut.fail('revoke_tool with a value must raise');
+    exception
+      when others then
+        ut.expect(sqlcode, 'revoke with a value').to_equal(-20910);
+    end;
+    ut.expect(policy_count('ask_user'), 'nothing revoked').to_equal(2);
+
+    uc_ai_chat_client.revoke_tool(gc_app, 'ask_user');
+    ut.expect(policy_count('ask_user'), 'app row revoked, page row stays').to_equal(1);
+  end test_allow_tool_ask_user_no_value;
+
+  procedure test_write_questions_shape
+  as
+    l_turn   number;
+    l_unused number;
+    l_out    json_object_t;
+  begin
+    l_turn   := make_turn(gc_session, 'done', gc_policy_ask);
+    l_unused := add_ask(l_turn, 1, canonical_qs(2, 'A'));
+    -- a client action of the same turn is no question
+    insert into uc_ai_chat_client_actions (user_msg_id, session_id, seq, tool_code, payload, created_by)
+    values (l_turn, gc_session, 2, 'apex_show_message', gc_pl_message, gc_user);
+
+    l_out := questions_written;
+    ut.expect(l_out.get_size, 'only the member questions').to_equal(1);
+    ut.expect(l_out.get_object('questions').get_number('userMessageId'), 'userMessageId').to_equal(l_turn);
+    ut.expect(l_out.get_object('questions').get_size, 'userMessageId and items only').to_equal(2);
+    ut.expect(norm(question_items(l_out)), 'items as stored').to_equal(norm(canonical_qs(2, 'A')));
+  end test_write_questions_shape;
+
+  procedure test_write_questions_cap_four
+  as
+    l_turn   number;
+    l_unused number;
+  begin
+    l_turn   := make_turn(gc_session, 'done', gc_policy_ask);
+    -- inserted out of order: the items follow seq
+    l_unused := add_ask(l_turn, 2, canonical_qs(3, 'B'));
+    l_unused := add_ask(l_turn, 1, canonical_qs(3, 'A'));
+
+    ut.expect(norm(question_items(questions_written)), 'A1-A3 and B1').to_equal(norm(
+      '[{"question":"A1","options":["a","b"],"allowOther":true},'
+      || '{"question":"A2","options":["a","b"],"allowOther":true},'
+      || '{"question":"A3","options":["a","b"],"allowOther":true},'
+      || '{"question":"B1","options":["a","b"],"allowOther":true}]'));
+  end test_write_questions_cap_four;
+
+  procedure test_write_questions_absent
+  as
+    l_turn   number;
+    l_newer  number;
+    l_unused number;
+  begin
+    ut.expect(questions_written().get_size, 'no rows').to_equal(0);
+    ut.expect(questions_written(null, null).get_size, 'no session, no user').to_equal(0);
+
+    l_turn   := make_turn(gc_session, 'processing', gc_policy_ask);
+    l_unused := add_ask(l_turn, 1, canonical_qs(1, 'A'));
+    ut.expect(question_items(questions_written), 'turn processing').to_equal('absent');
+    set_status(l_turn, 'pending');
+    ut.expect(question_items(questions_written), 'turn pending').to_equal('absent');
+    set_status(l_turn, 'error');
+    ut.expect(question_items(questions_written), 'turn error').to_equal('absent');
+    set_status(l_turn, 'cancelled');
+    ut.expect(question_items(questions_written), 'turn cancelled').to_equal('absent');
+    set_status(l_turn, 'done');
+    ut.expect(question_items(questions_written), 'control: turn done').not_to_equal('absent');
+
+    ut.expect(question_items(questions_written(gc_session, gc_other_user)), 'another user').to_equal('absent');
+    ut.expect(question_items(questions_written(gc_other_session, gc_user)), 'another session').to_equal('absent');
+
+    -- the answer is a newer user row: the card goes, whatever its status
+    l_newer := make_turn(gc_session, 'pending', gc_policy_ask);
+    ut.expect(question_items(questions_written), 'newer row pending').to_equal('absent');
+    set_status(l_newer, 'done');
+    ut.expect(question_items(questions_written), 'newer row done without questions').to_equal('absent');
+
+    -- an ask_user row of another user in the newest turn is not shown to this user
+    l_unused := add_ask(l_newer, 1, canonical_qs(1, 'X'), p_user => gc_other_user);
+    ut.expect(question_items(questions_written), 'row of another user').to_equal('absent');
+    ut.expect(norm(question_items(questions_written(gc_session, gc_other_user))), 'control: its user sees it')
+      .to_equal(norm(canonical_qs(1, 'X')));
+  end test_write_questions_absent;
+
+  procedure test_write_questions_skips_bad_payload
+  as
+    l_turn number;
+    l_out  json_object_t;
+    l_id   number;
+  begin
+    l_turn := make_turn(gc_session, 'done', gc_policy_ask);
+    insert into uc_ai_chat_client_actions (user_msg_id, session_id, seq, tool_code, payload, created_by)
+    values (l_turn, gc_session, 1, 'ask_user', '{"name":"ask_user","args":{}}', gc_user);
+    ut.expect(question_items(questions_written), 'only a bad payload').to_equal('absent');
+
+    l_id  := add_ask(l_turn, 2, canonical_qs(1, 'A'));
+    l_out := questions_written;
+    ut.expect(norm(question_items(l_out)), 'the readable row').to_equal(norm(canonical_qs(1, 'A')));
+    ut.expect(l_out.get_object('questions').get_number('userMessageId')).to_equal(l_turn);
+  end test_write_questions_skips_bad_payload;
+
+  procedure test_claim_ask_user_not_found
+  as
+    l_turn number;
+    l_ask  number;
+    l_msg  number;
+  begin
+    l_turn := committed_turn;
+    l_ask  := committed_action(l_turn, 1, '{"name":"ask_user","args":{"questions":' || canonical_qs(1, 'A') || '}}', 'ask_user');
+    l_msg  := committed_action(l_turn, 2, gc_pl_message);
+
+    ut.expect(claim(l_ask), 'claim of a question').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(claim(l_ask), 'again: still not found, not already claimed').to_equal(uc_ai_chat_client.c_claim_not_found);
+    ut.expect(is_claimed(l_ask), 'it stays unclaimed').to_be_false();
+
+    ut.expect(listed(written(l_turn)), 'write_actions leaves the question out').to_equal(l_msg || ':2:apex_show_message');
+    ut.expect(claim(l_msg), 'control: the action can be claimed').to_equal('ok');
+    ut.expect(listed(written(l_turn)), 'no action left').to_equal('absent');
+
+    ut.expect(norm(question_items(questions_written)), 'the question is still shown')
+      .to_equal(norm(canonical_qs(1, 'A')));
+  end test_claim_ask_user_not_found;
+
+  procedure test_store_actions_ask_user_is_question
+  as
+    c_policy constant varchar2(100 char) := '{"ask_user":[],"apex_show_message":[]}';
+    l_exec    number;
+    l_turn    number;
+    l_payload clob;
+    l_listed  varchar2(4000 char);
+  begin
+    ensure_builtins;
+    ensure_tool(uc_ai_chat_client.c_tool_ask_user);
+    ensure_session(gc_session);
+    l_exec := make_exec(gc_session);
+    l_turn := make_turn(gc_session, 'processing', c_policy);
+
+    add_tool_pair(l_exec, 1, 'ask_user', '{"questions":[{"question":"Q?","options":["a","b"]}]}', gc_queued, 'call_ask');
+    add_tool_pair(l_exec, 3, 'apex_show_message', '{"text":"Hi"}', gc_queued, 'call_msg');
+
+    uc_ai_chat_client.store_actions(l_turn, gc_session, l_exec, c_policy, gc_user);
+    ut.expect(action_count(l_turn), 'both rows stored').to_equal(2);
+
+    select a.payload into l_payload
+      from uc_ai_chat_client_actions a
+     where a.user_msg_id = l_turn and a.tool_code = 'ask_user';
+    ut.expect(norm(l_payload), 'payload in the canonical form').to_equal(norm(
+      '{"name":"ask_user","toolCallId":"call_ask","args":{"questions":[{"question":"Q?","options":["a","b"],"allowOther":true}]}}'));
+
+    set_status(l_turn, 'done');
+    l_listed := listed(written(l_turn));
+    ut.expect(l_listed, 'the message is an action').to_be_like('%:2:apex_show_message');
+    ut.expect(l_listed, 'the question is no action').not_to_be_like('%ask_user%');
+    ut.expect(norm(question_items(questions_written)), 'the question is written')
+      .to_equal(norm('[{"question":"Q?","options":["a","b"],"allowOther":true}]'));
+  end test_store_actions_ask_user_is_question;
+
+  -- ==========================================================================
+  -- Custom client tool with one object parameter (custom_args)
+  -- ==========================================================================
+
+  -- The custom client tool with one top level parameter of type object (or an
+  -- array of objects) with string children, and optionally a second string parameter
+  procedure custom_object_tool(
+    p_name     in varchar2,
+    p_required in number,
+    p_is_array in number,
+    p_children in apex_t_varchar2,
+    p_second   in varchar2 default null
+  )
+  as
+    l_tool_id  number;
+    l_param_id number;
+  begin
+    ensure_tool(gc_custom_tool);
+    select t.id into l_tool_id from uc_ai_tools t where t.code = gc_custom_tool;
+    insert into uc_ai_tool_parameters (tool_id, name, description, required, data_type, is_array)
+    values (l_tool_id, p_name, 'test', p_required, 'object', p_is_array)
+    returning id into l_param_id;
+    <<child_loop>>
+    for i in 1 .. p_children.count loop
+      insert into uc_ai_tool_parameters (tool_id, name, description, required, data_type, parent_param_id)
+      values (l_tool_id, p_children(i), 'test', 0, 'string', l_param_id);
+    end loop child_loop;
+    if p_second is not null then
+      insert into uc_ai_tool_parameters (tool_id, name, description, required, data_type)
+      values (l_tool_id, p_second, 'test', 0, 'string');
+    end if;
+  end custom_object_tool;
+
+  -- The args of the one action that a call of the custom tool with p_args gives,
+  -- or 'none'
+  function custom_action_args(
+    p_args in varchar2
+  ) return varchar2
+  as
+    l_calls json_array_t := json_array_t();
+    l_list  json_array_t;
+  begin
+    add_call(l_calls, mk_call(gc_custom_tool, p_args));
+    l_list := build(l_calls);
+    if l_list.get_size = 0 then
+      return 'none';
+    end if;
+    return norm(args_of(l_list, 0));
+  end custom_action_args;
+
+  procedure test_custom_args_wraps_sole_object
+  as
+  begin
+    custom_object_tool('config', 0, 0, apex_t_varchar2('color', 'size'));
+
+    -- Anthropic and Google record the members of the object
+    ut.expect(custom_action_args('{"color":"red","size":"L"}'), 'unwrapped members')
+      .to_equal(norm('{"config":{"color":"red","size":"L"}}'));
+    -- the other providers record the object itself: no second wrapper
+    ut.expect(custom_action_args('{"config":{"color":"blue"}}'), 'wrapped already')
+      .to_equal(norm('{"config":{"color":"blue"}}'));
+    ut.expect(custom_action_args('{"config":{}}'), 'wrapped empty object')
+      .to_equal(norm('{"config":{}}'));
+  end test_custom_args_wraps_sole_object;
+
+  procedure test_custom_args_empty_object_param
+  as
+  begin
+    custom_object_tool('config', 0, 0, apex_t_varchar2('color'));
+    ut.expect(custom_action_args('{}'), 'optional: left out').to_equal(norm('{}'));
+
+    update uc_ai_tool_parameters p
+       set p.required = 1
+     where p.name = 'config'
+       and p.tool_id = (select t.id from uc_ai_tools t where t.code = gc_custom_tool);
+    ut.expect(custom_action_args('{}'), 'required: always there').to_equal(norm('{"config":{}}'));
+    ut.expect(custom_action_args('{"color":"red"}'), 'required, members').to_equal(norm('{"config":{"color":"red"}}'));
+  end test_custom_args_empty_object_param;
+
+  procedure test_custom_args_array_param_not_wrapped
+  as
+  begin
+    custom_object_tool('rows', 1, 1, apex_t_varchar2('name', 'qty'));
+
+    ut.expect(custom_action_args('{"rows":[{"name":"a","qty":"1"},{"name":"b","qty":"2"}]}'), 'array as recorded')
+      .to_equal(norm('{"rows":[{"name":"a","qty":"1"},{"name":"b","qty":"2"}]}'));
+    ut.expect(custom_action_args('{}'), 'empty, required array: no wrapper').to_equal(norm('{}'));
+    ut.expect(custom_action_args('{"name":"a","qty":"1"}'), 'members of one item: no wrapper').to_equal(norm('{}'));
+  end test_custom_args_array_param_not_wrapped;
+
+  procedure test_custom_args_two_params_not_wrapped
+  as
+  begin
+    custom_object_tool('config', 1, 0, apex_t_varchar2('color'), p_second => 'title');
+
+    ut.expect(custom_action_args('{"color":"red"}'), 'members are not wrapped').to_equal(norm('{}'));
+    ut.expect(custom_action_args('{"title":"T","config":{"color":"red"}}'), 'declared parameters')
+      .to_equal(norm('{"config":{"color":"red"},"title":"T"}'));
+  end test_custom_args_two_params_not_wrapped;
+
+  -- ==========================================================================
+  -- read_resume_source and the job of a turn
+  -- ==========================================================================
+
+  -- A disabled job with the name of the job of a turn. Never runs; create_job commits.
+  procedure create_turn_job(
+    p_user_msg_id in number
+  )
+  as
+  begin
+    sys.dbms_scheduler.create_job(
+      job_name   => 'UC_AI_EXEC_' || p_user_msg_id,
+      job_type   => 'PLSQL_BLOCK',
+      job_action => 'begin null; end;',
+      enabled    => false,
+      auto_drop  => true,
+      comments   => 'test_uc_ai_chat_client: fake job of a turn, never enabled'
+    );
+  end create_turn_job;
+
+  procedure drop_turn_job(
+    p_user_msg_id in number
+  )
+  as
+    e_no_job exception;
+    pragma exception_init(e_no_job, -27475);
+  begin
+    sys.dbms_scheduler.drop_job(job_name => 'UC_AI_EXEC_' || p_user_msg_id, force => true);
+  exception
+    when e_no_job then
+      null;
+  end drop_turn_job;
+
+  procedure test_read_resume_source_job_blocks
+  as
+    l_old    number;
+    l_new    number;
+    l_other  number;
+    l_source uc_ai_chat.t_resume_source;
+    l_reason varchar2(20 char);
+  begin
+    l_old   := make_source_turn(gc_session, 'cancelled');
+    l_new   := make_source_turn(gc_session, 'done');
+    l_other := make_source_turn(gc_other_session, 'done');
+    commit;
+
+    begin
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'control: no job').to_be_null();
+
+      -- the job of another session does not block
+      create_turn_job(l_other);
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'job of another session').to_be_null();
+
+      -- the job of a stopped (cancelled) older turn still runs: it blocks
+      create_turn_job(l_old);
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'job of an older turn').to_equal('turn_running');
+      ut.expect(l_source.user_msg_id, 'no values when refused').to_be_null();
+
+      drop_turn_job(l_old);
+      create_turn_job(l_new);
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'job of the newest turn, status done').to_equal('turn_running');
+
+      drop_turn_job(l_new);
+      uc_ai_chat.read_resume_source(gc_session, gc_user, l_source, l_reason);
+      ut.expect(l_reason, 'job gone').to_be_null();
+      ut.expect(l_source.user_msg_id).to_equal(l_new);
+    exception
+      when others then
+        drop_turn_job(l_old);
+        drop_turn_job(l_new);
+        drop_turn_job(l_other);
+        raise;
+    end;
+    drop_turn_job(l_other);
+  end test_read_resume_source_job_blocks;
 
 end test_uc_ai_chat_client;
 /

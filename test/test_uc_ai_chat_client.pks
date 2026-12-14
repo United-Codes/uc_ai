@@ -275,5 +275,62 @@ create or replace package test_uc_ai_chat_client as
   --%test(a page of AI_FETCH_MESSAGES is the newest rows, a poll returns them oldest first)
   procedure test_select_page_ids;
 
+  -- ---- ask_user -------------------------------------------------------------------
+
+  --%test(ask_user checks the count of questions and options and the length of each text)
+  procedure test_ask_user_validate_limits;
+
+  --%test(ask_user rejects arguments of the wrong shape with a reason for the model)
+  procedure test_ask_user_validate_shape;
+
+  --%test(ask_user is rejected when the policy does not enable it, a value list is ignored)
+  procedure test_ask_user_not_enabled;
+
+  --%test(ask_user gets a queued result in an enabled turn and a rejected result for a bad call)
+  procedure test_ask_user_call_status;
+
+  --%test(the action of ask_user has the canonical questions with clean texts and allowOther)
+  procedure test_ask_user_canonical_args;
+
+  --%test(allow_tool and revoke_tool take no value for ask_user)
+  procedure test_allow_tool_ask_user_no_value;
+
+  --%test(write_questions writes the questions of the newest done turn with its user message id)
+  procedure test_write_questions_shape;
+
+  --%test(write_questions writes at most 4 items in the order of the actions)
+  procedure test_write_questions_cap_four;
+
+  --%test(write_questions writes nothing for another user or session, a turn not done or a newer user row)
+  procedure test_write_questions_absent;
+
+  --%test(write_questions skips a payload it cannot read and writes the others)
+  procedure test_write_questions_skips_bad_payload;
+
+  --%test(an ask_user row cannot be claimed and write_actions leaves it out)
+  procedure test_claim_ask_user_not_found;
+
+  --%test(store_actions stores an ask_user call, it is a question and no client action)
+  procedure test_store_actions_ask_user_is_question;
+
+  -- ---- custom client tool with one object parameter ---------------------------------
+
+  --%test(the unwrapped arguments of a sole object parameter are wrapped again, wrapped ones stay)
+  procedure test_custom_args_wraps_sole_object;
+
+  --%test(empty arguments stay out for an optional object parameter and are wrapped for a required one)
+  procedure test_custom_args_empty_object_param;
+
+  --%test(an array parameter is never a wrapper)
+  procedure test_custom_args_array_param_not_wrapped;
+
+  --%test(a tool with two top level parameters gets no wrapper)
+  procedure test_custom_args_two_params_not_wrapped;
+
+  -- ---- read_resume_source and the job of a turn -------------------------------------
+
+  --%test(the job of any turn of the session blocks the resume with turn_running)
+  procedure test_read_resume_source_job_blocks;
+
 end test_uc_ai_chat_client;
 /
