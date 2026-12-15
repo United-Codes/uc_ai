@@ -329,5 +329,37 @@ create or replace package test_uc_ai_decisions_wire as
   --%test(OpenRouter: a file raises -20508, the provider takes text only)
   procedure or_files_unsupported;
 
+  -- Google Gemini Decisions: the triage response and the unknown model error were recorded
+  -- from the API on 2026-11-12
+  --%test(Google: URL is base/decisions, the default model is gemini-decision-1 and the credential is named)
+  procedure go_url_model_and_request_shape;
+
+  --%test(Google: base_url loses a trailing /models and a trailing slash)
+  procedure go_base_url_maps_to_decisions;
+
+  --%test(Google: answers map to the neutral result and total_input_tokens becomes input_tokens)
+  procedure go_response_mapping;
+
+  --%test(Google: an error body raises -20302 with the Google message)
+  procedure go_error_body;
+
+  --%test(Google: criteria shapes, empty option text and level text, boolean criteria names)
+  procedure go_criteria_shapes;
+
+  --%test(Google: files are content blocks in input, an image and a PDF)
+  procedure go_files_as_content_blocks;
+
+  --%test(Google: extra_body is merged, reserved keys win, other options warn)
+  procedure go_extra_body_and_options;
+
+  --%test(Google: credential resolution is uc_ai.g_apex_web_credential, then uc_ai_google.g_apex_web_credential)
+  procedure go_credential_resolution;
+
+  --%test(Google: without a web credential the key goes in the x-goog-api-key header)
+  procedure go_key_header;
+
+  --%test(Google: a media type the model does not take raises -20508 before any request)
+  procedure go_media_type_rejected;
+
 end test_uc_ai_decisions_wire;
 /

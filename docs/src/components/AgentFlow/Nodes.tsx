@@ -15,6 +15,7 @@ import {
   FINAL_ANSWER,
   PROMPT,
   MOMENTS,
+  TOOL_ROW_H,
   ROWS_BY_TABLE,
   SESSION_STATS,
   answerVisibleAt,
@@ -55,15 +56,23 @@ export interface NodeViewProps {
   provider?: string;
   /** Whether the boundary's label is fully inside the camera. */
   labelVisible?: boolean;
+  /** True while this detail node fades out with the scene it belongs to. */
+  leaving?: boolean;
 }
 
-function shellClass(node: StoryNode, lit: boolean, revealed: boolean) {
+function shellClass(
+  node: StoryNode,
+  lit: boolean,
+  revealed: boolean,
+  leaving = false,
+) {
   return [
     "af-node",
     `af-node--${node.kind}`,
     `af-tone-${node.tone}`,
     lit ? "is-lit" : "is-dim",
     revealed ? "is-revealed" : "",
+    leaving ? "is-leaving" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -82,17 +91,19 @@ function style(rect: Rect): React.CSSProperties {
 
 function Boundary({ node, rect, lit, revealed, labelVisible }: NodeViewProps) {
   /*
-   * The label sits at the box's own corner and moves with it. It is dropped
+   * The label sits at the box's own corner and moves with it. It fades out
    * when the corner is off camera, so it is never a cropped half word.
    */
   return (
-    <div className={shellClass(node, lit, revealed)} style={style(rect)}>
-      {labelVisible ? (
-        <p className="af-boundary-label">
-          <span className="af-boundary-db">{node.title}</span>
-          <span className="af-boundary-uc">{node.subtitle}</span>
-        </p>
-      ) : null}
+    <div
+      className={shellClass(node, lit, revealed)}
+      style={style(rect)}
+      data-node={node.id}
+    >
+      <p className={`af-boundary-label${labelVisible ? "" : " is-hidden"}`}>
+        <span className="af-boundary-db">{node.title}</span>
+        <span className="af-boundary-uc">{node.subtitle}</span>
+      </p>
     </div>
   );
 }
@@ -101,7 +112,11 @@ function Boundary({ node, rect, lit, revealed, labelVisible }: NodeViewProps) {
 
 function User({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
   return (
-    <div className={shellClass(node, lit, revealed)} style={style(rect)}>
+    <div
+      className={shellClass(node, lit, revealed)}
+      style={style(rect)}
+      data-node={node.id}
+    >
       <p className="af-node-head">
         <Icon kind="user" />
         <span className="af-node-title">{node.title}</span>
@@ -140,6 +155,7 @@ function Orchestrator({
         thinking ? " is-thinking" : ""
       }`}
       style={style(rect)}
+      data-node={node.id}
     >
       <p className="af-node-head">
         <Icon kind="orchestrator" />
@@ -207,6 +223,7 @@ function Agent({
         thinking ? " is-thinking" : ""
       }`}
       style={style(rect)}
+      data-node={node.id}
     >
       <p className="af-node-head">
         <Icon kind="agent" />
@@ -259,7 +276,15 @@ function Message({ landed }: { landed: Landed | undefined }) {
  * code card with the SQL it runs, with the argument already substituted, which
  * is what tells a visitor this is a database function and not an API call.
  */
-function Tool({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
+function Tool({
+  node,
+  rect,
+  index,
+  motion,
+  lit,
+  revealed,
+  leaving,
+}: NodeViewProps) {
   const chosen = toolChosenAt(node.id, index, motion);
   const passed = toolPassedAt(node.id, index, motion);
   /* The rows coming back land here, in place of the tag. */
@@ -268,16 +293,17 @@ function Tool({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
   return (
     <div
       className={[
-        shellClass(node, lit, revealed),
+        shellClass(node, lit, revealed, leaving),
         chosen ? "is-chosen" : "",
         passed ? "is-passed" : "",
       ]
         .filter(Boolean)
         .join(" ")}
+      data-node={node.id}
       style={{
         ...style(rect),
         // Collapsed until chosen, so an unused tool stays a single row.
-        height: chosen ? rect.h : 38,
+        height: chosen ? rect.h : TOOL_ROW_H,
       }}
     >
       <p className="af-tool-head">
@@ -304,7 +330,15 @@ function Tool({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
 
 /* ------------------------------------------------------------------ table */
 
-function Table({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
+function Table({
+  node,
+  rect,
+  index,
+  motion,
+  lit,
+  revealed,
+  leaving,
+}: NodeViewProps) {
   const rows = ROWS_BY_TABLE[node.id] ?? [];
   const columns = node.columns ?? [];
 
@@ -313,7 +347,11 @@ function Table({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
   const settled = shown >= rows.length;
 
   return (
-    <div className={shellClass(node, lit, revealed)} style={style(rect)}>
+    <div
+      className={shellClass(node, lit, revealed, leaving)}
+      style={style(rect)}
+      data-node={node.id}
+    >
       <p className="af-node-head">
         <Icon kind="table" size={22} />
         <span className="af-table-name">{node.title}</span>
@@ -334,7 +372,8 @@ function Table({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
         <tbody>
           {rows.map((row, position) => (
             <tr
-              key={row.cells.join("|")}
+              /* The duplicate payment is two identical rows, so the key needs the position. */
+              key={`${position}|${row.cells.join("|")}`}
               className={[
                 position < shown ? "is-in" : "",
                 settled && row.match ? "is-match" : "",
@@ -375,6 +414,7 @@ function Model({
         thinking ? " is-thinking" : ""
       }`}
       style={style(rect)}
+      data-node={node.id}
     >
       <p className="af-node-head">
         <Icon kind="model" />
@@ -401,7 +441,11 @@ function Summary({ node, rect, index, motion, lit, revealed }: NodeViewProps) {
   const progress = Math.min(1, Math.max(0, since / COUNT_MS));
 
   return (
-    <div className={shellClass(node, lit, revealed)} style={style(rect)}>
+    <div
+      className={shellClass(node, lit, revealed)}
+      style={style(rect)}
+      data-node={node.id}
+    >
       {SESSION_STATS.map((stat) => (
         <span className="af-stat" key={stat.label}>
           <b>{Math.round(stat.value * progress)}</b> {stat.label}

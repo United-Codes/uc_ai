@@ -957,6 +957,18 @@ end;]';
     ensure_constraint('uc_ai_chat_messages', 'uc_ai_chat_msg_parts_ck', q'[check (parts is json)
   enable novalidate]');
 
+    -- Oracle caches a LOB with an IS JSON check in some cases. install.sql sets
+    -- PARTS to cache explicitly, so bring every upgraded schema in line.
+    for r in (select 1 from user_lobs
+               where table_name = 'UC_AI_CHAT_MESSAGES'
+                 and column_name = 'PARTS'
+                 and cache = 'NO') loop
+      run_ddl(
+        'alter table uc_ai_chat_messages modify lob (parts) (cache)',
+        'set uc_ai_chat_messages.parts to cache'
+      );
+    end loop;
+
     ensure_index('uc_ai_chat_msg_session_idx', 'create index uc_ai_chat_msg_session_idx on uc_ai_chat_messages(session_id, created_at)');
     ensure_index('uc_ai_chat_msg_exec_idx', 'create index uc_ai_chat_msg_exec_idx on uc_ai_chat_messages(execution_id)');
     ensure_index('uc_ai_chat_msg_session_user_idx', 'create index uc_ai_chat_msg_session_user_idx on uc_ai_chat_messages(session_id, created_by)');
@@ -988,6 +1000,146 @@ end;]';
   constraint uc_ai_chat_wtypes_en_ck check (enabled in ('Y', 'N'))
 )]');
   end release_v26_5;
+
+  -- ==========================================================================
+  -- v26.6: server condition on tools, client tools, tool approval
+  -- ==========================================================================
+
+  procedure release_v26_6 is
+  begin
+    step('v26.6: server condition on tools');
+
+    ensure_column('uc_ai_tools', 'server_condition', 'clob');
+
+    step('v26.6: memory protocol mode');
+
+    -- Existing rows get 'auto' through the column default.
+    ensure_column('uc_ai_memory_config', 'protocol_mode', q'[varchar2(20 char) default on null 'auto' not null]');
+    ensure_column('uc_ai_memory_config', 'protocol_text', 'clob');
+    ensure_constraint('uc_ai_memory_config', 'uc_ai_memory_config_pmode_ck',
+      q'[check (protocol_mode in ('auto', 'on_demand', 'none'))]');
+
+    step('v26.6: usage log');
+
+    ensure_sequence('uc_ai_usage_log_seq');
+    ensure_table('uc_ai_usage_log', q'[create table uc_ai_usage_log (
+  id                   number default on null uc_ai_usage_log_seq.nextval not null,
+  call_type            varchar2(30 char)  not null,
+  provider             varchar2(64 char),
+  model                varchar2(128 char),
+  input_tokens         number,
+  output_tokens        number,
+  reasoning_tokens     number,
+  total_tokens         number,
+  pages                number,
+  audio_seconds        number,
+  finish_reason        varchar2(255 char),
+  duration_ms          number,
+  status               varchar2(10 char)  not null,
+  error_code           number,
+  agent_code           varchar2(255 char),
+  agent_execution_id   number,
+  session_id           varchar2(255 char),
+  request_id           varchar2(32 char),
+  run_context          clob,
+  created_by           varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
+  created_at           timestamp          default on null systimestamp not null,
+  constraint uc_ai_usage_log_pk primary key (id),
+  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide', 'transcribe')),
+  constraint uc_ai_usage_log_status_ck check (status in ('success', 'error')),
+  constraint uc_ai_usage_log_ctx_ck check (run_context is json)
+)]');
+    ensure_index('uc_ai_usage_log_created_idx', 'create index uc_ai_usage_log_created_idx on uc_ai_usage_log(created_at)');
+    ensure_index('uc_ai_usage_log_exec_idx', 'create index uc_ai_usage_log_exec_idx on uc_ai_usage_log(agent_execution_id)');
+
+    step('v26.6: transcription in the usage log');
+
+    -- A schema that ran a pre-release v26.6 upgrade has the table without them.
+    ensure_column('uc_ai_usage_log', 'audio_seconds', 'number');
+    ensure_check('uc_ai_usage_log', 'uc_ai_usage_log_type_ck', '''transcribe''', q'[check (call_type in
+      ('generate_text', 'embed', 'ocr', 'decide', 'transcribe'))]');
+
+    step('v26.6: client tools');
+
+    ensure_column('uc_ai_tools', 'execution_target', q'[varchar2(10 char) default on null 'server' not null]');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_target_ck', q'[check (execution_target in ('server','client'))]');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_client_cma_ck', q'[check (execution_target = 'server' or code_mode_access = 'direct')]');
+
+    ensure_column('uc_ai_chat_messages', 'client_tools', 'clob');
+    -- Rows written through the plug-in already follow this check, so the
+    -- constraint is created ENABLE NOVALIDATE.
+    ensure_constraint('uc_ai_chat_messages', 'uc_ai_chat_msg_ctools_ck', q'[check (client_tools is json)
+  enable novalidate]');
+
+    ensure_sequence('uc_ai_chat_client_policy_seq');
+    ensure_table('uc_ai_chat_client_policy', q'[create table uc_ai_chat_client_policy (
+  id             number default on null uc_ai_chat_client_policy_seq.nextval not null,
+  app_id         number not null,
+  page_id        number,
+  tool_code      varchar2(255 char) not null,
+  allowed_value  varchar2(255 char),
+  created_by     varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
+  created_at     timestamp default on null systimestamp not null,
+  constraint uc_ai_chat_cpol_pk primary key (id),
+  constraint uc_ai_chat_cpol_uk unique (app_id, page_id, tool_code, allowed_value)
+)]');
+
+    ensure_sequence('uc_ai_chat_client_actions_seq');
+    ensure_table('uc_ai_chat_client_actions', q'[create table uc_ai_chat_client_actions (
+  id             number default on null uc_ai_chat_client_actions_seq.nextval not null,
+  user_msg_id    number not null,
+  session_id     varchar2(255 char) not null,
+  execution_id   number,
+  seq            number not null,
+  tool_code      varchar2(255 char) not null,
+  tool_call_id   varchar2(255 char),
+  payload        clob not null,
+  created_by     varchar2(255 char) not null,
+  created_at     timestamp default on null systimestamp not null,
+  claimed_at     timestamp,
+  constraint uc_ai_chat_cact_pk primary key (id),
+  constraint uc_ai_chat_cact_uk unique (user_msg_id, seq),
+  constraint uc_ai_chat_cact_msg_fk foreign key (user_msg_id) references uc_ai_chat_messages(id) on delete cascade,
+  constraint uc_ai_chat_cact_payload_ck check (payload is json)
+)]');
+
+    step('v26.6: tool approval');
+
+    ensure_column('uc_ai_tools', 'approval_mode', q'[varchar2(30 char) default on null 'never' not null]');
+    ensure_column('uc_ai_tools', 'approval_condition', 'clob');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_appr_ck', q'[check (approval_mode in ('never','always','first_use_per_session'))]');
+    ensure_constraint('uc_ai_tools', 'uc_ai_tools_appr_cma_ck', q'[check (approval_mode = 'never' or code_mode_access = 'direct')]');
+
+    ensure_column('uc_ai_chat_messages', 'approval_id', 'number');
+
+    ensure_sequence('uc_ai_tool_approvals_seq');
+    ensure_table('uc_ai_tool_approvals', q'[create table uc_ai_tool_approvals (
+  id                   number default on null uc_ai_tool_approvals_seq.nextval not null,
+  session_id           varchar2(255 char) not null,
+  execution_id         number not null,
+  tool_code            varchar2(255 char) not null,
+  tool_updated_at      timestamp not null,
+  arguments            clob not null,
+  tool_call_id         varchar2(255 char),
+  acting_user          varchar2(255 char) not null,
+  approver             varchar2(30 char) not null,
+  status               varchar2(20 char) default on null 'pending' not null,
+  expires_at           timestamp not null,
+  decided_by           varchar2(255 char),
+  decided_at           timestamp,
+  resume_execution_id  number,
+  result               clob,
+  created_at           timestamp default on null systimestamp not null,
+  constraint uc_ai_tool_appr_pk primary key (id),
+  constraint uc_ai_tool_appr_exec_fk foreign key (execution_id) references uc_ai_agent_executions(id) on delete cascade,
+  constraint uc_ai_tool_appr_status_ck check (status in ('pending','approved','denied','expired','running','executed','failed')),
+  constraint uc_ai_tool_appr_args_ck check (arguments is json)
+)]');
+    ensure_index('uc_ai_tool_appr_sess_idx', 'create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status)');
+    ensure_index('uc_ai_tool_appr_exec_idx', 'create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id)');
+    ensure_index('uc_ai_tool_appr_resume_idx', 'create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id)');
+    ensure_index('uc_ai_tool_appr_status_idx', 'create index uc_ai_tool_appr_status_idx on uc_ai_tool_approvals(status, expires_at)');
+  end release_v26_6;
 begin
   say('Upgrading the UC AI schema objects...');
   execute immediate 'alter session set ddl_lock_timeout = 30';
@@ -998,6 +1150,7 @@ begin
   release_v26_1;
   release_v26_3;
   release_v26_5;
+  release_v26_6;
 
   if g_changes = 0 then
     say('The schema is up to date. Nothing to change.');

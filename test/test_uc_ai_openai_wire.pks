@@ -53,5 +53,12 @@ create or replace package test_uc_ai_openai_wire as
   --%test(A response without a choices array raises -20302, not ORA-30625)
   procedure missing_choices_raises;
 
+  -- Mistral content chunks -----------------------------------------------------
+  --%test(Mistral thinking and text chunks become reasoning plus final_message)
+  procedure mistral_content_chunks_answer;
+
+  --%test(Mistral content chunks next to tool calls keep reasoning and preamble)
+  procedure mistral_content_chunks_tool_call;
+
 end test_uc_ai_openai_wire;
 /

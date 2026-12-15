@@ -13,6 +13,13 @@ create or replace package test_uc_ai_ocr as
   -- get_oci_compratment_id. The wire tests in test_uc_ai_ocr_wire cover the request
   -- and response shapes without a network.
 
+  -- The Tesseract tests call Apache Tika 4 servers on the Docker network of the
+  -- dev database. ocr-tika has the default configuration: a request with the
+  -- options language, ocr_strategy or config gets HTTP 403. ocr-tika2 has
+  -- "allowPerRequestConfig": true and the default language deu+eng.
+  c_tika_url         constant varchar2(100 char) := 'http://ocr-tika:9998';
+  c_tika_config_url  constant varchar2(100 char) := 'http://ocr-tika2:9998';
+
   --%beforeeach
   procedure reset_state;
 
@@ -87,6 +94,22 @@ create or replace package test_uc_ai_ocr as
 
   --%test(Ollama: an unknown model raises -20302 with the Ollama message)
   procedure ollama_unknown_model;
+
+  -- Tesseract (Tika server), live -------------------------------------------------
+  --%test(Tesseract: the PDF has a text layer; the names are in a Markdown table, usage and model are set)
+  procedure tesseract_pdf;
+
+  --%test(Tesseract: a JPEG of the table is read by OCR and has the names)
+  procedure tesseract_jpeg;
+
+  --%test(Tesseract: an image without text gives the warning Tesseract found no text)
+  procedure tesseract_png_no_text;
+
+  --%test(Tesseract: ocr_strategy ocr_only on the PDF reads the text with OCR)
+  procedure tesseract_pdf_ocr_only;
+
+  --%test(Tesseract: a server without allowPerRequestConfig answers 403 and the error has the hint)
+  procedure tesseract_options_403;
 
   -- cross provider ----------------------------------------------------------------
   --%test(Mistral and OCI both read the names of the PDF)

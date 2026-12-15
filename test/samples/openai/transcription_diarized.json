@@ -1,0 +1,33 @@
+{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "task": "transcribe",
+  "duration": 3.971125,
+  "segments": [
+    {
+      "type": "transcript.text.segment",
+      "text": " The quarterly report is due on Friday.",
+      "speaker": "A",
+      "start": 0,
+      "end": 1.8499999999999999,
+      "id": "seg_0"
+    },
+    {
+      "type": "transcript.text.segment",
+      "text": " Please send it to Michael Scott.",
+      "speaker": "A",
+      "start": 2.3,
+      "end": 3.6499999999999995,
+      "id": "seg_1"
+    }
+  ],
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 196,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 157
+  }
+}

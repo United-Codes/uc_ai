@@ -9,7 +9,7 @@ import { Aside, LinkCard, CardGrid } from "@astrojs/starlight/components";
 
 **Guardrails put governance around AI usage. They set a hard ceiling on what a user, an agent, or an app can spend, and on how often it can run. UC AI enforces this ceiling around every agent run.**
 
-Guardrails are part of the paid **UC AI Pro** layer. They install next to core UC AI and start automatically. Your agents and your `generate_text` calls need no change.
+Guardrails are part of the paid **UC AI Pro** layer. They install next to core UC AI and start automatically. Your agents need no change. Guardrails apply to agent runs. A call outside an agent run, such as a direct `generate_text` call, is not priced and does not count toward a budget. Read these calls in the [usage log](/products/uc-ai/docs/guides/usage-log/).
 
 <Aside type="note" title="Pro add-on">
 Guardrails are part of the commercial UC AI Pro layer, for support-pack customers. Core UC AI is the LGPL package. It gives the generic [execution hooks](/products/uc-ai/docs/guides/execution-hooks/) that Pro builds on. The enforcement mechanism is therefore open, and the guardrail features on top of it are the paid part.

@@ -724,7 +724,7 @@ create or replace package body uc_ai_ollama as
     -- enabled OR when provider (server-side) tools were supplied.
     if l_settings.enable_tools
        or (l_settings.provider_tools is not null and l_settings.provider_tools.get_size > 0) then
-      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_ollama, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools);
+      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_ollama, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools, p_run_context => l_settings.ctx_run_context);
 
       if l_tools.get_size > 0 then
         l_input_obj.put('tools', l_tools);
@@ -762,7 +762,7 @@ create or replace package body uc_ai_ollama as
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t
+  ) return json_object_t
   as
     l_scope uc_ai_logger.scope := c_scope_prefix || 'generate_embeddings';
     l_settings      uc_ai_settings.t_settings;
@@ -771,6 +771,9 @@ create or replace package body uc_ai_ollama as
     l_resp_json     json_object_t;
     l_embeddings    json_array_t;
     l_input_obj     json_object_t := json_object_t();
+    l_prompt_tokens number;
+    l_result_out    json_object_t := json_object_t();
+    l_usage_out     json_object_t := json_object_t();
   begin
     uc_ai_logger.log('Starting generate_embeddings with ' || p_input.get_size || ' input items',
       l_scope);
@@ -819,7 +822,18 @@ create or replace package body uc_ai_ollama as
 
     l_embeddings := l_resp_json.get_array('embeddings');
 
-    return l_embeddings;
+    -- /api/embed reports only prompt_eval_count (input tokens). An embedding has
+    -- no output tokens, so the total equals the input count.
+    if l_resp_json.has('prompt_eval_count') and l_resp_json.get('prompt_eval_count').is_number then
+      l_prompt_tokens := l_resp_json.get_number('prompt_eval_count');
+    end if;
+
+    l_usage_out.put('prompt_tokens', l_prompt_tokens);
+    l_usage_out.put('total_tokens', l_prompt_tokens);
+    l_result_out.put('embeddings', l_embeddings);
+    l_result_out.put('usage', l_usage_out);
+
+    return l_result_out;
   end generate_embeddings;
 
 end uc_ai_ollama;

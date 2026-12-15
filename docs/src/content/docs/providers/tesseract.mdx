@@ -1,0 +1,258 @@
+---
+title: Tesseract
+description: UC AI provider documentation for Tesseract OCR through an Apache Tika server. It reads PDFs and images with uc_ai.ocr. It does not support chat or embeddings.
+---
+
+import { Aside, Tabs, TabItem } from "@astrojs/starlight/components";
+
+The UC AI Tesseract provider reads PDFs and images with [Tesseract](https://github.com/tesseract-ocr/tesseract). Tesseract is a free OCR engine. It runs on your own server and uses no language model.
+
+Tesseract has no HTTP API. UC AI sends the document to an [Apache Tika](https://tika.apache.org/) server, and Tika runs Tesseract. UC AI supports Tika server 4.0 and 4.1. Tika 4.2 and later use a different configuration format, and UC AI does not support it yet. The Docker image `apache/tika:4.1.0-full` includes Tesseract 5.
+
+Tesseract supports OCR only. `uc_ai.generate_text` and `uc_ai.generate_embeddings` do not accept `uc_ai.c_provider_tesseract`. Use it with [`uc_ai.ocr` and `uc_ai.ocr_text`](/products/uc-ai/docs/api/ocr/).
+
+## Features
+
+- No API key and no cost for each request
+- The document stays on your servers
+- Fast for clean scans
+- Media types: PDF, PNG, JPEG, TIFF, BMP and GIF
+- A PDF with a text layer is read from the text layer, without OCR
+- Languages through the option `language`
+
+## Prerequisites
+
+1. Docker, or another way to run an Apache Tika server 4.x with Tesseract
+2. Oracle database with network access to the Tika server, as described in [Network ACL](#network-acl)
+3. UC AI package installed
+
+## Start the Tika server
+
+<Aside type="caution" title="Tika has no authentication">
+  Keep the Tika server on an internal network. Anyone who can reach the port can send documents to it. If you need authentication, put a proxy in front of Tika. Set a web credential as described in [Base URL and credential](#base-url-and-credential).
+</Aside>
+
+If you use the default OCR language and strategy, choose **Default OCR configuration**.
+If you need to set the language or strategy for individual calls, choose **Per-request OCR configuration**.
+
+<Tabs>
+<TabItem label="Default OCR configuration">
+
+Start the container:
+
+```bash
+docker run -d --name tika -p 9998:9998 apache/tika:4.1.0-full
+```
+
+The server reads a document with the default language of Tesseract, which is `eng`. A call with one of the options `language`, `ocr_strategy` or `config` raises `ORA-20302`.
+
+</TabItem>
+<TabItem label="Per-request OCR configuration">
+
+Per-request configuration is off in Tika by default. Create a file `tika-config.json` in an empty directory. This example turns it on and sets the languages `deu` and `eng`:
+
+```json
+{
+  "server": { "allowPerRequestConfig": true },
+  "parsers": [
+    { "tesseract-ocr-parser": { "language": "deu+eng" } },
+    { "default-parser": {} }
+  ]
+}
+```
+
+Start the container. Replace `/path/to/dir` with the directory that holds the file:
+
+```bash
+docker run -d --name tika -p 9998:9998 \
+  -v /path/to/dir:/cfg \
+  apache/tika:4.1.0-full -c /cfg/tika-config.json
+```
+
+The entry `"allowPerRequestConfig": true` lets the options `language`, `ocr_strategy` and `config` of UC AI work.
+
+</TabItem>
+</Tabs>
+
+The image `4.1.0-full` includes the "fast" LSTM models of Tesseract for the languages `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
+
+## Network ACL
+
+The database must be able to reach the Tika server. Grant the UC AI schema the `connect` and `resolve` privileges for the host of the server, and for its port. Run this block as a privileged user, for example `SYS` or a DBA. Replace `localhost` with the host of the Tika server:
+
+```sql
+begin
+  dbms_network_acl_admin.append_host_ace(
+    host       => 'localhost',
+    lower_port => 9998,
+    upper_port => 9998,
+    ace        => xs$ace_type(
+      privilege_list => xs$name_list('connect', 'resolve'),
+      principal_name => 'UC_AI',            -- your UC AI / APEX parsing schema
+      principal_type => xs_acl.ptype_db));
+end;
+/
+```
+
+See [Network Setup (ACL & Wallet)](/products/uc-ai/docs/guides/network-setup/) for more information. If the database runs in a container, `localhost` is the container. Use the address of the host system instead, for example `host.containers.internal`.
+
+## Base URL and credential
+
+UC AI sends the request to `http://localhost:9998`. To use another server, set `uc_ai.g_base_url` before you call `uc_ai.ocr`:
+
+```sql
+uc_ai.g_base_url := 'http://tika.internal:9998';
+```
+
+UC AI adds the path `/tika/json/html`, or `/tika/config/json/html` when you pass an option. Tesseract needs no API key and no `uc_ai_get_key` entry.
+
+`uc_ai.g_apex_web_credential` is optional. Set it only if a proxy in front of Tika needs authentication.
+
+## Usage Example
+
+The example reads a scanned PDF from a blob and prints the text. Replace `l_pdf` with your own document.
+
+```sql
+declare
+  l_pdf    blob;
+  l_result json_object_t;
+begin
+  -- l_pdf := ... your document
+  uc_ai.g_base_url := 'http://localhost:9998';
+
+  l_result := uc_ai.ocr(
+    p_document   => l_pdf
+  , p_media_type => 'application/pdf'
+  , p_provider   => uc_ai.c_provider_tesseract
+  );
+
+  sys.dbms_output.put_line(l_result.get_clob('markdown'));
+  sys.dbms_output.put_line('model: ' || l_result.get_string('model'));
+  sys.dbms_output.put_line('usage: ' || l_result.get_object('usage').to_string);
+end;
+/
+```
+
+`model` is always `tesseract`. UC AI ignores `p_model`. `usage` has `pages` and `bytes`. To get only the text, call `uc_ai.ocr_text` with the same parameters.
+
+## Set the language
+
+The default language of Tesseract is `eng`. Text in another language can lose characters. A German text read with `eng` returned `Strafe` for `Straße` in a test on 2026-10-26. The same text read with `language => 'deu'` was correct.
+
+Pass the option `language` with a Tesseract language code. Join several codes with `+`:
+
+```sql
+l_result := uc_ai.ocr(
+  p_document   => l_pdf
+, p_media_type => 'application/pdf'
+, p_provider   => uc_ai.c_provider_tesseract
+, p_options    => json_object_t('{"language": "deu+eng"}')
+);
+```
+
+The language must be installed on the Tika server. If it is not, Tika reports a parse failure and the call raises `ORA-20302` with the message of Tesseract. The image `4.1.0-full` has `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
+
+This option needs a Tika server that allows per-request configuration. See [Start the Tika server](#start-the-tika-server). To set the language for all calls, set `language` in the `tesseract-ocr-parser` entry of the server configuration instead.
+
+## Set the OCR strategy for a PDF
+
+A PDF can have a text layer. By default, Tika reads the text layer and runs no OCR on a PDF that has text. A scanned PDF has no text layer, so Tika makes an image of each page and runs Tesseract on it.
+
+The option `ocr_strategy` changes this behavior for PDFs:
+
+| Value | Effect |
+| --- | --- |
+| `auto` | Tika decides. It uses the text layer if the page has text. |
+| `no_ocr` | Tika reads the text layer only. It runs no OCR. |
+| `ocr_only` | Tika runs OCR on every page and ignores the text layer. |
+| `ocr_and_text_extraction` | Tika reads the text layer and runs OCR. |
+
+Another value raises `ORA-20503`. The option has no effect on images.
+
+```sql
+l_result := uc_ai.ocr(
+  p_document   => l_pdf
+, p_media_type => 'application/pdf'
+, p_provider   => uc_ai.c_provider_tesseract
+, p_options    => json_object_t('{"ocr_strategy": "ocr_only", "language": "deu"}')
+);
+```
+
+A PDF that Tika reads from its text layer is fast and exact, and a table becomes a Markdown table. Text that Tesseract reads has no tables.
+
+## Pass a Tika configuration
+
+The option `config` is a Tika configuration object for one request. UC AI sends it with the document. Use it for configuration that the other options do not cover. See the [Tika documentation](https://cwiki.apache.org/confluence/display/TIKA/TikaServer) for the keys.
+
+UC AI sets `language` in `tesseract-ocr-parser` and `ocr_strategy` in `pdf-parser.ocr.strategy` of this object. These two options replace the same keys in `config`. UC AI does not change the object that you pass. A `config` value that is not an object raises `ORA-20503`.
+
+```sql
+l_result := uc_ai.ocr(
+  p_document   => l_pdf
+, p_media_type => 'application/pdf'
+, p_provider   => uc_ai.c_provider_tesseract
+, p_options    => json_object_t(q'[{
+    "config": {
+      "tesseract-ocr-parser": { "language": "eng", "pageSegMode": "6" }
+    }
+  }]')
+);
+```
+
+`pageSegMode` 6 tells Tesseract to read the page as one block of text. Use the key names of the Tika 4 parser configuration. Tika does not accept a key that it does not know: the call raises `ORA-20302`.
+
+## Options
+
+| Option | Effect |
+| --- | --- |
+| `language` | The Tesseract language, for example `deu+eng`. Needs per-request configuration on the server. |
+| `ocr_strategy` | `auto`, `no_ocr`, `ocr_only` or `ocr_and_text_extraction`. PDFs only. Needs per-request configuration on the server. |
+| `config` | A Tika configuration object for the request. Needs per-request configuration on the server. |
+| `pages` | An array of page indexes, starting at 0. UC AI removes the other pages from `pages` in the result. Tika still reads the whole document. |
+| `tables` | Accepted and ignored. |
+| `extra_body` | Not supported. It raises `ORA-20503`. Use `config`. |
+
+Without `language`, `ocr_strategy` and `config`, UC AI sends the raw file with `PUT /tika/json/html`. This works on a default Tika server. With one of them, UC AI sends a multipart `POST` to `/tika/config/json/html`. If the server does not allow per-request configuration, Tika returns HTTP 403. The call then raises `ORA-20302` and the message names `allowPerRequestConfig`.
+
+Tika 4 removed the headers `X-Tika-OCRLanguage` and `X-Tika-PDFOcrStrategy`. Tika 4 ignores them without an error. For this reason, UC AI uses the configuration route.
+
+## Result
+
+The result has the same keys as for the other OCR providers. See [OCR](/products/uc-ai/docs/api/ocr/#result). Tesseract returns:
+
+- `markdown`: plain text with line breaks. A PDF with a text layer gives Markdown tables.
+- `pages`: one entry for each page, with `index` and `markdown`. An image is one page.
+- No `blocks`, no `dimensions` and no `confidence`.
+- `usage`: `pages` and `bytes`.
+- `warnings`: a message for each Tika exception that did not stop the call. If the document has no text, the message is `Tesseract found no text`.
+- `raw`: the JSON response of Tika.
+
+## Limits
+
+- Media types. UC AI accepts `application/pdf`, `image/png`, `image/jpeg`, `image/tiff`, `image/bmp` and `image/gif`. Any other media type raises `ORA-20508` before UC AI sends a request. This includes `image/webp`, because Tika returns no text for WebP.
+- URL overload. `uc_ai.ocr` with `p_url` supports Mistral only.
+- Page structure. The text has no tables, no text blocks, no box coordinates and no confidence.
+- Quality. Tesseract reads clean scans well. In a test on 2026-10-26, a clean scan at 200 dpi gave all text correct in about 0.5 seconds. A small, low-quality JPEG crop of a table lost a column and returned errors such as `dundermifflin,com`. Vision models with Ollama and the Mistral OCR models read the same image correctly.
+- Time. UC AI uses a transfer timeout of 300 seconds. To change it, set `uc_ai.g_transfer_timeout`.
+- Tika has no authentication. See [Start the Tika server](#start-the-tika-server).
+
+## Choose another provider
+
+Use Tesseract for clean scans and for documents that must stay on your servers. It is free and fast, and it needs no language model.
+
+Use another provider in these cases:
+
+- The image has a low resolution or a low quality. Use [Mistral](/products/uc-ai/docs/providers/mistral/#ocr) or a vision model with [Ollama](/products/uc-ai/docs/providers/ollama/#ocr).
+- You need the structure of a table in a scanned document. Use Mistral or [OCI Document Understanding](/products/uc-ai/docs/providers/oci/#ocr-with-document-understanding).
+- You need text blocks, box coordinates or confidence. Use Mistral or OCI.
+- You need an answer about the document, and not its text. Use [`uc_ai.generate_text`](/products/uc-ai/docs/guides/file_analysis/).
+
+## Errors
+
+| Code | Cause |
+| --- | --- |
+| `ORA-20302` | Tika returned HTTP 400 or higher, for example HTTP 403 when per-request configuration is off. Tika reported a parse failure in a successful response, for example a language that is not installed. |
+| `ORA-20508` | The media type is null or not supported. |
+| `ORA-20503` | The document is null or empty. An option has the wrong type or value. The option `extra_body` is set. |
+
+See the [OCR reference](/products/uc-ai/docs/api/ocr/#errors) for all error codes.

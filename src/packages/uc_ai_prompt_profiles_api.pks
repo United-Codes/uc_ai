@@ -240,7 +240,7 @@ as
   /*
    * Executes a prompt profile with parameter substitution
    * 
-   * Replaces placeholders (#placeholder#) in system and user prompt templates
+   * Replaces placeholders ({placeholder}) in system and user prompt templates
    * with values from the parameters JSON object. All substitutions are case-insensitive.
    * 
    * @param p_code                Code of the prompt profile to execute
@@ -288,6 +288,22 @@ as
   ) return json_object_t;
 
   /*
+   * Deep-merges two JSON objects and returns a new object (neither input is
+   * changed). Keys that only one side has are kept. When both sides have a key
+   * and both values are objects, the objects merge key by key, recursively.
+   * In every other case (scalar, array, null, or mixed types) the value of
+   * p_override wins. A null input counts as an empty object.
+   *
+   * @param p_base      Base object (for example the model_config_json of a profile)
+   * @param p_override  Object whose values win over the base
+   * @return            New merged object
+   */
+  function merge_json_objects(
+    p_base     in json_object_t,
+    p_override in json_object_t
+  ) return json_object_t;
+
+  /*
    * Prepares a profile's context for conversation continuation
    *
    * Loads the profile, applies model configuration (reasoning, tools, etc.)
@@ -298,6 +314,8 @@ as
    * @param p_code              Code of the prompt profile
    * @param p_version           Version number (if null, uses latest active version)
    * @param p_config_override   Override the profile's model_config_json setting
+   * @param p_provider_override Override the profile's provider setting
+   * @param p_model_override    Override the profile's model setting
    * @param po_provider         OUT: resolved provider
    * @param po_model            OUT: resolved model
    * @param po_response_schema  OUT: resolved response schema (if any)
@@ -306,6 +324,8 @@ as
     p_code              in uc_ai_prompt_profiles.code%type,
     p_version           in uc_ai_prompt_profiles.version%type default null,
     p_config_override   in json_object_t default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
     po_provider         out uc_ai_prompt_profiles.provider%type,
     po_model            out uc_ai_prompt_profiles.model%type,
     po_response_schema  out json_object_t

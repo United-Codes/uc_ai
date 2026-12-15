@@ -17,8 +17,9 @@ as
    * result can still change. Each provider has a private adapter in the body that
    * turns the neutral call into the provider request and the provider response
    * into the neutral result. Providers: openai (Decisions API, POST /decisions) and
-   * typesafe (TypeSafe jev, POST /systemone; text and png/jpeg images, no refusals) and
-   * openrouter (OpenRouter Decisions, POST /alpha/decisions; text only, no refusals).
+   * typesafe (TypeSafe jev, POST /systemone; text and png/jpeg images, no refusals),
+   * openrouter (OpenRouter Decisions, POST /alpha/decisions; text only, no refusals) and
+   * google (Gemini Decisions API, POST /v1beta/decisions; text, images and PDF, no refusals).
    *
    * One shared state (text and optional images) and several named questions. Each
    * question has a type and gets a typed answer with probabilities.
@@ -75,7 +76,7 @@ as
    *   each rounded value that goes into the sum or the mean.
    *
    * p_options: safety_identifier (OpenAI only; string, sent as it is) and extra_body
-   * (object, merged into the request; the keys model, input (OpenAI) or state
+   * (object, merged into the request; the keys model, input (OpenAI and Google) or state
    * (TypeSafe) and questions always win). Every other key is ignored and adds a
    * text to warnings.
    *
@@ -93,6 +94,20 @@ as
    * type refused does not occur. confidence is in provider_metadata for choice
    * and score answers. An error body (detail) raises -20302 with the vendor
    * message and the field path, never the echoed input.
+   *
+   * Google Gemini: the answers have the TypeSafe shape (noul becomes boolean, confidence is in
+   * provider_metadata, no refusals), the request does not. input is the state as a string, or,
+   * with files, an array of content blocks (text, then image or document with the base64 in
+   * data). Files: png, jpeg, webp, heic, heif, gif, bmp, tiff and application/pdf; Gemini also
+   * takes audio and video, which are not offered here. The boolean criteria are sent as
+   * true_description and false_description. An option without a description is sent as an empty
+   * string, and a level without a description as "Level <index>" (Gemini needs a text for every
+   * level). The levels limit is 255, Gemini recommends 2 to 10. Probabilities are not rounded to
+   * 2 decimals. The key goes in the x-goog-api-key header, or a web credential is used. The
+   * URL is https://generativelanguage.googleapis.com/v1beta/decisions; uc_ai.g_base_url loses a
+   * trailing /models (the base URL of chat) and receives /decisions. usage.input_tokens is
+   * Gemini's total_input_tokens, and the counts by modality stay in provider_metadata.usage.
+   * The default model is uc_ai_google.c_model_gemini_decision_1.
    *
    * The request body can hold base64 images and user text. It is never logged.
    */

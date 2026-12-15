@@ -28,6 +28,10 @@ as
   c_model_grok_3_mini             constant uc_ai.model_type := 'grok-3-mini';
   c_model_grok_2_vision           constant uc_ai.model_type := 'grok-2-vision';
 
+  -- Transcription model: use with uc_ai.transcribe, not with generate_text
+  -- See https://docs.x.ai/docs/models
+  c_model_grok_voice_transcribe_2_0 constant uc_ai.model_type := 'grok-voice-transcribe-2.0';
+
   -- xAI retired these models on 2026-05-15. Their slugs redirect to grok-4.3 and bill at grok-4.3 prices.
   -- They stay here for backward compatibility of code that references the constants.
   -- See https://docs.x.ai/developers/migration/may-15-retirement

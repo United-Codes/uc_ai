@@ -6,15 +6,22 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { CANVAS, cameraFor, transformFor, type Rect } from "./AgentFlow/camera";
+import {
+  CANVAS,
+  cameraFor,
+  transformFor,
+  workCamera,
+  workWidth,
+  type Rect,
+} from "./AgentFlow/camera";
 import { ControlIcon, type ControlKind } from "./AgentFlow/Icon";
 import NodeView from "./AgentFlow/Nodes";
 import Transfers from "./AgentFlow/Transfers";
 import Wires from "./AgentFlow/Wires";
 import {
   ALWAYS_LIT,
-  CAMERA_MS,
   CLOSING,
+  ENTRIES,
   FINAL_ANSWER,
   LAST,
   LEVEL0_COUNT,
@@ -30,15 +37,20 @@ import {
   REVEAL_STAGGER_MS,
   SCENES,
   SESSION_STATS,
+  SHOTS,
   WIRES,
   beatAt,
+  cameraAt,
+  captionAt,
   durationOf,
+  leavingAt,
   movementEnd,
   otherProvider,
   providerLabel,
   rectAt,
   rectsFor,
   renderRectAt,
+  type ResolvedShot,
   visibleAt,
   wireKey,
 } from "./AgentFlow/story";
@@ -66,9 +78,14 @@ export default function AgentFlow() {
    * so one pause freezes all of them and one resume continues all of them.
    * It starts at the end of scene 0, which is the idle picture.
    */
-  const [elapsed, setElapsed] = useState(() => durationOf(SCENES[0]));
+  const [elapsed, setElapsed] = useState(() => durationOf(0));
   const [announcement, setAnnouncement] = useState("");
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
+  /*
+   * True one frame after the first measure. Until then the camera does not
+   * ease, so the first picture is not a zoom from scale 1 to the overview.
+   */
+  const [measured, setMeasured] = useState(false);
   const [expanded, setExpanded] = useState(false);
   /**
    * Which provider the model card names. The first entry is what the server
@@ -88,10 +105,9 @@ export default function AgentFlow() {
   const expandRef = useRef<HTMLButtonElement>(null);
   const returnFocusTo = useRef<HTMLElement | null>(null);
   const lastFrame = useRef(0);
-  const elapsedRef = useRef(durationOf(SCENES[0]));
+  const elapsedRef = useRef(durationOf(0));
 
-  const scene = SCENES[index];
-  const duration = durationOf(scene);
+  const duration = durationOf(index);
   const settled = elapsed >= duration;
 
   /* ------------------------------------------------------------- measure */
@@ -110,13 +126,17 @@ export default function AgentFlow() {
     const measure = () =>
       setViewport({ w: element.clientWidth, h: element.clientHeight });
     measure();
+    const settle = requestAnimationFrame(() => setMeasured(true));
 
     if (typeof ResizeObserver === "undefined") {
-      return;
+      return () => cancelAnimationFrame(settle);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(settle);
+      observer.disconnect();
+    };
   }, []);
 
   /*
@@ -126,38 +146,66 @@ export default function AgentFlow() {
    * establishing shot. The stylesheet owns the ratio; nothing here measures it.
    */
   const aspect = viewport.h > 0 ? viewport.w / viewport.h : 16 / 9;
-  const narrow = viewport.w > 0 && viewport.w < 560;
 
   /* -------------------------------------------------------------- camera */
 
-  /* The closing scene pulls back out to the whole system once the answer lands. */
-  const secondTarget =
-    scene.frameThen !== undefined &&
-    scene.frameThenAt !== undefined &&
-    elapsed >= CAMERA_MS + scene.frameThenAt;
+  /*
+   * Milliseconds since the scene's entry ended, which is the clock every
+   * moment in the story is measured against. It is negative during the entry
+   * (outgoing detail folding, camera moving, card opening). A scene shown at
+   * its end state passes Infinity, so every "from when" question answers yes
+   * and the picture is the exact end of that scene.
+   */
+  const motion = settled ? Infinity : elapsed - ENTRIES[index].total;
 
-  const camera: Rect = useMemo(() => {
-    const wide = secondTarget ? scene.frameThen! : scene.frame;
-    const frame =
-      narrow && !secondTarget && scene.frameNarrow ? scene.frameNarrow : wide;
-    return cameraFor(
-      rectsFor(frame, index),
-      aspect,
-      narrow ? 40 : (scene.framePadding ?? 110),
-      viewport.w,
-    );
-  }, [scene, index, aspect, secondTarget, narrow, viewport.w]);
+  /*
+   * Every shot but the overview is shown at one zoom, so the camera pans and
+   * never zooms between scenes. A viewport too narrow to read that zoom
+   * follows one card at a time instead.
+   */
+  const workW = useMemo(
+    () =>
+      workWidth(
+        SHOTS.flat()
+          .filter((shot) => shot.frame.length > 0)
+          .map((shot) => rectsFor(shot.frame, shot.index)),
+        aspect,
+        viewport.w,
+      ),
+    [aspect, viewport.w],
+  );
+  const narrow = viewport.w > 0 && viewport.w / workW < 0.6;
+
+  const cameraOf = useCallback(
+    (shot: ResolvedShot): Rect =>
+      narrow
+        ? cameraFor(rectsFor(shot.narrow, shot.index), aspect, 40, viewport.w)
+        : workCamera(rectsFor(shot.frame, shot.index), aspect, workW),
+    [narrow, aspect, viewport.w, workW],
+  );
+
+  const shots = cameraAt(index, motion);
+  const camera = useMemo(() => cameraOf(shots.target), [cameraOf, shots.target]);
+  const rest = useMemo(() => cameraOf(shots.rest), [cameraOf, shots.rest]);
 
   const transform =
     viewport.w > 0 ? transformFor(camera, viewport.w) : undefined;
 
   /*
-   * The establishing shot and the closing pull-out show the whole canvas, which
-   * is about half size on a desktop and a fifth of it on a phone. The secondary
-   * labels are illegible there, so the canvas drops them and reads as a block
-   * diagram. The caption and the transcript keep the detail.
+   * The overview shows the whole canvas, which is about half size on a
+   * desktop and a fifth of it on a phone. The secondary labels are illegible
+   * there, so the canvas drops them and reads as a block diagram.
+   *
+   * This follows the shot the camera rests on, not the one it is heading for,
+   * so the cards fold after the camera has pulled out and unfold after it has
+   * come in. Switching on the target folded the answer away while the camera
+   * was still on it.
    */
-  const far = viewport.w > 0 && viewport.w / camera.w < 0.56;
+  const far =
+    viewport.w > 0
+      ? viewport.w / rest.w < 0.56
+      : /* Before the first measure, guess from the shot so nothing folds on load. */
+        shots.rest.frame.length === 0;
 
   /* ---------------------------------------------------------- one clock */
 
@@ -181,7 +229,7 @@ export default function AgentFlow() {
      * reconcile the tree at 60fps for no reason. Past the last movement the
      * loop keeps running the clock but stops re-rendering.
      */
-    const liveUntil = CAMERA_MS + movementEnd(scene);
+    const liveUntil = ENTRIES[index].total + movementEnd(index);
 
     const step = (now: number) => {
       const next = elapsedRef.current + (now - lastFrame.current);
@@ -212,7 +260,7 @@ export default function AgentFlow() {
 
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [playing, reduced, duration, index, scene]);
+  }, [playing, reduced, duration, index]);
 
   /* Playback never resumes on its own after it leaves the reader's view. */
   useEffect(() => {
@@ -259,7 +307,7 @@ export default function AgentFlow() {
   const goTo = useCallback((next: number) => {
     const target = Math.min(LAST, Math.max(0, next));
     // A scene reached by hand shows its end state; nothing has to travel.
-    elapsedRef.current = durationOf(SCENES[target]);
+    elapsedRef.current = durationOf(target);
     setElapsed(elapsedRef.current);
     setPlaying(false);
     setIndex(target);
@@ -348,19 +396,11 @@ export default function AgentFlow() {
 
   /* -------------------------------------------------------- derived state */
 
-  /*
-   * Milliseconds since the camera arrived, which is the clock every moment in
-   * the story is measured against. A scene shown at its end state passes
-   * Infinity, so every "from when" question answers yes and the picture is the
-   * exact end of that scene.
-   */
-  const motion = settled ? Infinity : Math.max(0, elapsed - CAMERA_MS);
-
-  /* The pull-out swaps the answer for the closing statement. */
-  const shownCaption =
-    secondTarget && scene.captionThen ? scene.captionThen : scene.caption;
-  const asQuote = scene.quote && !(secondTarget && scene.captionThen);
-  const captionText = asQuote ? `“${shownCaption}”` : shownCaption;
+  /* The caption follows the story's moments, not the scene boundary. */
+  const shownCaption = captionAt(index, motion);
+  const captionText = shownCaption.quote
+    ? `“${shownCaption.text}”`
+    : shownCaption.text;
 
   /* The model call running right now. Nothing travels; the wire runs hot. */
   const beat = useMemo(() => beatAt(index, motion), [index, motion]);
@@ -382,10 +422,11 @@ export default function AgentFlow() {
    * frames one card, so without this the scene would highlight nodes that are
    * off screen. The boundary is always lit: it is larger than most cameras.
    */
+  const litIds = shots.target.lit;
   const lit = useMemo(() => {
     const set = new Set<string>(ALWAYS_LIT);
 
-    for (const id of scene.lit) {
+    for (const id of litIds) {
       const node = NODE_BY_ID[id];
       if (!node || !visible.has(id)) {
         continue;
@@ -402,7 +443,7 @@ export default function AgentFlow() {
     }
 
     return set;
-  }, [scene, camera, index, visible]);
+  }, [litIds, camera, index, visible]);
 
   /* A wire exists where both of its ends are on the canvas, and lights with them. */
   const wires = useMemo(
@@ -427,11 +468,13 @@ export default function AgentFlow() {
     w: 340,
     h: 40,
   };
+  /* Judged where the camera will rest, so the label fades as the camera goes. */
   const boundaryLabelVisible =
     labelRect.x >= camera.x &&
     labelRect.y >= camera.y &&
     labelRect.x + labelRect.w <= camera.x + camera.w &&
     labelRect.y + labelRect.h <= camera.y + camera.h;
+  const leaving = leavingAt(index, motion);
 
   /*
    * The opening scene runs off `elapsed`, not `motion`. Every other scene has
@@ -439,7 +482,7 @@ export default function AgentFlow() {
    * already where it needs to be, so counting from the camera left the first
    * thing a visitor ever sees as 800ms of an empty dashed box.
    */
-  const opening = scene.id === "system" && elapsed < duration;
+  const opening = index === 0 && elapsed < duration;
 
   const revealCount = opening
     ? Math.floor(elapsed / REVEAL_STAGGER_MS) + 1
@@ -467,13 +510,17 @@ export default function AgentFlow() {
           <div className="af-frame">
             <div className="af-viewport" ref={viewportRef}>
               <div
-                className={`af-canvas${far ? " is-far" : ""}`}
+                className={`af-canvas${far ? " is-far" : ""}${
+                  measured ? "" : " is-unmeasured"
+                }`}
                 style={{ width: CANVAS.w, height: CANVAS.h, transform }}
                 aria-hidden="true"
               >
                 <Wires
                   wires={wires}
                   index={index}
+                  motion={motion}
+                  far={far}
                   lit={litWires}
                   hot={hotWire}
                   drawn={wiresDrawn}
@@ -502,11 +549,16 @@ export default function AgentFlow() {
                     labelVisible={
                       node.kind === "boundary" ? boundaryLabelVisible : undefined
                     }
+                    leaving={
+                      leaving &&
+                      node.detailOf !== undefined &&
+                      node.detailOf !== SCENES[index].detail
+                    }
                   />
                 ))}
 
                 <Transfers
-                  transfers={scene.transfers}
+                  transfers={SCENES[index].transfers}
                   index={index}
                   motion={motion}
                   settled={reduced || settled}
@@ -515,10 +567,13 @@ export default function AgentFlow() {
             </div>
 
             <p
-              className={`af-caption${asQuote ? " is-quote" : ""}`}
+              className={`af-caption${shownCaption.quote ? " is-quote" : ""}`}
               aria-live="off"
             >
-              {captionText}
+              {/* Keyed on the text, so a new caption fades in. */}
+              <span className="af-caption-text" key={shownCaption.text}>
+                {captionText}
+              </span>
             </p>
           </div>
 
@@ -570,7 +625,7 @@ export default function AgentFlow() {
               <span className="af-progress-count">
                 {index + 1} / {SCENES.length}
               </span>
-              <span className="af-progress-title"> · {scene.title}</span>
+              <span className="af-progress-title"> · {SCENES[index].title}</span>
             </p>
 
             <button

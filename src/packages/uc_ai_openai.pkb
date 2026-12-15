@@ -36,6 +36,80 @@ create or replace package body uc_ai_openai as
     return c_api_url || c_api_generate_embeddings_path;
   end get_generate_embeddings_url;
 
+  /*
+   * Reads the text of an assistant message into po_text. Most OpenAI-compatible
+   * providers send "content" as a string, which is passed on unchanged. Mistral
+   * reasoning models (mistral-large-4) send an array of chunks instead:
+   *   [{"type":"thinking","thinking":[{"type":"text","text":"..."}],"closed":true}
+   *   ,{"type":"text","text":"..."}]
+   * get_clob('content') returns NULL for an array, so the answer was lost. The
+   * text chunks are joined into po_text; the thinking text goes to
+   * po_reasoning. Other chunk types (references, images) carry no answer text
+   * and are skipped.
+   */
+  procedure read_message_content(
+    p_message      in json_object_t
+  , po_text        out nocopy clob
+  , po_reasoning   out nocopy clob
+  )
+  as
+    l_chunks   json_array_t;
+    l_chunk    json_object_t;
+    l_inner    json_array_t;
+    l_item     json_object_t;
+
+    -- get_clob on a JSON null returns the literal string 'null', so only a
+    -- string value counts as text
+    function string_member(
+      p_object in json_object_t
+    , p_key    in varchar2
+    ) return clob
+    as
+    begin
+      if p_object.has(p_key) and p_object.get(p_key).is_string then
+        return p_object.get_clob(p_key);
+      end if;
+      return null;
+    end string_member;
+  begin
+    po_text := null;
+    po_reasoning := null;
+    if not p_message.has('content') or p_message.get('content').is_null then
+      return;
+    end if;
+    if not p_message.get('content').is_array then
+      po_text := p_message.get_clob('content');
+      return;
+    end if;
+
+    l_chunks := p_message.get_array('content');
+    <<chunks_loop>>
+    for i in 0 .. l_chunks.get_size - 1 loop
+      if l_chunks.get(i).is_object then
+        l_chunk := treat(l_chunks.get(i) as json_object_t);
+        case l_chunk.get_string('type')
+          when 'text' then
+            po_text := po_text || string_member(l_chunk, 'text');
+          when 'thinking' then
+            if l_chunk.has('thinking') and l_chunk.get('thinking').is_array then
+              l_inner := l_chunk.get_array('thinking');
+              <<thinking_loop>>
+              for j in 0 .. l_inner.get_size - 1 loop
+                if l_inner.get(j).is_object then
+                  l_item := treat(l_inner.get(j) as json_object_t);
+                  po_reasoning := po_reasoning || string_member(l_item, 'text');
+                end if;
+              end loop thinking_loop;
+            else
+              po_reasoning := po_reasoning || string_member(l_chunk, 'thinking');
+            end if;
+          else
+            null;
+        end case;
+      end if;
+    end loop chunks_loop;
+  end read_message_content;
+
   procedure process_text_message(
     p_message         in json_object_t
   -- @dblinter ignore(g-7170): in out kept for a uniform signature across the state-accumulator helper family
@@ -48,8 +122,18 @@ create or replace package body uc_ai_openai as
     l_lm_text_content  json_object_t;
     l_assistant_message json_object_t;
     l_arr json_array_t;
+    l_reasoning clob;
   begin
-    l_content := p_message.get_clob('content');
+    read_message_content(p_message, l_content, l_reasoning);
+
+    -- Reasoning first, as the model produced it. create_reasoning_content and
+    -- create_text_content fire their events on creation, so building the text part
+    -- first would report the answer before the thinking that led to it.
+    l_arr := json_array_t();
+    if l_reasoning is not null then
+      l_arr.append(uc_ai_message_api.create_reasoning_content(p_text => l_reasoning));
+    end if;
+
     -- Must clone: the message object is already referenced by the raw conversation
     -- history sent to the provider, so stripping keys from it in place would
     -- mutate what gets sent on the next turn.
@@ -62,7 +146,6 @@ create or replace package body uc_ai_openai as
     , p_provider_options => l_provider_options
     );
 
-    l_arr := json_array_t();
     l_arr.append(l_lm_text_content);
     l_assistant_message := uc_ai_message_api.create_assistant_message(
       p_content => l_arr
@@ -448,6 +531,7 @@ create or replace package body uc_ai_openai as
             l_new_msg         json_object_t;
    
             l_preamble        clob;
+            l_preamble_reasoning clob;
             l_lm_content      json_array_t;
             l_lm_tool_results json_array_t;
           begin
@@ -465,11 +549,14 @@ create or replace package body uc_ai_openai as
             -- preamble is lost for good - and result.messages is what
             -- uc_ai_agent_exec_api reloads as agent history on the next run.
             -- Text part first, then the tool calls, in the order the model sent them.
-            if l_resp_message.has('content') and not l_resp_message.get('content').is_null then
-              l_preamble := l_resp_message.get_clob('content');
-              if length(l_preamble) > 0 then
-                l_lm_content.append(uc_ai_message_api.create_text_content(p_text => l_preamble));
-              end if;
+            -- A Mistral reasoning model sends its thinking as content chunks here
+            -- too (see read_message_content); it goes first, as in process_text_message.
+            read_message_content(l_resp_message, l_preamble, l_preamble_reasoning);
+            if l_preamble_reasoning is not null then
+              l_lm_content.append(uc_ai_message_api.create_reasoning_content(p_text => l_preamble_reasoning));
+            end if;
+            if length(l_preamble) > 0 then
+              l_lm_content.append(uc_ai_message_api.create_text_content(p_text => l_preamble));
             end if;
    
             -- Execute each tool call and add results as tool messages
@@ -666,7 +753,7 @@ create or replace package body uc_ai_openai as
     -- array only if it is non-empty.
     if l_settings.enable_tools
        or (l_settings.provider_tools is not null and l_settings.provider_tools.get_size > 0) then
-      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_openai, l_settings.provider_override, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools);
+      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_openai, l_settings.provider_override, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools, p_run_context => l_settings.ctx_run_context);
       if l_tools.get_size > 0 then
         l_input_obj.put('tools', l_tools);
       end if;
@@ -832,7 +919,7 @@ create or replace package body uc_ai_openai as
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t
+  ) return json_object_t
   as
     l_scope uc_ai_logger.scope := c_scope_prefix || 'generate_embeddings';
     l_settings       uc_ai_settings.t_settings;
@@ -845,6 +932,8 @@ create or replace package body uc_ai_openai as
     l_embedding_obj  json_object_t;
     l_input_obj      json_object_t := json_object_t();
     l_web_credential varchar2(255 char);
+    l_result_out    json_object_t := json_object_t();
+    l_usage_out     json_object_t := json_object_t();
   begin
     uc_ai_logger.log('Starting generate_embeddings with ' || p_input.get_size || ' input items', l_scope);
 
@@ -927,7 +1016,19 @@ create or replace package body uc_ai_openai as
 
     uc_ai_logger.log('Returning ' || l_embeddings.get_size || ' embeddings', l_scope);
 
-    return l_embeddings;
+    -- "usage": null or a missing usage object leaves the counts null
+    if l_resp_json.has('usage') and l_resp_json.get('usage').is_object then
+      l_temp_obj := l_resp_json.get_object('usage');
+    else
+      l_temp_obj := json_object_t();
+    end if;
+
+    l_usage_out.put('prompt_tokens', l_temp_obj.get_number('prompt_tokens'));
+    l_usage_out.put('total_tokens', l_temp_obj.get_number('total_tokens'));
+    l_result_out.put('embeddings', l_embeddings);
+    l_result_out.put('usage', l_usage_out);
+
+    return l_result_out;
   end generate_embeddings;
 
 end uc_ai_openai;

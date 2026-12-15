@@ -91,21 +91,15 @@ own schema and put the chat objects in the schema of the application.
    Run `install_uc_ai.sql` in the UC AI schema. You can leave the chat objects
    there. The plug-in does not use them.
 
-2. ### Create the chat objects in the application schema
+2. ### Give the application schema access to UC AI
 
-   In the schema that parses the application, run the chat block of
-   `src/tables/install.sql`. It starts at the heading `UC AI CHAT PLUG-IN` and
-   ends at the end of the file. Then run these package files in this order:
-   `uc_ai_chat_widgets`, `uc_ai_chat`, and `uc_ai_chat_hook`. Run each
-   specification (`.pks`) before its body (`.pkb`).
-
-3. ### Give the application schema access to UC AI
-
-   In the UC AI schema, grant access to the objects that the chat packages use:
+   The chat packages do not compile without this access. In the UC AI schema, grant
+   access to the objects that the chat packages use:
 
    ```sql
    grant execute on uc_ai_agents_api to app_schema;
    grant execute on uc_ai_error to app_schema;
+   grant select on uc_ai_agents to app_schema;
    grant select on uc_ai_agent_sessions to app_schema;
    grant select on uc_ai_agent_messages to app_schema;
    grant select on uc_ai_agent_executions to app_schema;
@@ -116,12 +110,21 @@ own schema and put the chat objects in the schema of the application.
    ```sql
    create synonym uc_ai_agents_api for uc_ai_schema.uc_ai_agents_api;
    create synonym uc_ai_error for uc_ai_schema.uc_ai_error;
+   create synonym uc_ai_agents for uc_ai_schema.uc_ai_agents;
    create synonym uc_ai_agent_sessions for uc_ai_schema.uc_ai_agent_sessions;
    create synonym uc_ai_agent_messages for uc_ai_schema.uc_ai_agent_messages;
    create synonym uc_ai_agent_executions for uc_ai_schema.uc_ai_agent_executions;
    ```
 
    Replace `uc_ai_schema` and `app_schema` with the names of your schemas.
+
+3. ### Create the chat objects in the application schema
+
+   In the schema that parses the application, run the chat block of
+   `src/tables/install.sql`. It starts at the heading `UC AI CHAT PLUG-IN` and
+   ends at the end of the file. Then run these package files in this order:
+   `uc_ai_chat_widgets`, `uc_ai_chat`, and `uc_ai_chat_hook`. Run each
+   specification (`.pks`) before its body (`.pkb`).
 
 4. ### Optional: show the tool progress
 
@@ -133,6 +136,10 @@ own schema and put the chat objects in the schema of the application.
    ```
 
    Without this grant, the plug-in does not show tool progress.
+
+   The plug-in also does not show tool progress when the UC AI schema has a hook
+   package `UC_AI_HOOK` of its own, for example the guardrails of UC AI Pro. The
+   progress hook would replace that package for the run, so the plug-in keeps it.
 
 5. ### Import the plug-in
 
@@ -192,6 +199,10 @@ the name of the tool that runs now.
 The send button becomes a Stop button while the agent runs. A stop before the
 job starts costs no tokens.
 
+A conversation runs one turn at a time. While a turn runs, the plug-in refuses
+a new send with `ORA-20006`. This is also true for a send from a second browser
+tab, and for a send after **Stop** until the job of the stopped turn ends.
+
 ## Region attributes
 
 The plug-in has 20 attributes. **Agent Code** is the only one that you must fill
@@ -217,6 +228,11 @@ apex_session.attach(
   p_session_id => :APP_SESSION
 );
 ```
+
+The plug-in puts the values of item references into the code before the job runs.
+Write an item reference as `:ITEM`: the code gets the value as a quoted string. A
+reference as `&ITEM.` puts the value into the code as raw text. Then a value that the
+user can change can change the code that the job runs.
 
 This step is necessary for every guardrail with the scope `user`, `each_user`,
 `app`, `apex_session`, `public`, or `authenticated`. Without it, only a `global`
@@ -247,6 +263,15 @@ UC AI binds the run context on the first turn of a conversation. A later turn ca
 add a key. A later turn cannot change a key. This rule protects the conversation:
 the messages, and any memory files, belong to the first binding.
 
+Each send submits the page items that **Agent Run Context** reads as `&ITEM.` and
+that **Session Init Code** reads as `:ITEM`. Thus a value that the user changed on
+the page counts for the next turn, also without a page submit. Items of the current
+page and of page 0 are submitted. An application item keeps its value in session
+state.
+
+If **Agent Run Context** is not a valid JSON object, the plug-in refuses each send
+with `ORA-20007`. A turn does not run without the binding.
+
 A page item can change while the chat is open. **Run Context Drift** decides what
 happens then:
 
@@ -266,11 +291,73 @@ that can read any table. Give the agent only the tools it needs.
 | Attribute | Type | Default | What it does |
 | --- | --- | --- | --- |
 | **Session Item** | Page Item | — | A page item that holds the session ID. The chat continues this conversation after a page submit. Leave it empty for a conversation that starts again on every page load. |
+| **Resume Latest Conversation** | Checkbox | `N` | Opens the latest conversation of the user for the current record when there is no conversation to open. Needs UC AI 26.6. |
 | **Suggested Prompts** | Textarea | — | Example questions, one for each line. They show as buttons above the message box, with the label "Try asking", while the conversation is empty. A click sends the question immediately. Each button shows the full question. |
 | **Auto Generate Title** | Checkbox | `N` | Names the conversation after the first answer, with the language model of the browser. |
 | **Collect Feedback** | Checkbox | `N` | Shows a row with the question "Was this helpful?" and two thumb buttons below the newest answer. |
 | **Widgets** | Checkboxes | none checked | The widget types that the agent can show in an answer: `stat_card`, `status`, `key_value`, `table`, and `chart`. Needs UC AI 26.5. |
 | **Custom Widgets** | Text | — | The names of widget types that you registered with `uc_ai_chat_widgets.register_type`. Separate several names with a comma, a colon, a semicolon, or a space. Needs UC AI 26.5. |
+| **Resource Policy** | Select List | `same_origin` | The addresses from which an answer can load images, video, and audio. Needs UC AI 26.6. |
+| **Resource Allow List** | Textarea | — | More origins for the value `allow_list` of **Resource Policy**. Enter one origin on each line. Needs UC AI 26.6. |
+
+When the region renders, it opens the conversation in **Session Item** only if
+three conditions are true:
+
+- The current user owns the conversation.
+- A region with the same **Agent Code** and **Agent Version** started the
+  conversation.
+- The conversation is bound to the same value for each key of the current
+  **Agent Run Context**. A conversation that did not bind a key does not match.
+  If **Run Context Drift** is `ignore`, the region does not compare the run
+  context.
+
+If a condition is false, the region opens an empty chat and clears the item.
+If **Agent Run Context** is not a valid JSON object, **Resume Latest Conversation** does
+not open a conversation. The region also opens an empty chat, except when **Run
+Context Drift** is `ignore`. A
+conversation of another user or of another record is not shown. Set the
+Session State Protection of the item to **Restricted - May not be set from
+browser**. Then a user cannot put a different session ID into the item.
+
+**Resume Latest Conversation** gives one conversation for each record. If the
+region has no conversation to open, it opens the latest conversation of the user
+with the agent. This conversation must be bound to the same value for each key of
+**Agent Run Context**. A conversation that did not bind a key does not match. The
+region looks at the 50 latest conversations of the user. **Run Context Drift**
+does not change this comparison. The region does not open the latest
+conversation for a visitor who did not sign in, because all these visitors have
+the same user name. **New chat**
+still starts a new conversation.
+
+An application that keeps the session ID in its own item can use the same
+checks. Call `uc_ai_chat.can_resume(p_session_id, p_user, p_run_context)` to
+find out if the user can continue a conversation. Call
+`uc_ai_chat.latest_session(p_user, p_agent_code, p_run_context)` to get the
+latest matching conversation. `p_run_context` is a JSON object. Both functions
+never raise an error.
+
+**Resource Policy** controls the addresses from which an answer can load images,
+video, and audio. The browser loads an image without a click. A document that a
+tool reads can contain text that makes the model write an image. The address of
+this image can belong to an attacker and contain data in the URL.
+
+| Value | The answer can load from |
+| --- | --- |
+| `data_only` | `data:` addresses only. |
+| `same_origin` | Also the origin of the APEX page. This is the default. |
+| `allow_list` | Also the origins in **Resource Allow List**, for example a CDN for static files. |
+| `any` | Any address. The plug-in removes scripts only. This was the behavior before UC AI 26.6. |
+
+Links stay in the answer, because a link needs a click. With each value except
+`any`, a Markdown image from an address that is not allowed shows as a link with
+its text and address.
+
+The plug-in checks the address that is in the answer. The sanitizer of the
+plug-in (DOMPurify) can also remove an address that the policy allows, for
+example a `data:` video poster. The plug-in does not check the target of a
+redirect. An allowed server can redirect the browser to a different
+origin. To control the redirect targets too, set the `img-src` and `media-src`
+directives of the Content Security Policy of the application.
 
 **Auto Generate Title** uses the on-device model of the browser (Chrome 148 or
 later). No text goes to a server and the run costs no tokens. The plug-in never
@@ -291,6 +378,32 @@ Types](/products/uc-ai/docs/guides/chat-widgets-custom-types/).
   description="Show a stat card, a status, a key value list, a table, or a chart in the answer of an agent."
   href="/products/uc-ai/docs/guides/chat-widgets/"
 />
+
+**Client tools** let the agent start a fixed action in the browser of the user:
+refresh a region, open a page, set a page item, or show a message. No region
+attribute turns them on. You enable them for an application and page with
+`uc_ai_chat_client.allow_tool`. The model never writes JavaScript. The plug-in runs
+the four built-in actions. For a custom tool, you register a handler in a Page
+Load dynamic action with `uc.aiChat.registerClientTool(name, handler)`, and you
+remove it with `uc.aiChat.unregisterClientTool(name)`. Needs UC AI 26.6. See
+[Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) and
+[Register a handler in the browser](/products/uc-ai/docs/guides/chat-client-tools/#register-a-handler-in-the-browser).
+
+**Tool approval** lets a tool wait for the approval of the user. No region attribute
+turns it on. You set an approval mode on the tool with `p_approval_mode`. When the
+model calls such a tool, UC AI does not run it. The chat shows a card with the
+code of the tool, its description, and the arguments as plain text. The card has
+the buttons **Approve** and **Deny**. A decision starts a new turn that runs the
+stored call. A text of arguments of more than 20000 characters is cut, and the card
+says so.
+The chat passes the user of the conversation and the approver `uc_ai_chat` to the
+run. Needs UC AI 26.6. See [Tool Approval](/products/uc-ai/docs/guides/tool-approval/).
+The states of the card are in [What the user sees](/products/uc-ai/docs/guides/tool-approval/#what-the-user-sees).
+The JSON that the browser reads and the two AJAX callbacks `AI_APPROVE` and
+`AI_DENY` are in [Contract for the plug-in](/products/uc-ai/docs/guides/tool-approval/#contract-for-the-plug-in).
+The plug-in shows only requests of its own approver, `uc_ai_chat`. Requests of a
+run that you start from PL/SQL with another approver are decided with
+[`uc_ai_tool_approval_api`](/products/uc-ai/docs/guides/tool-approval/#approve-and-continue-from-plsql).
 
 The title goes to `uc_ai_agent_sessions.title`. The rating goes to
 `uc_ai_agent_sessions.feedback_rating`, with `feedback_comment` and
@@ -347,7 +460,7 @@ The screenshots on this page use all three.
 
 | Attribute | Type | Default | What it does |
 | --- | --- | --- | --- |
-| **Debug Config** | PL/SQL Function Body | reasoning, tools, and metadata are on | A function that returns JSON. The JSON decides which parts the user sees. |
+| **Debug Config** | PL/SQL Function Body | reasoning, tools, and metadata are on in an APEX Builder session | A function that returns JSON. The JSON decides which parts the user sees. |
 
 The function returns up to five flags:
 
@@ -360,6 +473,12 @@ The function returns up to five flags:
 
 Every flag is `false` when the attribute is empty, when the function raises an
 error, or when the JSON is not valid.
+
+The default function of a new region returns the flags `show_reasoning`,
+`show_tools`, and `show_metadata` only when `apex_application.g_edit_cookie_session_id`
+is not null. This is true when a developer runs the app from APEX Builder. Other
+users see no debug details. Regions from an earlier plug-in version keep their
+function.
 
 The flags work on the server. When a flag is `false`, the plug-in removes those
 rows and fields from the response. The hidden content never reaches the browser,
@@ -396,14 +515,26 @@ enforcer. The notices give no figure, no percentage, and no name of a limit.
   the request against the region's own attribute and refuses a request that names
   a different agent. Without this check, a user of the application can make the
   region run any agent in the schema.
+- **A conversation belongs to the agent of its region.** A region opens only
+  the conversations that a region with the same **Agent Code** and **Agent
+  Version** started. The Ajax calls refuse another conversation with `ORA-20002`.
+  Thus a second region cannot show the tool calls of the conversation with its
+  own debug flags, or add turns of its own agent.
 - **One user owns one conversation.** After the first message, only the user who
-  sent it can read the conversation or add to it.
+  sent it can read the conversation or add to it. If a conversation has messages
+  of two users, neither user can open it. If **Session Item** holds the ID of a
+  conversation of another user, the region opens an empty chat.
 - **A widget is rebuilt on the server.** The server creates each widget specification with
   only allowed keys. The browser treats every value as plain text, so values
   cannot contain HTML, links, or images. The region decides which types the agent can use. See
   [Security and trust](/products/uc-ai/docs/guides/chat-widgets/#security-and-trust).
+- **The browser decides nothing about a request but yes or no.** `AI_APPROVE` and
+  `AI_DENY` take only the session id and the approval id. The server takes the user
+  from `APP_USER` and the arguments from the stored request. A user can decide only
+  a request of the own conversation.
 - **The answer is sanitized.** The plug-in shows the answer as Markdown. It
-  removes dangerous HTML before the browser gets it.
+  removes scripts before the browser gets the answer. It also removes images and
+  other resources from addresses that **Resource Policy** does not allow.
 - **Errors stay in the database.** A failure of the background job writes the
   full error to the APEX debug log. The user gets a general message, unless
   `show_errors` is on.
@@ -418,6 +549,9 @@ plug-in is 26.5. This table gives the UC AI version that introduced each feature
 | Chat region, tools, reasoning | 26.1 |
 | Auto Generate Title, Collect Feedback, Agent Run Context, Run Context Drift | 26.3 |
 | Widgets, Custom Widgets | 26.5 |
+| Resume Latest Conversation, Resource Policy, Resource Allow List | 26.6 |
+| Client tools | 26.6 |
+| Tool approval | 26.6 |
 
 <LinkCard
   title="The run context"

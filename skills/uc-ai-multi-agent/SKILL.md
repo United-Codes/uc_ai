@@ -24,7 +24,7 @@ UC AI lets you compose specialized AI agents into workflows, orchestrators, and 
 
 Deep dives sit next to this file: **workflows.md** (sequential/conditional/loop JSON), **orchestrator.md** (delegation config), **conversations.md** (round-robin and AI-driven dialogue).
 
-A **decision agent** (`c_type_decision`) has no prompt profile. It runs `uc_ai.decide` (experimental; OpenAI, TypeSafe and OpenRouter) with a `p_decision_config` JSON: `provider`, optional `model`, `state_template` (`{name}` placeholders from the input parameters), `questions`, optional `options`, and optional `model_config` for the credential (`{"g_apex_web_credential": "OPENAI"}`) and base URL. A decision agent does not read the session globals. `final_message` is a JSON object (`answers`, `warnings`, `model`, `provider_metadata`), so a workflow condition can read `{$.steps.route.answers.department.choice}`. A refused question has no `choice`: a path that does not resolve makes every condition false, also `!=`, so branch on `answers.<id>.type = 'refused'`. A decision agent cannot chat (no handoff target, no conversation participant, no `p_follow_up_message`). The cost budgets of UC AI Pro do not price it yet. Docs: https://www.united-codes.com/products/uc-ai/docs/guides/multi-agent-systems/decision-agents/
+A **decision agent** (`c_type_decision`) has no prompt profile. It runs `uc_ai.decide` (experimental; OpenAI, TypeSafe, OpenRouter and Google) with a `p_decision_config` JSON: `provider`, optional `model`, `state_template` (`{name}` placeholders from the input parameters), `questions`, optional `options`, and optional `model_config` for the credential (`{"g_apex_web_credential": "OPENAI"}`) and base URL. A decision agent does not read the session globals. `final_message` is a JSON object (`answers`, `warnings`, `model`, `provider_metadata`), so a workflow condition can read `{$.steps.route.answers.department.choice}`. A refused question has no `choice`: a path that does not resolve makes every condition false, also `!=`, so branch on `answers.<id>.type = 'refused'`. A decision agent cannot chat (no handoff target, no conversation participant, no `p_follow_up_message`). The cost budgets of UC AI Pro do not price it yet. Docs: https://www.united-codes.com/products/uc-ai/docs/guides/multi-agent-systems/decision-agents/
 
 An agent that must remember across conversations gets a memory store — see the `uc-ai-agent-memory` skill.
 
@@ -113,7 +113,14 @@ function execute_agent(
   p_response_schema   in json_object_t default null,
   p_files             in uc_ai_message_api.t_files default null,
   p_extra_tool_tag    in varchar2 default null,
-  p_run_context       in json_object_t default null
+  p_run_context       in json_object_t default null,
+  p_prompt_addendum   in clob default null,
+  p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+  p_model_override    in uc_ai_prompt_profiles.model%type default null,
+  p_config_override   in json_object_t default null,
+  p_acting_user       in varchar2 default null,
+  p_approver          in varchar2 default null,
+  p_approval_ttl_minutes in pls_integer default null
 ) return json_object_t;
 ```
 
@@ -143,7 +150,9 @@ end;
 - The result is a `json_object_t` in the `generate_text` shape: `final_message` (clob), `messages`, `usage`, `finish_reason` — plus pattern-specific keys (workflows add `_workflow_iterations`, orchestrators expose `tool_calls_count`, handoffs add `handoff_count` and `conversation_history`).
 - `p_files` sends documents and images along with the text (profile and orchestrator agents). The files attach to the first user message, or to the follow-up message. See the `uc-ai-file-analysis` skill.
 - `p_run_context` binds name/value pairs to the run — see [Run context](#run-context).
-- `p_response_schema` validates the response against a JSON schema (profile agents only).
+- `p_response_schema` validates the response against a JSON schema (profile agents only). The schema is added to the model configuration of the profile; credential, reasoning settings and tool tags stay.
+- `p_provider_override`, `p_model_override`, `p_config_override` (UC AI 26.6+) change the model setup of this run only; the prompt profile stays unchanged. `p_config_override` is deep-merged over `model_config_json`: nested objects merge key by key, an array or a scalar replaces the profile value. Profile and orchestrator agents only — any other agent type raises `ORA-20503`. Nested runs do not inherit the overrides. See [Overriding the provider, model, and configuration](https://www.united-codes.com/products/uc-ai/docs/guides/multi-agent-systems/#overriding-the-provider-model-and-configuration).
+- `p_acting_user`, `p_approver`, `p_approval_ttl_minutes` (UC AI 26.6+) control tool approval — see the `uc-ai-tools` skill.
 
 ### Follow-up messages (multi-turn)
 

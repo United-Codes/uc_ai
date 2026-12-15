@@ -83,6 +83,10 @@ as
    *                            placeholders the input parameters do not supply.
    * @param p_prompt_addendum   Optional text appended to the rendered system prompt of the first
    *                            turn (ignored on a follow-up turn, which reuses the stored system message)
+   * @param p_provider_override Optional provider for this run; replaces the provider of the prompt profile
+   * @param p_model_override    Optional model for this run; replaces the model of the prompt profile
+   * @param p_config_override   Optional JSON object deep-merged over the model_config_json of the
+   *                            prompt profile (before the engine adds its tool tag and response schema)
    * @return JSON result from prompt profile execution
    */
   function execute_profile_agent(
@@ -95,7 +99,10 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 
@@ -122,8 +129,8 @@ as
    * @param p_agent        Agent rowtype record
    * @param p_input_params Input parameters; fill the {name} placeholders of state_template
    * @param p_exec_id      Execution ID for tracking
-   * @param p_files        Optional images, sent with the state (OpenAI and TypeSafe;
-   *                       OpenRouter raises -20508)
+   * @param p_files        Optional files, sent with the state (images for OpenAI and
+   *                       TypeSafe; images and PDF for Google; OpenRouter raises -20508)
    * @param p_run_context  Run context of this run (JSON object as a CLOB). Fills the
    *                       placeholders the input parameters do not supply.
    * @return JSON result of the decision
@@ -167,6 +174,10 @@ as
    *                            placeholders the input parameters do not supply.
    * @param p_prompt_addendum   Optional text appended to the rendered system prompt of the first
    *                            turn (ignored on a follow-up turn, which reuses the stored system message)
+   * @param p_provider_override Optional provider for this run; replaces the provider of the orchestrator profile
+   * @param p_model_override    Optional model for this run; replaces the model of the orchestrator profile
+   * @param p_config_override   Optional JSON object deep-merged over the model_config_json of the
+   *                            orchestrator profile (before the engine adds its tool tag and response schema)
    * @return JSON result from orchestration
    */
   function execute_orchestrator_agent(
@@ -177,7 +188,10 @@ as
     p_follow_up_message in clob default null,
     p_files             in uc_ai_message_api.t_files default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t;
 
 
@@ -306,7 +320,39 @@ as
   );
 
 
-  procedure create_apex_session_if_needed;
+  /*
+   * Creates a synthetic APEX session when the call runs outside APEX
+   * (apex_application.g_instance is null, for example in a scheduler job).
+   * Does nothing if an APEX session already exists, so a caller that creates
+   * its own session before calling keeps full control.
+   *
+   * Creating a session runs the initialization code of the chosen
+   * application. That can reset application contexts the caller set before.
+   *
+   * Choice of the application (always the lowest application ID):
+   * - p_app_id given: exactly that application.
+   * - A workspace is set in the DB session (apex_util.set_security_group_id):
+   *   an application of that workspace.
+   * - Otherwise: an application of any visible workspace except INTERNAL.
+   *
+   * @param p_app_id Optional application ID to create the session in
+   * @throws c_err_apex_session if no matching application is visible
+   */
+  procedure create_apex_session_if_needed(
+    p_app_id in number default null
+  );
+
+  /*
+   * Returns the application ID that create_apex_session_if_needed uses.
+   * Public so that the choice can be tested without creating a session.
+   *
+   * @param p_app_id Optional application ID, must be visible
+   * @return Application ID
+   * @throws c_err_apex_session if no matching application is visible
+   */
+  function choose_apex_session_app(
+    p_app_id in number default null
+  ) return number;
 
 end uc_ai_agent_exec_api;
 /

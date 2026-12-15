@@ -12,8 +12,8 @@ as
   * https://www.united-codes.com
   */
 
-  c_version     constant varchar2(16 char) := '26.5';
-  c_version_num constant number := 20260500;
+  c_version     constant varchar2(16 char) := '26.6';
+  c_version_num constant number := 20260600;
 
   subtype provider_type is varchar2(64 char);
   c_provider_openai     constant provider_type := 'openai';
@@ -26,6 +26,8 @@ as
   c_provider_mistral    constant provider_type := 'mistral';
   -- not a chat provider: TypeSafe jev only answers uc_ai.decide (no generate_text)
   c_provider_typesafe   constant provider_type := 'typesafe';
+  -- not a chat provider: Tesseract (through an Apache Tika server) only answers uc_ai.ocr
+  c_provider_tesseract  constant provider_type := 'tesseract';
 
   -- not a real provider, but usable for any provider that supports Responses API
   c_provider_responses_api constant provider_type := 'responses_api';
@@ -95,6 +97,20 @@ as
   -- global settings for APEX Web Credentials
   g_apex_web_credential varchar2(255 char);
 
+  -- Usage log: one metadata-only row in uc_ai_usage_log per provider call
+  -- (generate_text, embed, ocr, decide). Never holds a prompt, a result, a file
+  -- or an error message. See uc_ai_usage_api.
+  --   null / autonomous  the row is written in an autonomous transaction and
+  --                      committed, so it survives a rollback of the caller
+  --                      (default: null means autonomous)
+  --   transaction        plain insert in the caller's transaction, no commit
+  --   off                no row
+  -- reset_globals sets it back to null (= autonomous).
+  c_usage_log_off         constant varchar2(20 char) := 'off';
+  c_usage_log_autonomous  constant varchar2(20 char) := 'autonomous';
+  c_usage_log_transaction constant varchar2(20 char) := 'transaction';
+  g_usage_log varchar2(20 char);
+
   -- event callback constants
   subtype event_type is varchar2(32 char);
   c_event_assistant_text      constant event_type := 'assistant_text';
@@ -143,6 +159,19 @@ as
     -- would copy a pointer and the save/restore around a nested run could not
     -- protect the caller's bag.
   , run_context clob
+    -- Principal on whose behalf the run acts: the user a tool call is
+    -- attributed to and the user who may approve it. A top-level run takes the
+    -- caller's p_acting_user, else created_by. A nested run inherits it from
+    -- the run it started from.
+  , acting_user varchar2(255 char)
+    -- Who can answer an approval request for this run (for example
+    -- 'uc_ai_chat'). Null when nobody can. Set by a top-level run only and
+    -- never inherited: a nested run cannot ask anybody.
+  , approver    varchar2(30 char)
+    -- Minutes a new approval request of this run waits for a decision. Null: the
+    -- default of uc_ai_tool_approval. Set by a top-level run only and never
+    -- inherited: a nested run cannot ask anybody.
+  , approval_ttl_minutes pls_integer
   );
 
   e_max_calls_exceeded exception;
@@ -235,13 +264,72 @@ as
    *
    * Keys absent from p_config fall back to the framework defaults (the values
    * uc_ai.reset_globals restores), not to the current global values.
+   *
+   * p_run_context (last parameter, optional; only on this config overload): name/
+   * value pairs for attribution in the usage log (run_context column of
+   * uc_ai_usage_log), for example a document id. Outside an agent run it is stored
+   * as given. Inside an agent run the row holds these keys plus the keys of the
+   * run's context; the run's keys win on a conflict. The reserved key
+   * c_run_context_key is never stored. Never sent to a provider.
+   * The overloads without p_config have no p_run_context (so that a positional
+   * call with a p_config stays unambiguous). To attach a run context to
+   * embeddings, call this overload. p_config can be an empty json_object_t(): it
+   * behaves like the framework defaults (the same as uc_ai.reset_globals), but
+   * this variant does not read the package globals.
    */
   function generate_embeddings (
     p_input in json_array_t
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_array_t;
+
+  /*
+   * Embeddings with token usage. Same parameters as generate_embeddings; returns
+   * a JSON object:
+   *   {"embeddings": [[...], [...]],
+   *    "usage": {"prompt_tokens": n, "total_tokens": n},
+   *    "provider": "...", "model": "..."}
+   * embeddings has one vector per input text, in input order. usage uses the
+   * key names of the usage object of generate_text. An embedding has no output
+   * tokens, so completion_tokens is absent (not 0). A count the provider does not
+   * report is JSON null: UC AI never computes or guesses a count.
+   *   OpenAI, OpenRouter, Mistral: usage.prompt_tokens, usage.total_tokens
+   *   OCI: usage.promptTokens, usage.totalTokens
+   *   Ollama: prompt_eval_count (for both keys)
+   *   Google: usageMetadata.promptTokenCount and totalTokenCount, when sent
+   * generate_embeddings returns only the embeddings array of this result.
+   */
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  ) return json_object_t;
+
+  /*
+   * Config-driven variant of embed (same mechanism as the config-driven variant
+   * of generate_embeddings: the package globals are not read or changed).
+   *
+   * p_run_context (last parameter, optional; only on this config overload): name/
+   * value pairs for attribution in the usage log (run_context column of
+   * uc_ai_usage_log), for example a document id. Outside an agent run it is stored
+   * as given. Inside an agent run the row holds these keys plus the keys of the
+   * run's context; the run's keys win on a conflict. The reserved key
+   * c_run_context_key is never stored. Never sent to a provider.
+   * The overloads without p_config have no p_run_context (so that a positional
+   * call with a p_config stays unambiguous). To attach a run context to
+   * embeddings, call this overload. p_config can be an empty json_object_t(): it
+   * behaves like the framework defaults (the same as uc_ai.reset_globals), but
+   * this variant does not read the package globals.
+   */
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  , p_config in json_object_t
+  , p_run_context in json_object_t default null
+  ) return json_object_t;
 
   /*
    * OCR: extract text from a PDF or an image.
@@ -251,7 +339,9 @@ as
    * usage (only what the provider reports), model, warnings and raw (the provider
    * response). See uc_ai_ocr for the full shape.
    *
-   * p_provider is required. p_model null uses the provider default (Mistral:
+   * p_provider is required: c_provider_mistral, c_provider_oci,
+   * c_provider_ollama or c_provider_tesseract (an Apache Tika server at
+   * g_base_url). p_model null uses the provider default (Mistral:
    * uc_ai_mistral.c_model_mistral_ocr). p_options holds provider options, passed
    * on as they are. Neutral keys: pages, tables. The key extra_body (an object)
    * is merged into the request body; the keys model and document always win.
@@ -261,6 +351,13 @@ as
    *
    * Settings such as g_apex_web_credential come from the package globals, like in
    * generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr (
     p_document   in blob
@@ -268,22 +365,38 @@ as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*
    * OCR of a document behind a public URL or a data: URL (Mistral only). A
    * data: URL is limited by the varchar2 size; use the blob overload for a
    * larger file.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr (
     p_url        in varchar2
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*
    * Same as ocr, returns only the text (result.markdown).
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function ocr_text (
     p_document   in blob
@@ -291,6 +404,79 @@ as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return clob;
+
+  /*
+   * Transcription: turn speech in an audio file into text.
+   *
+   * Returns a provider-neutral JSON object: text, segments (text, start, end in
+   * seconds, speaker), words (only when the provider returns word timings),
+   * language (ISO-639-1 or null), duration_seconds, usage (only what the provider
+   * reports: audio_seconds, input_tokens, output_tokens, total_tokens), model,
+   * warnings and raw (the provider response). See uc_ai_transcription for the full
+   * shape.
+   *
+   * p_provider is required: c_provider_openai, c_provider_mistral, c_provider_xai
+   * or c_provider_google. OpenAI also serves OpenAI-compatible Whisper servers
+   * (whisper.cpp server, speaches) through g_base_url. p_model null uses the
+   * provider default (OpenAI: uc_ai_openai.c_model_gpt_4o_transcribe, Mistral:
+   * uc_ai_mistral.c_model_voxtral_mini_transcribe_3_0, xAI:
+   * uc_ai_xai.c_model_grok_voice_transcribe_2_0, Google:
+   * uc_ai_google.c_model_gemini_3_5_transcribe).
+   *
+   * p_media_type: audio/mpeg, audio/wav, audio/mp4, audio/ogg, audio/flac or
+   * audio/webm (aliases such as audio/mp3 and audio/x-wav are normalised). Null or
+   * application/octet-stream: the type is detected from the first bytes. A type
+   * the provider does not support raises -20508 before any request is sent.
+   *
+   * p_options holds neutral options: language (ISO-639-1), prompt (context text),
+   * keywords (array of terms), timestamps (array of 'word' and / or 'segment'),
+   * diarize (boolean) and extra_body (an object that is added to the request: form
+   * fields for OpenAI, Mistral and xAI, JSON keys for Google; the keys model and
+   * file, for Google model and input, always win). An option the provider or model
+   * does not support adds a text to warnings. A value with the wrong shape raises
+   * -20503, as does an empty audio file or a file over the limit of the provider
+   * (OpenAI: 25 MB).
+   *
+   * A provider error (for example an unknown model) raises -20302.
+   *
+   * Settings such as g_apex_web_credential come from the package globals, like in
+   * generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
+   */
+  function transcribe (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return json_object_t;
+
+  /*
+   * Same as transcribe, returns only the text (result.text).
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
+   */
+  function transcribe_text (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return clob;
 
   /*
@@ -302,7 +488,8 @@ as
    * keyed by question id; each question has a type (boolean, choice or score),
    * instructions and criteria (see uc_ai_decisions for the full shape). p_files
    * holds uc_ai_message_api.create_file_content objects; only images (png, jpeg,
-   * webp) are supported, by OpenAI (png, jpeg, webp) and TypeSafe jev (png, jpeg). OpenRouter takes text only.
+   * webp) are supported, by OpenAI (png, jpeg, webp) and TypeSafe jev (png, jpeg). Google also takes
+   * heic, heif, gif, bmp, tiff and PDF. OpenRouter takes text only.
    *
    * Returns a provider-neutral JSON object: answers (keyed by question id, with
    * probabilities), usage, model, provider_metadata (confidence), warnings and raw
@@ -311,10 +498,10 @@ as
    * raise; check the answer type before you read choice, score or probability.
    *
    * p_provider is required; the supported providers are c_provider_openai,
-   * c_provider_typesafe and c_provider_openrouter. p_model null uses the provider
+   * c_provider_typesafe, c_provider_openrouter and c_provider_google. p_model null uses the provider
    * default (OpenAI: uc_ai_openai.c_model_gpt_6_luna, TypeSafe:
    * uc_ai_typesafe.c_model_jev_latest, OpenRouter:
-   * uc_ai_openrouter.c_decision_model_jev).
+   * uc_ai_openrouter.c_decision_model_jev, Google: uc_ai_google.c_model_gemini_decision_1).
    * p_options: safety_identifier (OpenAI only) and extra_body (an object merged
    * into the request; the keys model, input/state and questions always win). Other
    * keys are ignored with a warning.
@@ -326,6 +513,13 @@ as
    *
    * Settings such as g_apex_web_credential and g_base_url come from the package
    * globals, like in generate_text.
+   *
+   * p_run_context (last parameter, optional): name/value pairs for attribution in
+   * the usage log (run_context column of uc_ai_usage_log), for example a document
+   * id. Outside an agent run it is stored as given. Inside an agent run the row
+   * holds these keys plus the keys of the run's context; the run's keys win on a
+   * conflict. The reserved key c_run_context_key is never stored. Never sent to a
+   * provider.
    */
   function decide (
     p_state     in clob
@@ -334,6 +528,7 @@ as
   , p_model     in model_type default null
   , p_files     in json_array_t default null
   , p_options   in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t;
 
   /*

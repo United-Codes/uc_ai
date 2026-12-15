@@ -190,3 +190,4 @@ There is one exception. A veto from the `before_tool_call` hook is **not** retur
 - **MLE enforces no time limit for one program.** Only the Database Resource Manager bounds an infinite JavaScript loop that calls no tool. The per-run call budget bounds the tool calls.
 - The program can call only the enabled and tag-filtered tools of the **current run**. UC AI rejects every other tool, also when the model guesses its code.
 - Sub-agents that are registered as tools ([orchestrator / handoff](/products/uc-ai/docs/guides/multi-agent-systems/handoff/)) are `direct`-only. Delegation to another agent costs LLM calls. It therefore stays a deliberate decision of the calling model, and a program cannot loop over it.
+- A tool with an [approval mode](/products/uc-ai/docs/guides/tool-approval/) is `direct`-only. Registration changes `both` to `direct` and rejects `code`. A program cannot call the tool, because the user must approve each call.

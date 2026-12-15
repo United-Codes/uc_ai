@@ -815,6 +815,8 @@ create or replace package body test_uc_ai_run_context as
   begin
     uc_ai.clear_exec_context;
     l_settings := uc_ai_settings.build_from_globals(p_run_context => '{"document_id": "7"}');
+    -- a run that calls a tool has tools enabled; execute_agent_tool refuses a tool otherwise
+    l_settings.enable_tools := true;
 
     -- the route every provider takes for a normal tool call
     l_result := uc_ai_tools_api.execute_agent_tool(
@@ -1520,6 +1522,8 @@ create or replace package body test_uc_ai_run_context as
     uc_ai.g_enable_tools := true;
     uc_ai.g_tool_tags    := apex_t_varchar2(gc_code_tag);
     l_settings := uc_ai_settings.build_from_globals(p_run_context => '{"document_id": "7"}');
+    l_settings.enable_tools := true;
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
 
     l_args.put('code', 'const result = await callTool("' || gc_code_tool || '", { query: "x" });');
     l_result := uc_ai_tools_api.execute_agent_tool(
@@ -1548,6 +1552,8 @@ create or replace package body test_uc_ai_run_context as
     uc_ai.g_enable_tools := true;
     uc_ai.g_tool_tags    := apex_t_varchar2(gc_code_tag);
     l_settings := uc_ai_settings.build_from_globals(p_run_context => '{"document_id": "7"}');
+    l_settings.enable_tools := true;
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
 
     -- the program writes its own _ctx into the arguments
     l_args.put('code', 'const result = await callTool("' || gc_code_tool
@@ -1570,6 +1576,8 @@ create or replace package body test_uc_ai_run_context as
   begin
     uc_ai.clear_exec_context;
     l_settings := uc_ai_settings.build_from_globals(p_run_context => '{"document_id": "7"}');
+    l_settings.enable_tools := true;
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
     ut.expect(uc_ai.run_context_value(l_settings.ctx_run_context, 'document_id')).to_equal('7');
   end settings_carry_standalone_context;
 
@@ -1586,6 +1594,8 @@ create or replace package body test_uc_ai_run_context as
 
     -- a nested generate_text must not be able to widen or re-target the run
     l_settings := uc_ai_settings.build_from_globals(p_run_context => '{"document_id": "8"}');
+    l_settings.enable_tools := true;
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
     ut.expect(uc_ai.run_context_value(l_settings.ctx_run_context, 'document_id')).to_equal('7');
   end agent_context_wins_over_caller;
 

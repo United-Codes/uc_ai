@@ -681,7 +681,10 @@ create or replace package body uc_ai_agent_exec_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t
   as
     l_scope           uc_ai_logger.scope := gc_scope_prefix || 'execute_profile_agent';
@@ -696,12 +699,13 @@ create or replace package body uc_ai_agent_exec_api as
   begin
     uc_ai_logger.log('Executing profile agent: ' || p_agent.code, l_scope);
 
-    -- Merge an engine-supplied extra tool tag (handoff transfer tools) into the
-    -- profile's OWN model config. This must go through p_config_override:
-    -- apply_model_config resets all session globals on every profile execution,
-    -- and an override REPLACES model_config_json - so the profile's own tags
-    -- are carried over explicitly and the extra tag is appended.
-    if p_extra_tool_tag is not null then
+    -- Any override REPLACES the profile's model_config_json (apply_model_config
+    -- resets all session globals on every profile execution), so an override is
+    -- always built on a copy of the profile's OWN config. Order: profile config,
+    -- then the caller's p_config_override (deep merge), then the engine-supplied
+    -- extra tool tag (handoff transfer tools) and the response schema. Nothing
+    -- the profile configures is lost.
+    if p_extra_tool_tag is not null or p_response_schema is not null or p_config_override is not null then
       declare
         l_profile uc_ai_prompt_profiles%rowtype;
         l_tags    json_array_t;
@@ -710,17 +714,26 @@ create or replace package body uc_ai_agent_exec_api as
           p_code    => p_agent.prompt_profile_code,
           p_version => p_agent.prompt_profile_version
         );
-        l_config := json_object_t.parse(coalesce(l_profile.model_config_json, '{}'));
+        l_config := uc_ai_prompt_profiles_api.merge_json_objects(
+          json_object_t.parse(coalesce(l_profile.model_config_json, '{}')),
+          p_config_override
+        );
 
-        if l_config.has('g_tool_tags') then
-          l_tags := l_config.get_array('g_tool_tags');
-        else
-          l_tags := json_array_t();
+        if p_extra_tool_tag is not null then
+          if l_config.has('g_tool_tags') then
+            l_tags := l_config.get_array('g_tool_tags');
+          else
+            l_tags := json_array_t();
+          end if;
+          l_tags.append(p_extra_tool_tag);
+
+          l_config.put('g_tool_tags', l_tags);
+          l_config.put('g_enable_tools', true);
         end if;
-        l_tags.append(p_extra_tool_tag);
 
-        l_config.put('g_tool_tags', l_tags);
-        l_config.put('g_enable_tools', true);
+        if p_response_schema is not null then
+          l_config.put('response_schema', p_response_schema);
+        end if;
       end;
     end if;
 
@@ -747,17 +760,12 @@ create or replace package body uc_ai_agent_exec_api as
       l_messages.append(uc_ai_message_api.create_user_message(p_follow_up_message, p_files));
 
       -- Prepare profile context (applies model config, returns provider/model/schema)
-      if p_response_schema is not null then
-        if l_config is null then
-          l_config := json_object_t();
-        end if;
-        l_config.put('response_schema', p_response_schema);
-      end if;
-
       uc_ai_prompt_profiles_api.prepare_profile_context(
         p_code             => p_agent.prompt_profile_code,
         p_version          => p_agent.prompt_profile_version,
         p_config_override  => l_config,
+        p_provider_override => p_provider_override,
+        p_model_override   => p_model_override,
         po_provider        => l_provider,
         po_model           => l_model,
         po_response_schema => l_response_schema
@@ -787,17 +795,12 @@ create or replace package body uc_ai_agent_exec_api as
     end if;
 
     -- Original first-call path
-    if p_response_schema is not null then
-      if l_config is null then
-        l_config := json_object_t();
-      end if;
-      l_config.put('response_schema', p_response_schema);
-    end if;
-
     l_result := uc_ai_prompt_profiles_api.execute_profile(
       p_code            => p_agent.prompt_profile_code,
       p_version         => p_agent.prompt_profile_version,
       p_parameters      => effective_prompt_params(p_input_params, p_run_context),
+      p_provider_override => p_provider_override,
+      p_model_override  => p_model_override,
       p_config_override => l_config,
       p_files           => p_files,
       p_prompt_addendum => p_prompt_addendum
@@ -853,6 +856,7 @@ create or replace package body uc_ai_agent_exec_api as
     l_settings       uc_ai_settings.t_settings;
     l_files          json_array_t;
     l_decision       json_object_t;
+    l_decision_started timestamp with time zone;
     l_decision_usage json_object_t;
     l_final          json_object_t := json_object_t();
     l_usage          json_object_t := json_object_t();
@@ -918,14 +922,37 @@ create or replace package body uc_ai_agent_exec_api as
     -- The HTTP timeout of a decision call is g_transfer_timeout of the settings
     -- (300 seconds if not set). timeout_seconds of the agent row is not passed
     -- on: put g_transfer_timeout into model_config.
-    l_decision := uc_ai_decisions.decide(
-      p_state     => l_state
-    , p_questions => l_questions
+    l_decision_started := systimestamp;
+    begin
+      l_decision := uc_ai_decisions.decide(
+        p_state     => l_state
+      , p_questions => l_questions
+      , p_provider  => l_provider
+      , p_model     => l_model
+      , p_files     => l_files
+      , p_options   => l_options
+      , p_settings  => l_settings
+      );
+    exception
+      when others then
+        -- the usage row of an error call (uc_ai.decide does the same for a direct call)
+        uc_ai_usage_api.log_call(
+          p_settings   => l_settings
+        , p_call_type  => 'decide'
+        , p_provider   => l_provider
+        , p_model      => l_model
+        , p_started    => l_decision_started
+        , p_error_code => sqlcode
+        );
+        raise;
+    end;
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'decide'
     , p_provider  => l_provider
     , p_model     => l_model
-    , p_files     => l_files
-    , p_options   => l_options
-    , p_settings  => l_settings
+    , p_started   => l_decision_started
+    , p_result    => l_decision
     );
 
     -- final_message is an object (like a profile agent with a response schema),
@@ -1199,7 +1226,10 @@ end;!';
     p_follow_up_message in clob default null,
     p_files             in uc_ai_message_api.t_files default null,
     p_run_context       in clob default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null
   ) return json_object_t
   as
     l_scope            uc_ai_logger.scope := gc_scope_prefix || 'execute_orchestrator_agent';
@@ -1255,7 +1285,12 @@ end;!';
 
       uc_ai_logger.log('Overwriting existing model config JSON', l_scope, l_prompt_profile.model_config_json);
 
-      l_profile_config := json_object_t.parse(coalesce(l_prompt_profile.model_config_json, '{}'));
+      -- profile config, then the caller's override (deep merge), then the engine
+      -- additions below (they must win: the delegate tools have to stay offered)
+      l_profile_config := uc_ai_prompt_profiles_api.merge_json_objects(
+        json_object_t.parse(coalesce(l_prompt_profile.model_config_json, '{}')),
+        p_config_override
+      );
       l_profile_config.put('g_enable_tools', true);
       l_tool_arr.append(l_tool_tag);
       l_profile_config.put('g_tool_tags', l_tool_arr);
@@ -1290,6 +1325,8 @@ end;!';
         uc_ai_prompt_profiles_api.prepare_profile_context(
           p_code             => l_profile_code,
           p_config_override  => l_profile_config,
+          p_provider_override => p_provider_override,
+          p_model_override   => p_model_override,
           po_provider        => l_provider,
           po_model           => l_model,
           po_response_schema => l_response_schema
@@ -1308,6 +1345,8 @@ end;!';
         l_result := uc_ai_prompt_profiles_api.execute_profile(
           p_code              => l_profile_code,
           p_parameters        => effective_prompt_params(p_input_params, p_run_context),
+          p_provider_override => p_provider_override,
+          p_model_override    => p_model_override,
           p_config_override   => l_profile_config,
           p_files             => p_files,
           p_prompt_addendum   => p_prompt_addendum
@@ -2097,26 +2136,64 @@ end;!';
   end execute_conversation_agent;
 
 
-  procedure create_apex_session_if_needed
+  function choose_apex_session_app(
+    p_app_id in number default null
+  ) return number
+  as
+    c_scope constant uc_ai_logger.scope := gc_scope_prefix || 'choose_apex_session_app';
+    l_ws_id number;
+    l_app_id number;
+  begin
+    l_ws_id := to_number(sys_context('APEX$SESSION', 'WORKSPACE_ID') default null on conversion error);
+
+    if p_app_id is not null then
+      select min(application_id)
+        into l_app_id
+        from apex_applications
+       where application_id = p_app_id
+         and workspace_display_name != 'INTERNAL';
+    else
+      -- lowest application id of the caller's workspace if one is set, else of any workspace
+      select min(application_id)
+        into l_app_id
+        from apex_applications
+       where workspace_display_name != 'INTERNAL' -- if the user had admin read role, don't return the internal workspace apps
+         and (l_ws_id is null or workspace_id = l_ws_id);
+
+      if l_app_id is null and l_ws_id is not null then
+        select min(application_id)
+          into l_app_id
+          from apex_applications
+         where workspace_display_name != 'INTERNAL';
+      end if;
+    end if;
+
+    if l_app_id is null then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_apex_session
+      , p_scope      => c_scope
+      );
+    end if;
+
+    return l_app_id;
+  end choose_apex_session_app;
+
+
+  procedure create_apex_session_if_needed(
+    p_app_id in number default null
+  )
   as
     l_app_id number;
     l_ws_name apex_applications.workspace_display_name%type;
     l_sec_id number;
   begin
     if apex_application.g_instance is null then
-      begin
-        select workspace_display_name, application_id
-          into l_ws_name, l_app_id
-          from apex_applications
-         where workspace_display_name != 'INTERNAL' -- if the user had admin read role, don't return the internal workspace apps
-         fetch first 1 row only;
-      exception
-        when no_data_found then
-          uc_ai_error.raise_error(
-            p_error_code => uc_ai_error.c_err_apex_session
-          , p_scope      => gc_scope_prefix || 'create_apex_session_if_needed'
-          );
-      end;
+      l_app_id := choose_apex_session_app(p_app_id => p_app_id);
+
+      select workspace_display_name
+        into l_ws_name
+        from apex_applications
+       where application_id = l_app_id;
 
       l_sec_id := apex_util.find_security_group_id(p_workspace => l_ws_name);
       apex_util.set_security_group_id (p_security_group_id => l_sec_id);

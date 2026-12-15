@@ -19,12 +19,11 @@ export interface Rect {
 /**
  * Logical size of the canvas, in canvas units.
  *
- * Slightly wider than 16:9, so the establishing shot shows a thin empty band
- * above and below rather than cropping the sides. The width is what the two
- * data tables need to hold a full reason code beside its rule without
- * truncating either.
+ * Wider than 16:9, so the establishing shot shows an empty band above and
+ * below rather than cropping the sides. The width is what the two data tables
+ * need to hold a full reason code beside its rule without truncating either.
  */
-export const CANVAS: Rect = { x: 0, y: 0, w: 1660, h: 900 };
+export const CANVAS: Rect = { x: 0, y: 0, w: 1660, h: 800 };
 
 /** The smallest rectangle that contains all of `rects`. */
 export function boundsOf(rects: Rect[]): Rect {
@@ -153,6 +152,53 @@ export function cameraFor(
   }
 
   return clampToCanvas(rect);
+}
+
+/**
+ * The width of the working camera: the one zoom every shot except the overview
+ * is shown at.
+ *
+ * It is the widest of the shots once each is padded and fitted to the viewport,
+ * so every shot fits and no shot zooms. Before this, each scene fitted its own
+ * nodes and the zoom changed on every scene, which made the text pulse and the
+ * reader find their place again each time.
+ *
+ * @param frames         the node rects of every non-overview shot
+ * @param aspect         the viewport aspect ratio, as width / height
+ * @param viewportWidth  holds the scale at or below MAX_SCALE
+ */
+export function workWidth(
+  frames: Rect[][],
+  aspect: number,
+  viewportWidth: number,
+  pad = 24,
+): number {
+  let width = viewportWidth > 0 ? viewportWidth / MAX_SCALE : 0;
+  for (const rects of frames) {
+    if (rects.length > 0) {
+      width = Math.max(width, fitAspect(padRect(boundsOf(rects), pad), aspect).w);
+    }
+  }
+  return width;
+}
+
+/**
+ * The camera rectangle for a shot at the working zoom: `width` wide, centred
+ * on the nodes, and kept inside the canvas. An empty list frames the whole
+ * canvas.
+ */
+export function workCamera(rects: Rect[], aspect: number, width: number): Rect {
+  if (rects.length === 0) {
+    return fitAspect(CANVAS, aspect);
+  }
+  const box = boundsOf(rects);
+  const height = width / aspect;
+  return clampToCanvas({
+    x: box.x + box.w / 2 - width / 2,
+    y: box.y + box.h / 2 - height / 2,
+    w: width,
+    h: height,
+  });
 }
 
 /** The canvas transform that puts `camera` in a viewport of `viewportWidth`. */

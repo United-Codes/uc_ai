@@ -162,6 +162,8 @@ only, `run_context` pins an offline OCI model so `generate_text` raises before i
 opens a connection, and `memory` drives `uc_ai_memory.execute_command` directly —
 its one `execute_agent` call is the test that expects the run to fail at start.
 `agent_prompt_addendum` answers every request from `uc_ai_test_http_mock`.
+`test_uc_ai_chat_follow_up` (the chat plug-in job `uc_ai_chat.execute_agent_job`) does the same.
+`test_uc_ai_chat_session_scope` writes chat rows directly and runs no agent.
 Keep that property when you add a test to them.
 `test_uc_ai_a2a` (the A2A server) is in the set too: it calls `uc_ai_a2a.process_request`
 on workflow agents with `plsql` steps only, and catches push notifications with `uc_ai_test_http_mock`.

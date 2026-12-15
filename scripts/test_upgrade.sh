@@ -13,7 +13,7 @@
 # run, and must report the objects of a damaged schema when it runs on its own.
 #
 # Usage: scripts/test_upgrade.sh [tag ...]     (make test-upgrade TAGS="v26.3")
-# Default tags: v25.7 v26.1 v26.2 v26.3 v26.4
+# Default tags: v25.7 v26.1 v26.2 v26.3 v26.4 v26.5
 
 set -euo pipefail
 
@@ -26,7 +26,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 if [ $# -gt 0 ]; then
     TAGS=("$@")
 else
-    TAGS=(v25.7 v26.1 v26.2 v26.3 v26.4)
+    TAGS=(v25.7 v26.1 v26.2 v26.3 v26.4 v26.5)
 fi
 
 cd "$ROOT_DIR"

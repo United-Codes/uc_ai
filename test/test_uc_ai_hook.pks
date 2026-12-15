@@ -36,6 +36,9 @@ create or replace package test_uc_ai_hook as
   --%test(an error raised by after_execution is swallowed, not propagated)
   procedure after_error_is_swallowed;
 
+  --%test(a hook registered with the name of its own schema fires, also in a schema named like a package)
+  procedure qualified_own_schema_fires;
+
   --%test(clearing the hook override stops dispatch)
   procedure cleared_hook_not_called;
 

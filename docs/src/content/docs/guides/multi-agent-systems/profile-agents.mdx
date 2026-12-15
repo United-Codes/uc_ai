@@ -251,7 +251,9 @@ Each follow-up call creates its own execution row in `uc_ai_agent_executions`. T
 
 ### History management
 
-A long conversation sends much history to the LLM. To control the token usage, set `p_max_history_messages` at the creation of the agent. The agent then uses a sliding window:
+A long conversation sends much history to the LLM. UC AI can limit the history that it sends. This limit changes only the messages that go to the model. The stored conversation stays complete.
+
+To limit the history with the least effort, set `p_max_history_messages` at the creation of the agent. The agent then uses a sliding window:
 
 ```sql
 DECLARE
@@ -269,7 +271,175 @@ END;
 /
 ```
 
-When the history passes the limit of `p_max_history_messages`, UC AI keeps the system message, which is the first message, and the most recent N messages.
+When the history passes the limit of `p_max_history_messages`, UC AI keeps the leading system messages and the most recent N messages. The system messages do not count toward the limit.
+
+For more control, add a `history_management` object to the `orchestration_config` of the agent. `p_max_history_messages` is the same as `{"strategy": "sliding_window", "max_messages": N}`. If an agent has `history_management`, UC AI ignores `p_max_history_messages`.
+
+```sql
+DECLARE
+  l_agent_id NUMBER;
+BEGIN
+  l_agent_id := uc_ai_agents_api.create_agent(
+    p_code                  => 'report_chat_agent',
+    p_description           => 'A conversational assistant with report tools',
+    p_agent_type            => uc_ai_agents_api.c_type_profile,
+    p_prompt_profile_code   => 'CHAT_PROFILE',
+    p_orchestration_config  => '{
+      "history_management": {
+        "strategy": "sliding_window",
+        "max_messages": 30,
+        "tool_result_max_chars": 2000
+      }
+    }',
+    p_status                => uc_ai_agents_api.c_status_active
+  );
+END;
+/
+```
+
+| Key                          | Type   | Description                                                                                                         |
+| ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------- |
+| `strategy`                   | String | `full` keeps every message. `sliding_window` keeps the newest messages. `summarize` replaces older messages with a summary |
+| `max_messages`               | Number | `sliding_window`: the number of messages to keep (default 20)                                                       |
+| `summarize_after`            | Number | `summarize`: the number of recent messages that stay unchanged (default 10)                                         |
+| `summarizer_agent_code`      | String | `summarize`: the agent that writes the summary. The agent must exist when you create the agent that names it       |
+| `tool_result_max_chars`      | Number | Optional, for every strategy: the maximum length of an old tool result. The value must be more than 0              |
+| `keep_recent_tool_exchanges` | Number | Optional: the number of newest tool exchanges that keep their full results (default 2)                              |
+
+The limits `max_messages` and `summarize_after` count the messages after the leading system messages. If `summarize` has no `summarizer_agent_code`, UC AI writes a warning to the log and uses a sliding window.
+
+<Aside type="note">
+  Orchestrator, handoff, and conversation agents read the same `history_management` key in their `orchestration_config`. In a handoff or conversation agent, the history is the trail of agent answers. That trail has no tool results, so `tool_result_max_chars` has no effect there.
+</Aside>
+
+#### Tool exchanges at the window boundary
+
+A tool exchange is an assistant message that calls one or more tools, and the tool result messages that answer these calls. A provider rejects a request that holds a tool result without its tool call. A window therefore never starts with a tool result.
+
+If the limit cuts a tool exchange, UC AI leaves the rest of this exchange out of the window. This includes the results of parallel tool calls. The window then holds fewer messages than the limit.
+
+If the newest messages are only tool results, UC AI keeps the assistant message that made the calls. The window then holds more messages than the limit.
+
+#### Summarize older messages
+
+With the `summarize` strategy, UC AI calls the summarizer agent when the history has more messages than `summarize_after`. The new history has this order:
+
+1. The original system messages.
+2. One summary message. It is a system message, its text starts with `Previous conversation summary: `, and it has the key `ucAiSummary` with the value `true`.
+3. The recent messages.
+
+The cut follows the rule for tool exchanges.
+
+UC AI calls the summarizer agent with these input parameters:
+
+| Parameter              | Type   | Description                                                                                                                         |
+| ---------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `conversation_history` | Array  | The messages after the leading system messages, as JSON message objects. The summary is not part of this array                      |
+| `summarize_count`      | Number | The number of messages that leave the history. These are the first `summarize_count` messages of `conversation_history`            |
+| `previous_summary`     | String | The text of the earlier summary, without the prefix. UC AI passes this parameter only if an earlier summary exists                 |
+
+The summarizer agent returns the updated summary as its `final_message`. This text must include the content of `previous_summary` and the messages that leave the history. An earlier summary does not stay as a separate message, so the history always holds one summary. If the summarizer agent returns no text, UC AI keeps the earlier summary.
+
+`previous_summary` does not exist at the first compaction. A prompt profile that uses the placeholder `{previous_summary}` then raises `ORA-20506`, because the placeholder has no parameter. A workflow step cannot pass the `conversation_history` array through an `input_mapping`: the mapped value is empty. For this reason, use a workflow agent as the summarizer. Its PL/SQL step reads the input parameters, and writes one prompt text. A profile agent step then receives this text in one parameter.
+
+The next example creates three objects in this order:
+
+1. A prompt profile with the user prompt template `{prompt}`. Its system prompt tells the model to return only the updated summary.
+2. A profile agent `summary_writer_agent` that uses this profile.
+3. A workflow agent `history_summarizer`. Its PL/SQL step uses `none` when `previous_summary` does not exist.
+
+```sql
+DECLARE
+  l_id           NUMBER;
+  l_workflow_def CLOB;
+BEGIN
+  l_id := uc_ai_prompt_profiles_api.create_prompt_profile(
+    p_code                   => 'SUMMARY_WRITER',
+    p_description            => 'Writes or updates a conversation summary',
+    p_system_prompt_template => 'You keep the summary of a long conversation. Merge the earlier summary and the messages to summarize into one updated summary. Return only the summary text.',
+    p_user_prompt_template   => '{prompt}',
+    p_provider               => uc_ai.c_provider_openai,
+    p_model                  => uc_ai_openai.c_model_gpt_5_6_luna,
+    p_status                 => uc_ai_prompt_profiles_api.c_status_active
+  );
+
+  l_id := uc_ai_agents_api.create_agent(
+    p_code                => 'summary_writer_agent',
+    p_description         => 'Writes the summary text',
+    p_agent_type          => uc_ai_agents_api.c_type_profile,
+    p_prompt_profile_code => 'SUMMARY_WRITER',
+    p_status              => uc_ai_agents_api.c_status_active
+  );
+
+  l_workflow_def := q'[{
+    "workflow_type": "sequential",
+    "steps": [
+      {
+        "step_type": "plsql",
+        "plsql_function_call": "declare s json_object_t := json_object_t(:parameters); i json_object_t := s.get_object('input'); o json_object_t := json_object_t(); p clob; begin p := 'Earlier summary: ' || case when i.has('previous_summary') then i.get_string('previous_summary') else 'none' end || chr(10) || 'Summarize the first ' || i.get_number('summarize_count') || ' of these messages: ' || i.get_array('conversation_history').to_clob; o.put('text', p); return o.to_clob; end;",
+        "output_key": "prompt"
+      },
+      {
+        "agent_code": "summary_writer_agent",
+        "input_mapping": { "prompt": "{$.steps.prompt.text}" },
+        "output_key": "summary"
+      }
+    ]
+  }]';
+
+  l_id := uc_ai_agents_api.create_agent(
+    p_code                => 'history_summarizer',
+    p_description         => 'Writes the updated summary of a conversation',
+    p_agent_type          => uc_ai_agents_api.c_type_workflow,
+    p_workflow_definition => l_workflow_def,
+    p_status              => uc_ai_agents_api.c_status_active
+  );
+  COMMIT;
+END;
+/
+```
+
+Then name this agent in the `history_management` of the conversation agent:
+
+```json
+{
+  "history_management": {
+    "strategy": "summarize",
+    "summarize_after": 10,
+    "summarizer_agent_code": "history_summarizer"
+  }
+}
+```
+
+UC AI runs the summarizer agent with the session ID of the conversation.
+
+<Aside type="caution">
+  The Google provider sends only the last system message of the history as its system instruction. With the `summarize` strategy, the summary message is the last system message. For a Google model, the summary can therefore replace the original system prompt. The `full` and `sliding_window` strategies do not add a system message.
+</Aside>
+
+#### Shorten old tool results
+
+A tool can return a large result. A SQL tool or a report tool can return thousands of rows. UC AI sends this result again with every later request, so it uses tokens in every turn of the conversation.
+
+Set `tool_result_max_chars` to shorten old tool results. This key works with every strategy. It is off by default. The following configuration shortens results and keeps every message:
+
+```json
+{
+  "history_management": {
+    "strategy": "full",
+    "tool_result_max_chars": 2000,
+    "keep_recent_tool_exchanges": 2
+  }
+}
+```
+
+The newest `keep_recent_tool_exchanges` tool exchanges keep their full results. In every older tool exchange, UC AI cuts each result that is longer than `tool_result_max_chars`. The cut result is the first `tool_result_max_chars` characters, followed by a marker. For example, a result of 6,900 characters and a limit of 2000 becomes the first 2,000 characters and this marker:
+
+```text
+...[truncated, 4900 characters omitted]
+```
+
+The number in the marker is the count of omitted characters. UC AI changes only the history that it sends to the model. The stored history and the message log do not change. UC AI shortens the results before it applies the strategy, so a summarizer agent also receives the shortened results.
 
 <Aside type="note">
   `p_follow_up_message` needs `p_session_id`, because UC AI must know which conversation to continue. If the session and the agent have no completed run, UC AI raises an error.
@@ -279,6 +449,10 @@ When the history passes the limit of `p_max_history_messages`, UC AI keeps the s
 
 A workflow or a conversation is not always necessary. Use a profile agent alone when:
 
-- You have a **single AI task**, and you want execution tracking for the token usage, the timing, and the success or failure
+- You have a **single AI task**, and you want a record of each run: the inputs, the result, the messages, the timing, and the status.
 - You want to **adopt the agent framework step by step**. Start with a wrapper around an existing prompt profile, and compose the agents later
 - You need a **consistent API** in your application. `execute_agent` works the same for every agent type, so a later change from a profile agent to a workflow needs no change in the calling code
+
+<Aside type="note">
+  To record only the token counts of a call, an agent is not necessary. The [usage log](/products/uc-ai/docs/guides/usage-log/) records every `generate_text` call.
+</Aside>

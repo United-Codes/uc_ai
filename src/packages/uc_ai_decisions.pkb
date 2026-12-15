@@ -1,4 +1,5 @@
 create or replace package body uc_ai_decisions as
+  -- @dblinter ignore(g-7210): the dispatcher and the provider adapters share one set of private helpers and checks; a split would need a new public package, which is a spec change
 
   c_scope_prefix constant varchar2(31 char) := lower($$plsql_unit) || '.';
 
@@ -9,6 +10,8 @@ create or replace package body uc_ai_decisions as
   c_typesafe_base_url constant varchar2(100 char) := 'https://api.typesafe.ai/v1';
   -- OpenRouter Decisions is an alpha endpoint: <base>/alpha/decisions
   c_openrouter_base_url constant varchar2(100 char) := 'https://openrouter.ai/api';
+  -- Gemini Decisions API (v1beta): <base>/decisions
+  c_google_base_url constant varchar2(100 char) := 'https://generativelanguage.googleapis.com/v1beta';
 
   -- neutral question types
   c_type_boolean constant varchar2(10 char) := 'boolean';
@@ -43,7 +46,7 @@ create or replace package body uc_ai_decisions as
   ) return boolean
   as
   begin
-    return p_provider in (uc_ai.c_provider_openai, uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter);
+    return p_provider in (uc_ai.c_provider_openai, uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter, uc_ai.c_provider_google);
   end is_supported;
 
 
@@ -54,16 +57,19 @@ create or replace package body uc_ai_decisions as
     l_limits t_limits;
   begin
     l_limits.max_choices := 255;
-    l_limits.max_levels  := 10;
+    l_limits.max_levels  := case p_provider when uc_ai.c_provider_google then 255 else 10 end;
 
     -- TypeSafe jev: up to 255 choices, up to 10 levels, png and jpeg images (preview).
     -- Size limits (16 MiB per image, 256 to 1568 px per side) are checked by jev.
     -- OpenRouter documents no limits and no image input; it uses the TypeSafe limits
     -- and takes text only (null media types).
     -- OpenAI Decisions: 2 to 255 choices, 2 to 10 levels, images as data URLs.
+    -- Gemini Decisions: 2 to 255 choices, 2 to 255 levels (2 to 10 recommended), images and PDF.
+    -- Gemini also takes audio and video; they are not offered here yet.
     l_limits.media_types := case p_provider
                               when uc_ai.c_provider_typesafe then 'image/png,image/jpeg'
                               when uc_ai.c_provider_openrouter then null
+                              when uc_ai.c_provider_google then 'image/png,image/jpeg,image/webp,image/heic,image/heif,image/gif,image/bmp,image/tiff,application/pdf'
                               else 'image/png,image/jpeg,image/webp'
                             end;
 
@@ -82,6 +88,7 @@ create or replace package body uc_ai_decisions as
     return case p_provider
              when uc_ai.c_provider_typesafe then 'extra_body'
              when uc_ai.c_provider_openrouter then 'extra_body'
+             when uc_ai.c_provider_google then 'extra_body'
              else 'safety_identifier,extra_body'
            end;
   end known_options;
@@ -95,6 +102,7 @@ create or replace package body uc_ai_decisions as
     return case p_provider
              when uc_ai.c_provider_typesafe then uc_ai_typesafe.c_model_jev_latest
              when uc_ai.c_provider_openrouter then uc_ai_openrouter.c_decision_model_jev
+             when uc_ai.c_provider_google then uc_ai_google.c_model_gemini_decision_1
              else uc_ai_openai.c_model_gpt_6_luna
            end;
   end default_model;
@@ -1185,6 +1193,13 @@ create or replace package body uc_ai_decisions as
       copy_number(l_usage_in, 'input_tokens', l_usage);
       copy_number(l_usage_in, 'output_tokens', l_usage);
       copy_number(l_usage_in, 'total_tokens', l_usage);
+      -- Gemini names the counts total_input_tokens and total_output_tokens
+      if not l_usage.has('input_tokens') and l_usage_in.has('total_input_tokens') and l_usage_in.get('total_input_tokens').is_number then
+        l_usage.put('input_tokens', l_usage_in.get_number('total_input_tokens'));
+      end if;
+      if not l_usage.has('output_tokens') and l_usage_in.has('total_output_tokens') and l_usage_in.get('total_output_tokens').is_number then
+        l_usage.put('output_tokens', l_usage_in.get_number('total_output_tokens'));
+      end if;
       l_metadata.put('usage', l_usage_in);
     end if;
 
@@ -1376,9 +1391,10 @@ create or replace package body uc_ai_decisions as
   end decide_openai;
 
 
-  -- ---- TypeSafe jev and OpenRouter adapter -----------------------------------
-  -- Both take the same request (model, state, questions with noul, choice and score)
-  -- and give the same answers, so one set of functions serves both.
+  -- ---- TypeSafe jev, OpenRouter and Gemini adapter ---------------------------
+  -- TypeSafe and OpenRouter take the same request (model, state, questions with noul,
+  -- choice and score) and give the same answers. Gemini gives the same answers for a
+  -- request of its own shape (gemini_body), so one set of functions maps the response.
 
   /*
    * One boolean criterion text for noul.criteria, or null when there is none.
@@ -1577,6 +1593,196 @@ create or replace package body uc_ai_decisions as
     l_body.put('questions', typesafe_questions(p_questions));
     return l_body;
   end typesafe_body;
+
+
+  -- ---- Gemini request ----------------------------------------------------------
+  -- The answers have the TypeSafe shape (typesafe_to_neutral reads them), the request does not:
+  -- the noul criteria are named true_description and false_description, a level and an option
+  -- need a text or an empty string, and the files are content blocks in input.
+
+  /*
+   * The criteria object of a choice question: option -> description. Gemini takes
+   * an empty string for an option without a description, and rejects null. An
+   * empty string put with put() would become a JSON null, so it comes from parsed JSON.
+   */
+  function gemini_choice_criteria (
+    p_criteria in json_object_t
+  ) return json_object_t
+  as
+    l_keys   json_key_list := p_criteria.get_keys;
+    l_result json_object_t := json_object_t();
+    l_empty  json_element_t;
+    l_text   clob;
+  begin
+    l_empty := json_array_t.parse('[""]').get(0);
+
+    <<choice_loop>>
+    for j in 1 .. l_keys.count loop
+      l_text := text_of(p_criteria, l_keys(j));
+      if is_blank(l_text) then
+        l_result.put(l_keys(j), l_empty);
+      else
+        l_result.put(l_keys(j), l_text);
+      end if;
+    end loop choice_loop;
+
+    return l_result;
+  end gemini_choice_criteria;
+
+
+  /*
+   * The criteria array of a score question. Gemini needs a non-empty text for each
+   * level, so a level without a description is sent as "Level <index>".
+   */
+  function gemini_score_criteria (
+    p_criteria in json_array_t
+  ) return json_array_t
+  as
+    l_result json_array_t := json_array_t();
+    l_text   clob;
+  begin
+    <<level_loop>>
+    for j in 0 .. p_criteria.get_size - 1 loop
+      l_text := null;
+      if p_criteria.get(j).is_string then
+        l_text := p_criteria.get_clob(j);
+      end if;
+
+      if is_blank(l_text) then
+        l_result.append('Level ' || j);
+      else
+        l_result.append(l_text);
+      end if;
+    end loop level_loop;
+
+    return l_result;
+  end gemini_score_criteria;
+
+
+  /*
+   * The questions object of the Gemini request, keyed by question id in the order of
+   * the neutral questions. boolean is a noul; its criteria are sent as
+   * {true_description, false_description} with the keys that have a text, and left
+   * out when there is none.
+   */
+  function gemini_questions (
+    p_questions in json_object_t
+  ) return json_object_t
+  as
+    l_ids      json_key_list := p_questions.get_keys;
+    l_result   json_object_t := json_object_t();
+    l_question json_object_t;
+    l_out      json_object_t;
+    l_noul     json_object_t;
+    l_text     clob;
+  begin
+    <<question_loop>>
+    for i in 1 .. l_ids.count loop
+      l_question := p_questions.get_object(l_ids(i));
+      l_out      := json_object_t();
+
+      case short_text_of(l_question, 'type')
+        when c_type_boolean then
+          l_out.put('type', 'noul');
+          l_out.put('instructions', l_question.get_clob('instructions'));
+          if l_question.has('criteria') and l_question.get('criteria').is_object then
+            l_noul := json_object_t();
+            l_text := text_of(l_question.get_object('criteria'), 'true');
+            if not is_blank(l_text) then
+              l_noul.put('true_description', l_text);
+            end if;
+            l_text := text_of(l_question.get_object('criteria'), 'false');
+            if not is_blank(l_text) then
+              l_noul.put('false_description', l_text);
+            end if;
+            if l_noul.get_size > 0 then
+              l_out.put('criteria', l_noul);
+            end if;
+          end if;
+        when c_type_choice then
+          l_out.put('type', 'choice');
+          l_out.put('instructions', l_question.get_clob('instructions'));
+          l_out.put('criteria', gemini_choice_criteria(l_question.get_object('criteria')));
+        else
+          l_out.put('type', 'score');
+          l_out.put('instructions', l_question.get_clob('instructions'));
+          l_out.put('criteria', gemini_score_criteria(l_question.get_array('criteria')));
+      end case;
+
+      l_result.put(l_ids(i), l_out);
+    end loop question_loop;
+
+    return l_result;
+  end gemini_questions;
+
+
+  /*
+   * The request body. Order: extra_body, then the reserved keys model, input and
+   * questions, so extra_body cannot replace them. Without files input is the state
+   * as a string. With files it is an array of content blocks: the state as a text
+   * block, then one block per file (image, or document for a PDF) with the base64
+   * in data.
+   */
+  function gemini_body (
+    p_state     in clob
+  , p_questions in json_object_t
+  , p_model     in varchar2
+  , p_files     in json_array_t
+  , p_options   in json_object_t
+  ) return json_object_t
+  as
+    l_body       json_object_t := json_object_t();
+    l_extra      json_object_t;
+    l_extra_keys json_key_list;
+    l_blocks     json_array_t;
+    l_block      json_object_t;
+    l_file       json_object_t;
+    l_media_type varchar2(200 char);
+  begin
+    if p_options is not null
+       and p_options.has('extra_body') and p_options.get('extra_body').is_object
+    then
+      l_extra      := p_options.get_object('extra_body');
+      l_extra_keys := l_extra.get_keys;
+      <<extra_loop>>
+      for i in 1 .. l_extra_keys.count loop
+        l_body.put(l_extra_keys(i), l_extra.get(l_extra_keys(i)));
+      end loop extra_loop;
+    end if;
+
+    l_body.put('model', p_model);
+
+    if p_files is not null and p_files.get_size > 0 then
+      l_blocks := json_array_t();
+
+      if not is_blank(p_state) then
+        l_block := json_object_t();
+        l_block.put('type', 'text');
+        l_block.put('text', p_state);
+        l_blocks.append(l_block);
+      end if;
+
+      <<file_loop>>
+      for i in 0 .. p_files.get_size - 1 loop
+        l_file       := treat(p_files.get(i) as json_object_t);
+        l_media_type := normalize_media_type(short_text_of(l_file, 'mediaType'));
+
+        l_block := json_object_t();
+        l_block.put('type', case when l_media_type = 'application/pdf' then 'document' else 'image' end);
+        -- the base64 must be in one line
+        l_block.put('data', replace(replace(l_file.get_clob('data'), chr(10)), chr(13)));
+        l_block.put('mime_type', l_media_type);
+        l_blocks.append(l_block);
+      end loop file_loop;
+
+      l_body.put('input', l_blocks);
+    else
+      l_body.put('input', p_state);
+    end if;
+
+    l_body.put('questions', gemini_questions(p_questions));
+    return l_body;
+  end gemini_body;
 
 
   /*
@@ -1799,7 +2005,17 @@ create or replace package body uc_ai_decisions as
     l_resp_json      json_object_t;
     l_question_keys  json_key_list := p_questions.get_keys;
   begin
-    if p_provider = uc_ai.c_provider_openrouter then
+    case p_provider
+    when uc_ai.c_provider_google then
+      l_label          := 'Google';
+      -- uc_ai.g_base_url of Google is the models URL of chat (.../v1beta/models)
+      l_url            := case
+                            when p_settings.base_url is not null
+                            then regexp_replace(rtrim(p_settings.base_url, '/'), '/models$')
+                            else c_google_base_url
+                          end || '/decisions';
+      l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.go_apex_web_credential);
+    when uc_ai.c_provider_openrouter then
       l_label          := 'OpenRouter';
       l_url            := rtrim(coalesce(p_settings.base_url, c_openrouter_base_url), '/') || '/alpha/decisions';
       l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.or_apex_web_credential);
@@ -1807,22 +2023,31 @@ create or replace package body uc_ai_decisions as
       l_label          := 'TypeSafe';
       l_url            := rtrim(coalesce(p_settings.base_url, c_typesafe_base_url), '/') || '/systemone';
       l_web_credential := coalesce(p_settings.apex_web_credential, p_settings.ts_apex_web_credential);
-    end if;
+    end case;
 
     l_model := coalesce(p_model, default_model(p_provider));
-    l_body  := typesafe_body(p_state, p_questions, l_model, p_files, p_options).to_clob;
+    if p_provider = uc_ai.c_provider_google then
+      l_body := gemini_body(p_state, p_questions, l_model, p_files, p_options).to_clob;
+    else
+      l_body := typesafe_body(p_state, p_questions, l_model, p_files, p_options).to_clob;
+    end if;
 
     apex_web_service.clear_request_headers;
     apex_web_service.g_request_headers(1).name  := 'Content-Type';
     apex_web_service.g_request_headers(1).value := 'application/json';
 
     if l_web_credential is null then
-      apex_web_service.g_request_headers(2).name  := 'Authorization';
-      apex_web_service.g_request_headers(2).value := 'Bearer ' || uc_ai_get_key(p_provider);
+      if p_provider = uc_ai.c_provider_google then
+        apex_web_service.g_request_headers(2).name  := 'x-goog-api-key';
+        apex_web_service.g_request_headers(2).value := uc_ai_get_key(p_provider);
+      else
+        apex_web_service.g_request_headers(2).name  := 'Authorization';
+        apex_web_service.g_request_headers(2).value := 'Bearer ' || uc_ai_get_key(p_provider);
+      end if;
     end if;
 
     -- jev takes images only with this header (preview feature)
-    if p_files is not null and p_files.get_size > 0 then
+    if p_provider = uc_ai.c_provider_typesafe and p_files is not null and p_files.get_size > 0 then
       apex_web_service.g_request_headers(apex_web_service.g_request_headers.count + 1).name  := 'TypeSafe-Danger-Zone-Images';
       apex_web_service.g_request_headers(apex_web_service.g_request_headers.count).value     := 'true';
     end if;
@@ -1895,6 +2120,7 @@ create or replace package body uc_ai_decisions as
       , p_scope      => l_scope
       , p_message    => 'Provider %0 has no decision support. Decision providers: '
                         || uc_ai.c_provider_openai || ', ' || uc_ai.c_provider_typesafe || ', ' || uc_ai.c_provider_openrouter
+                        || ', ' || uc_ai.c_provider_google
       , p0           => nvl(p_provider, 'null')
       );
     end if;
@@ -1908,7 +2134,7 @@ create or replace package body uc_ai_decisions as
     check_options(p_options, p_provider, l_warnings, l_scope);
 
     -- 3. adapter
-    if p_provider in (uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter) then
+    if p_provider in (uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter, uc_ai.c_provider_google) then
       return decide_state_questions(
         p_provider   => p_provider
       , p_state      => p_state

@@ -98,13 +98,14 @@ as
    * p_input: JSON array of strings to embed
    * p_model: Embedding model to use (e.g., cohere.embed-english-v3.0)
    * 
-   * Returns: JSON array of embedding arrays (one per input string)
+   * Returns: JSON object {"embeddings": [one array per input string], "usage": {"prompt_tokens", "total_tokens"}}
+   * (a count the provider does not report is null)
    */
   function generate_embeddings (
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t;
+  ) return json_object_t;
 
 
   /*

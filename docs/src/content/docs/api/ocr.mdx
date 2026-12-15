@@ -1,6 +1,6 @@
 ---
 title: OCR
-description: Reference for uc_ai.ocr and uc_ai.ocr_text. Extract text, tables, boxes and confidence from PDFs and images with Mistral, OCI Document Understanding or Ollama.
+description: Reference for uc_ai.ocr and uc_ai.ocr_text. Extract text, tables, boxes and confidence from PDFs and images with Mistral, OCI Document Understanding, Ollama or Tesseract.
 sidebar:
   order: 15
 ---
@@ -9,13 +9,14 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 `uc_ai.ocr` reads a PDF or an image and returns its text as Markdown. It also returns the pages, the text blocks with their positions, the usage, and the response of the provider. All providers return the same result shape, so the code that reads the result does not depend on the provider.
 
-Three providers support OCR:
+Four providers support OCR:
 
 | Provider | Constant | What reads the document |
 | --- | --- | --- |
 | Mistral | `uc_ai.c_provider_mistral` | The Mistral OCR models (`/v1/ocr`) |
 | OCI | `uc_ai.c_provider_oci` | OCI Document Understanding (`analyzeDocument`) |
 | Ollama | `uc_ai.c_provider_ollama` | A vision model that you name, over `/api/chat` |
+| Tesseract | `uc_ai.c_provider_tesseract` | Tesseract, through an Apache Tika server |
 
 OCR does not go through `generate_text`. The OCR models of Mistral do not work with `generate_text`.
 
@@ -35,6 +36,7 @@ function ocr (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return json_object_t;
 
 -- A document behind a URL (Mistral only)
@@ -43,6 +45,7 @@ function ocr (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return json_object_t;
 
 -- Only the text of the blob overload
@@ -52,6 +55,7 @@ function ocr_text (
 , p_provider   in provider_type
 , p_model      in model_type default null
 , p_options    in json_object_t default null
+, p_run_context in json_object_t default null
 ) return clob;
 ```
 
@@ -64,13 +68,14 @@ function ocr_text (
 | `p_document` | `blob` | Yes (blob overloads) | The document. An empty or null blob raises `ORA-20503`. |
 | `p_url` | `varchar2` | Yes (URL overload) | A public URL or a `data:` URL. A `data:` URL is limited by the size of a `varchar2`. Use the blob overload for a larger file. |
 | `p_media_type` | `varchar2` | Yes (blob overloads) | For example `application/pdf` or `image/png`. UC AI ignores case and parameters such as `; charset=binary`. `image/jpg` is read as `image/jpeg`. |
-| `p_provider` | `provider_type` | Yes | `uc_ai.c_provider_mistral`, `uc_ai.c_provider_oci` or `uc_ai.c_provider_ollama`. |
-| `p_model` | `model_type` | Depends on the provider | `null` selects the default model of the provider. OCI ignores it. Ollama requires it. |
+| `p_provider` | `provider_type` | Yes | `uc_ai.c_provider_mistral`, `uc_ai.c_provider_oci`, `uc_ai.c_provider_ollama` or `uc_ai.c_provider_tesseract`. |
+| `p_model` | `model_type` | Depends on the provider | `null` selects the default model of the provider. OCI and Tesseract ignore it. Ollama requires it. |
 | `p_options` | `json_object_t` | No | Options for the call. See [Options](#options). |
+| `p_run_context` | `json_object_t` | No | Name/value pairs that UC AI stores in the `run_context` column of the [usage log](/products/uc-ai/docs/guides/usage-log/#attribute-a-call-to-your-own-data). UC AI does not send them to the provider. |
 
 OCR uses the same package variables as `generate_text` for credentials, extra headers, and the transfer timeout. These include `uc_ai.g_apex_web_credential`, the provider's credential variable, `uc_ai.g_extra_headers`, and `uc_ai.g_transfer_timeout`.
 
-For Mistral and Ollama, `uc_ai.g_base_url` sets a custom base URL. By default, Mistral OCR requests go to `https://api.mistral.ai/v1/ocr`. OCI builds its URL from `uc_ai_oci.g_region` instead.
+For Mistral and Ollama, `uc_ai.g_base_url` sets a custom base URL. For Tesseract, it is the URL of the Tika server. By default, Mistral OCR requests go to `https://api.mistral.ai/v1/ocr`. OCI builds its URL from `uc_ai_oci.g_region` instead.
 
 An OCR request has a default HTTP timeout of 300 seconds. To change it, set `uc_ai.g_transfer_timeout` to a number of seconds. For extra request fields, use the `extra_body` option. OCR does not use `uc_ai.g_extra_body`.
 
@@ -99,8 +104,8 @@ Each entry of `pages` has these keys:
 | --- | --- | --- | --- |
 | `index` | number | Yes | The page number, starting at 0. |
 | `markdown` | CLOB | Yes | The text of the page. It is empty when the page has no text. |
-| `blocks` | array | No | The text blocks of the page. Ollama returns no blocks. |
-| `dimensions` | object | No | `width` and `height` of the page. OCI adds `unit`. Ollama returns no dimensions. |
+| `blocks` | array | No | The text blocks of the page. Ollama and Tesseract return no blocks. |
+| `dimensions` | object | No | `width` and `height` of the page. OCI adds `unit`. Ollama and Tesseract return no dimensions. |
 | `confidence` | number | No | The confidence of the page from 0 to 1. Mistral returns it when the option `confidence_scores_granularity` is set. |
 
 Each entry of `blocks` has these keys:
@@ -130,6 +135,7 @@ Mistral reports pixels. UC AI divides them by the width and the height of the pa
 | Mistral | `pages` (pages processed), `bytes` (size of the document) |
 | OCI | `pages` (page count of the document) |
 | Ollama | `input_tokens`, `output_tokens` |
+| Tesseract | `pages` (page count of the document), `bytes` (size of the document) |
 
 Mistral and OCI report pages, not tokens. For prices, see the pricing pages of [Mistral](https://mistral.ai/pricing) and [Oracle](https://www.oracle.com/cloud/price-list/).
 
@@ -139,22 +145,23 @@ A warning describes a problem that did not stop the call. The call still returns
 
 - OCI returns an error inside a successful response, for example `FEATURE_NOT_SUPPORTED` for an image without text. UC AI adds the code and the message to `warnings`.
 - Ollama can reply that the image has no readable text, or return no text. The page then has empty `markdown`, and `warnings` holds a message.
+- Tika reports an exception that did not stop the call, for example for an embedded file. UC AI adds the message to `warnings`. If the document has no text, `warnings` holds `Tesseract found no text`.
 - A page in the Mistral response is not an object. UC AI adds an empty page at the same index and a warning such as `Page 0 was not an object`.
 
 If OCI reports an error and returns no page, the call raises `ORA-20302`. A page without text is not an error.
 
 ## Providers
 
-| | Mistral | OCI | Ollama |
-| --- | --- | --- | --- |
-| Media types | `application/pdf`, `image/png`, `image/jpeg`, `image/webp`, `image/avif`, DOCX, PPTX | `application/pdf`, `image/png`, `image/jpeg`, `image/tiff` | `image/png`, `image/jpeg`, `image/webp` |
-| Default model | `uc_ai_mistral.c_model_mistral_ocr` (`mistral-ocr-latest`) | None. `p_model` is ignored. `model` in the result is the text extraction model version. | None. `p_model` is required. |
-| `markdown` | From the model | Built from the text lines and the tables | The answer of the model |
-| `blocks` and `box` | Yes | Yes, with `polygon` | No |
-| Confidence | If you request it | Block | No |
-| Usage | Pages and bytes | Pages | Tokens |
-| URL overload | Yes | No | No |
-| Limit | | UC AI checks the size only: 8 MB of raw bytes | One image, one page. An image with transparency is flattened on a black background. |
+| | Mistral | OCI | Ollama | Tesseract |
+| --- | --- | --- | --- | --- |
+| Media types | `application/pdf`, `image/png`, `image/jpeg`, `image/webp`, `image/avif`, DOCX, PPTX | `application/pdf`, `image/png`, `image/jpeg`, `image/tiff` | `image/png`, `image/jpeg`, `image/webp` | `application/pdf`, `image/png`, `image/jpeg`, `image/tiff`, `image/bmp`, `image/gif` |
+| Default model | `uc_ai_mistral.c_model_mistral_ocr` (`mistral-ocr-latest`) | None. `p_model` is ignored. `model` in the result is the text extraction model version. | None. `p_model` is required. | None. `p_model` is ignored. `model` in the result is `tesseract`. |
+| `markdown` | From the model | Built from the text lines and the tables | The answer of the model | Plain text. A PDF with a text layer gives Markdown tables. |
+| `blocks` and `box` | Yes | Yes, with `polygon` | No | No |
+| Confidence | If you request it | Block | No | No |
+| Usage | Pages and bytes | Pages | Tokens | Pages and bytes |
+| URL overload | Yes | No | No | No |
+| Limit | | UC AI checks the size only: 8 MB of raw bytes | One image, one page. An image with transparency is flattened on a black background. | No WebP. The Tika server must be reachable. |
 
 Select a provider to see how UC AI uses it and which options it accepts.
 
@@ -214,21 +221,36 @@ The prompt asks for Markdown and for tables as Markdown tables. It also asks the
 | `think` | Turns thinking on or off. Passed on. |
 
 </TabItem>
+<TabItem label="Tesseract">
+
+UC AI sends the document to an Apache Tika server, and Tika runs Tesseract. `uc_ai.g_base_url` is the URL of the server. The default is `http://localhost:9998`. Tesseract needs no API key. `uc_ai.g_apex_web_credential` is optional, for a proxy in front of Tika. `p_model` is ignored. The setup of the server is on the [Tesseract provider page](/products/uc-ai/docs/providers/tesseract/).
+
+A PDF with a text layer is read from the text layer, without OCR, unless `ocr_strategy` is `ocr_only`. Its tables become Markdown tables. A scanned PDF is converted to images, and Tesseract reads each page. The text that Tesseract reads is plain text with line breaks. It has no tables, blocks, dimensions or confidence. A document without text gives the warning `Tesseract found no text`.
+
+| Option | Effect |
+| --- | --- |
+| `language` | The Tesseract language, for example `deu+eng`. |
+| `ocr_strategy` | `auto`, `no_ocr`, `ocr_only` or `ocr_and_text_extraction`. PDFs only. |
+| `config` | A Tika configuration object for the request. UC AI sets `language` and `ocr_strategy` in it. |
+
+These three options need `"server": {"allowPerRequestConfig": true}` in the configuration of the Tika server. Otherwise the call raises `ORA-20302` with HTTP 403. Without them, UC AI sends the raw file, and a default Tika server works.
+
+</TabItem>
 </Tabs>
 
 ## Options
 
 `p_options` is one JSON object. UC AI passes the keys that it does not use itself to the provider. The neutral keys `pages` and `tables` and the key `extra_body` have the same meaning for all providers that support them.
 
-| Option | Mistral | OCI | Ollama |
-| --- | --- | --- | --- |
-| `pages` | Passed on. Array of indexes starting at 0. | UC AI removes the other pages from `pages` in the result. The provider still reads the whole document. | Accepts `[0]`. Another value raises `ORA-20508`. |
-| `tables` | `true` sets `table_format` to `markdown`, unless you set `table_format`. | `true` adds `TABLE_EXTRACTION`. | Accepted and ignored. The default prompt asks for tables. |
-| `extra_body` | Merged into the request. | Merged into the request. | Ignored. |
+| Option | Mistral | OCI | Ollama | Tesseract |
+| --- | --- | --- | --- | --- |
+| `pages` | Passed on. Array of indexes starting at 0. | UC AI removes the other pages from `pages` in the result. The provider still reads the whole document. | Accepts `[0]`. Another value raises `ORA-20508`. | UC AI removes the other pages from `pages` in the result. Tika still reads the whole document. |
+| `tables` | `true` sets `table_format` to `markdown`, unless you set `table_format`. | `true` adds `TABLE_EXTRACTION`. | Accepted and ignored. The default prompt asks for tables. | Accepted and ignored. |
+| `extra_body` | Merged into the request. | Merged into the request. | Ignored. | Raises `ORA-20503`. Use `config`. |
 
 ### Extra request body
 
-`extra_body` is a JSON object for Mistral and OCI. UC AI merges its keys into the request body for parameters that UC AI does not wrap. A key in `extra_body` replaces a key from the other options. The keys `model` and `document` (Mistral) and `compartmentId` and `document` (OCI) always keep the value from UC AI. A value that is not an object raises `ORA-20503`. For OCI, `features` must be an array, also when it comes from `extra_body`. Otherwise the call raises `ORA-20503`.
+`extra_body` is a JSON object for Mistral and OCI. Tesseract sends a file and not a JSON body, so it does not accept `extra_body`. UC AI merges its keys into the request body for parameters that UC AI does not wrap. A key in `extra_body` replaces a key from the other options. The keys `model` and `document` (Mistral) and `compartmentId` and `document` (OCI) always keep the value from UC AI. A value that is not an object raises `ORA-20503`. For OCI, `features` must be an array, also when it comes from `extra_body`. Otherwise the call raises `ORA-20503`.
 
 ```sql
 l_result := uc_ai.ocr(
@@ -243,11 +265,11 @@ l_result := uc_ai.ocr(
 
 | Code | Cause |
 | --- | --- |
-| `ORA-20306` | `p_provider` is null, unknown, or has no OCR support. The message lists `mistral`, `oci` and `ollama`. |
-| `ORA-20508` | The media type is null or not supported by the provider. A URL for OCI or Ollama. A PDF for Ollama. A page other than 0 for Ollama. UC AI raises it before any request. |
-| `ORA-20503` | The document is null or empty. An OCI document over 8 MB. An option with the wrong type, for example `extra_body` that is not an object. |
+| `ORA-20306` | `p_provider` is null, unknown, or has no OCR support. The message lists `mistral`, `oci`, `ollama` and `tesseract`. |
+| `ORA-20508` | The media type is null or not supported by the provider. A URL for OCI, Ollama or Tesseract. A PDF for Ollama. WebP for Tesseract. A page other than 0 for Ollama. UC AI raises it before any request. |
+| `ORA-20503` | The document is null or empty. An OCI document over 8 MB. An option with the wrong type, for example `extra_body` that is not an object. `extra_body` for Tesseract. A value of `ocr_strategy` that is not allowed. |
 | `ORA-20502` | OCI without `uc_ai_oci.g_compartment_id`. Ollama without `p_model`. |
-| `ORA-20302` | The provider returned an error, or OCI returned an error and no page. The message holds the HTTP status and the message of the provider. |
+| `ORA-20302` | The provider returned an error, or OCI returned an error and no page. The message holds the HTTP status and the message of the provider. For Tesseract: HTTP 403 when the Tika server does not allow per-request configuration, or a parse failure that Tika reports, for example a language that is not installed. |
 
 ## Examples
 

@@ -30,6 +30,15 @@ create or replace package body test_uc_ai_ocr_wire as
   c_ollama_sample_jpeg  constant varchar2(100 char) := 'ollama/ocr-jpeg-table-response';
   c_ollama_sample_404   constant varchar2(100 char) := 'ollama/ocr-unknown-model-response';
 
+  c_tika_default_url   constant varchar2(100 char) := 'http://localhost:9998/tika/json/html';
+  c_tika_config_url    constant varchar2(100 char) := 'http://localhost:9998/tika/config/json/html';
+
+  c_tess_sample_pdf    constant varchar2(100 char) := 'tesseract/ocr-pdf-text-layer-response';
+  c_tess_sample_pages  constant varchar2(100 char) := 'tesseract/ocr-pdf-two-pages-response';
+  c_tess_sample_png    constant varchar2(100 char) := 'tesseract/ocr-png-german-response';
+  c_tess_sample_empty  constant varchar2(100 char) := 'tesseract/ocr-png-no-text-response';
+  c_tess_sample_lang   constant varchar2(100 char) := 'tesseract/ocr-unknown-language-response';
+
 
   -- ---- helpers ---------------------------------------------------------------
 
@@ -2412,6 +2421,459 @@ create or replace package body test_uc_ai_ocr_wire as
   end ollama_body_is_not_logged;
 
 
+  -- ---- Tesseract (Apache Tika server) ------------------------------------------
+
+  function tess_ocr(p_options in json_object_t default null) return json_object_t
+  as
+  begin
+    return uc_ai.ocr(
+      p_document   => uc_ai_test_utils.get_emp_pdf
+    , p_media_type => 'application/pdf'
+    , p_provider   => uc_ai.c_provider_tesseract
+    , p_options    => p_options
+    );
+  end tess_ocr;
+
+
+  /*
+   * A Tika response with p_html as tk:content, built with json_object_t so the
+   * JSON escaping is right. p_extra_key and p_extra_value add one more string key.
+   */
+  function tess_response(
+    p_html        in varchar2
+  , p_extra_key   in varchar2 default null
+  , p_extra_value in varchar2 default null
+  , p_pages       in varchar2 default null
+  ) return clob
+  as
+    l_json json_object_t := json_object_t();
+  begin
+    l_json.put('Content-Type', 'application/pdf');
+    if p_pages is not null then
+      l_json.put('xmpTPg:NPages', p_pages);
+    end if;
+    if p_extra_key is not null then
+      l_json.put(p_extra_key, p_extra_value);
+    end if;
+    l_json.put('tk:content', '<html xmlns="http://www.w3.org/1999/xhtml">' || chr(10) || '<head>' || chr(10) || '</head>' || chr(10)
+      || '<body>' || p_html || '</body></html>');
+    return l_json.to_clob;
+  end tess_response;
+
+
+  procedure tesseract_default_request
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_result := tess_ocr;
+
+    test_uc_ai_wire.expect_url(1, c_tika_default_url);
+    ut.expect(uc_ai_test_http_mock.request(1).http_method, 'method').to_equal('PUT');
+    ut.expect(sys.dbms_lob.compare(uc_ai_test_http_mock.request(1).body_blob, uc_ai_test_utils.get_emp_pdf), 'the body is the raw file').to_equal(0);
+    ut.expect(uc_ai_test_http_mock.request_header(1, 'Content-Type'), 'content type').to_equal('application/pdf');
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential').to_equal(c_credential);
+    test_uc_ai_wire.expect_all_consumed(1);
+  end tesseract_default_request;
+
+
+  procedure tesseract_base_url
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    uc_ai.g_base_url := 'http://tika.wire.test:9998';
+    l_result := tess_ocr;
+
+    uc_ai.g_base_url := 'http://tika.wire.test:9998/';
+    l_result := tess_ocr;
+
+    l_result := tess_ocr(json_object_t('{"language":"deu"}'));
+
+    test_uc_ai_wire.expect_url(1, 'http://tika.wire.test:9998/tika/json/html');
+    test_uc_ai_wire.expect_url(2, 'http://tika.wire.test:9998/tika/json/html');
+    test_uc_ai_wire.expect_url(3, 'http://tika.wire.test:9998/tika/config/json/html');
+    test_uc_ai_wire.expect_all_consumed(3);
+  end tesseract_base_url;
+
+
+  procedure tesseract_multipart_language
+  as
+    l_result json_object_t;
+    l_body   clob;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_result := tess_ocr(json_object_t('{"language":"deu+eng"}'));
+
+    test_uc_ai_wire.expect_url(1, c_tika_config_url);
+    ut.expect(uc_ai_test_http_mock.request(1).http_method, 'method').to_equal('POST');
+    ut.expect(uc_ai_test_http_mock.request_header(1, 'Content-Type'), 'content type').to_be_like('multipart/form-data; boundary=%');
+    ut.expect(uc_ai_test_http_mock.request(1).credential, 'credential').to_equal(c_credential);
+
+    l_body := uc_ai_test_http_mock.request(1).body;
+    ut.expect(sys.dbms_lob.instr(l_body, 'name="file"') > 0, 'file part').to_be_true();
+    ut.expect(sys.dbms_lob.instr(l_body, 'name="config"') > 0, 'config part').to_be_true();
+    ut.expect(sys.dbms_lob.instr(l_body, '{"tesseract-ocr-parser":{"language":"deu+eng"}}') > 0, 'config json').to_be_true();
+    ut.expect(sys.dbms_lob.instr(l_body, 'application/pdf') > 0, 'file content type').to_be_true();
+    test_uc_ai_wire.expect_all_consumed(1);
+  end tesseract_multipart_language;
+
+
+  procedure tesseract_config_merge
+  as
+    l_result  json_object_t;
+    l_options json_object_t;
+    l_body    clob;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_options := json_object_t('{"language":"deu+eng","ocr_strategy":"ocr_only","config":{"tesseract-ocr-parser":{"preserveInterwordSpacing":true},"other":1}}');
+    l_result  := tess_ocr(l_options);
+
+    l_body := uc_ai_test_http_mock.request(1).body;
+    ut.expect(sys.dbms_lob.instr(l_body,
+        '{"tesseract-ocr-parser":{"preserveInterwordSpacing":true,"language":"deu+eng"},"other":1,"pdf-parser":{"ocr":{"strategy":"ocr_only"}}}') > 0
+      , 'merged config').to_be_true();
+    ut.expect(l_options.get_object('config').to_string, 'the config of the caller is unchanged')
+      .to_equal('{"tesseract-ocr-parser":{"preserveInterwordSpacing":true},"other":1}');
+
+    -- existing pdf-parser keys stay, a null parser is replaced by an object
+    l_options := json_object_t('{"language":"fra","ocr_strategy":"auto","config":{"pdf-parser":{"sortByPosition":true,"ocr":{"dpi":300}},"tesseract-ocr-parser":null}}');
+    l_result  := tess_ocr(l_options);
+
+    l_body := uc_ai_test_http_mock.request(2).body;
+    ut.expect(sys.dbms_lob.instr(l_body,
+        '"pdf-parser":{"sortByPosition":true,"ocr":{"dpi":300,"strategy":"auto"}}') > 0
+      , 'pdf-parser keys stay').to_be_true();
+    ut.expect(sys.dbms_lob.instr(l_body, '"tesseract-ocr-parser":{"language":"fra"}') > 0, 'null parser is replaced').to_be_true();
+    test_uc_ai_wire.expect_all_consumed(2);
+  end tesseract_config_merge;
+
+
+  procedure tesseract_strategy_and_config_only
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_result := tess_ocr(json_object_t('{"ocr_strategy":"NO_OCR"}'));
+    ut.expect(sys.dbms_lob.instr(uc_ai_test_http_mock.request(1).body, '{"pdf-parser":{"ocr":{"strategy":"no_ocr"}}}') > 0, 'strategy only').to_be_true();
+    test_uc_ai_wire.expect_url(1, c_tika_config_url);
+
+    l_result := tess_ocr(json_object_t('{"config":{"pdf-parser":{"extractInlineImages":true}}}'));
+    ut.expect(sys.dbms_lob.instr(uc_ai_test_http_mock.request(2).body, '{"pdf-parser":{"extractInlineImages":true}}') > 0, 'config only').to_be_true();
+    test_uc_ai_wire.expect_url(2, c_tika_config_url);
+
+    test_uc_ai_wire.expect_all_consumed(2);
+  end tesseract_strategy_and_config_only;
+
+
+  procedure tesseract_invalid_options
+  as
+    l_code    number;
+    l_message varchar2(4000 char);
+  begin
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"extra_body":{"a":1}}'), l_code, l_message);
+    ut.expect(l_code, 'extra_body').to_equal(-20503);
+    ut.expect(l_message, 'extra_body message').to_be_like('%extra_body%config%');
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"ocr_strategy":"sometimes"}'), l_code, l_message);
+    ut.expect(l_code, 'bad strategy').to_equal(-20503);
+    ut.expect(l_message, 'bad strategy message').to_be_like('%ocr_strategy%');
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"ocr_strategy":1}'), l_code, l_message);
+    ut.expect(l_code, 'number strategy').to_equal(-20503);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"language":["deu"]}'), l_code, l_message);
+    ut.expect(l_code, 'array language').to_equal(-20503);
+    ut.expect(l_message, 'language message').to_be_like('%language%');
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"language":5}'), l_code, l_message);
+    ut.expect(l_code, 'number language').to_equal(-20503);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"language":"  "}'), l_code, l_message);
+    ut.expect(l_code, 'blank language').to_equal(-20503);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"config":"x"}'), l_code, l_message);
+    ut.expect(l_code, 'string config').to_equal(-20503);
+    ut.expect(l_message, 'config message').to_be_like('%config%object%');
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"config":[1]}'), l_code, l_message);
+    ut.expect(l_code, 'array config').to_equal(-20503);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"ocr_strategy":"ocr_only","config":{"pdf-parser":"x"}}'), l_code, l_message);
+    ut.expect(l_code, 'pdf-parser not an object').to_equal(-20503);
+    ut.expect(l_message, 'pdf-parser message').to_be_like('%config.pdf-parser%');
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"ocr_strategy":"ocr_only","config":{"pdf-parser":{"ocr":[]}}}'), l_code, l_message);
+    ut.expect(l_code, 'ocr not an object').to_equal(-20503);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"language":"deu","config":{"tesseract-ocr-parser":1}}'), l_code, l_message);
+    ut.expect(l_code, 'tesseract-ocr-parser not an object').to_equal(-20503);
+
+    test_uc_ai_wire.expect_all_consumed(0);
+  end tesseract_invalid_options;
+
+
+  procedure tesseract_webp_raises
+  as
+    l_code    number;
+    l_message varchar2(4000 char);
+  begin
+    try_ocr(uc_ai_test_utils.get_apple_webp, 'image/webp', uc_ai.c_provider_tesseract, null, l_code, l_message);
+    ut.expect(l_code, 'code').to_equal(-20508);
+    ut.expect(l_message, 'message').to_be_like('%webp%');
+
+    test_uc_ai_wire.expect_all_consumed(0);
+  end tesseract_webp_raises;
+
+
+  procedure tesseract_text_layer_result
+  as
+    l_result   json_object_t;
+    l_markdown clob;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_result   := tess_ocr;
+    l_markdown := l_result.get_clob('markdown');
+
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(treat(l_result.get_array('pages').get(0) as json_object_t).get_number('index'), 'index').to_equal(0);
+    ut.expect(l_markdown, 'starts with the text').to_be_like('List of users:' || chr(10) || chr(10) || '| First Name |%');
+    ut.expect(sys.dbms_lob.instr(l_markdown,
+        '| First Name | Last Name | Email |' || chr(10) || '| --- | --- | --- |' || chr(10) || '| Michael | Scott | michael.scott@dundermifflin.com |') > 0
+      , 'header, separator and first row').to_be_true();
+    ut.expect(l_markdown, 'last row at the end').to_be_like('%| Kevin | Malone | kevin.malone@dundermifflin.com |');
+    ut.expect(regexp_count(l_markdown, chr(10) || '\|'), 'table lines: header, separator and six rows').to_equal(8);
+    ut.expect(instr(l_markdown, '<'), 'no markup').to_equal(0);
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(0);
+    ut.expect(l_result.get_object('raw').has('tk:content'), 'raw is the Tika response').to_be_true();
+    ut.expect(treat(l_result.get_array('pages').get(0) as json_object_t).has('blocks'), 'no blocks').to_be_false();
+  end tesseract_text_layer_result;
+
+
+  procedure tesseract_two_pages
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pages);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pages);
+
+    l_result := tess_ocr(json_object_t('{"language":"deu+eng","ocr_strategy":"ocr_only"}'));
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(2);
+    ut.expect(treat(l_result.get_array('pages').get(1) as json_object_t).get_number('index'), 'second index').to_equal(1);
+    ut.expect(treat(l_result.get_array('pages').get(0) as json_object_t).get_clob('markdown'), 'page 0')
+      .to_be_like('List of users:' || chr(10) || chr(10) || 'First Name Last Name Email' || chr(10) || chr(10) || 'Michael Scott%Kevin Malone kevin.malone@dundermifflin.com');
+    ut.expect(l_result.get_clob('markdown'), 'both pages are joined').to_be_like('List of users:%List of users:%');
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'usage.pages').to_equal(2);
+
+    l_result := tess_ocr(json_object_t('{"pages":[1],"language":"deu+eng"}'));
+    ut.expect(l_result.get_array('pages').get_size, 'filtered pages').to_equal(1);
+    ut.expect(treat(l_result.get_array('pages').get(0) as json_object_t).get_number('index'), 'filtered index').to_equal(1);
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'usage.pages stays the document page count').to_equal(2);
+    ut.expect(sys.dbms_lob.instr(uc_ai_test_http_mock.request(2).body, 'pages'), 'pages is not sent').to_equal(0);
+  end tesseract_two_pages;
+
+
+  procedure tesseract_image_result
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_png);
+
+    l_result := uc_ai.ocr(uc_ai_test_utils.get_apple_png, 'image/png', uc_ai.c_provider_tesseract);
+
+    test_uc_ai_wire.expect_url(1, c_tika_default_url);
+    ut.expect(uc_ai_test_http_mock.request_header(1, 'Content-Type'), 'content type').to_equal('image/png');
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(l_result.get_clob('markdown'), 'umlauts and line breaks')
+      .to_be_like(unistr('Gr\00F6\00DFen\00E4nderung f\00FCr B\00FCrogeb\00E4ude') || chr(10) || unistr('Stra\00DFe: M\00FCllerstra\00DFe 12, K\00F6ln') || chr(10) || chr(10) || '%');
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'usage.pages').to_equal(1);
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(0);
+  end tesseract_image_result;
+
+
+  procedure tesseract_no_text_warning
+  as
+    l_result json_object_t;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_empty);
+
+    l_result := uc_ai.ocr(uc_ai_test_utils.get_apple_png, 'image/png', uc_ai.c_provider_tesseract);
+
+    ut.expect(l_result.get_array('pages').get_size, 'pages').to_equal(1);
+    ut.expect(sys.dbms_lob.getlength(treat(l_result.get_array('pages').get(0) as json_object_t).get_clob('markdown')), 'page markdown is empty').to_equal(0);
+    ut.expect(sys.dbms_lob.getlength(l_result.get_clob('markdown')), 'markdown is empty').to_equal(0);
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(1);
+    ut.expect(l_result.get_array('warnings').get_string(0), 'warning').to_equal('Tesseract found no text');
+  end tesseract_no_text_warning;
+
+
+  procedure tesseract_container_exception
+  as
+    l_code    number;
+    l_message varchar2(4000 char);
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_lang);
+
+    try_ocr(uc_ai_test_utils.get_apple_png, 'image/png', uc_ai.c_provider_tesseract, json_object_t('{"language":"xyz"}'), l_code, l_message);
+
+    ut.expect(l_code, 'code').to_equal(-20302);
+    ut.expect(l_message, 'first line').to_be_like('%TesseractOCRParser bad exit value 1%xyz.traineddata%');
+    ut.expect(l_message, 'no second line').not_to_be_like('%Failed loading language%');
+    ut.expect(l_message, 'names the provider').to_be_like('%Tesseract%');
+    test_uc_ai_wire.expect_all_consumed(1);
+  end tesseract_container_exception;
+
+
+  procedure tesseract_http_403
+  as
+    l_code    number;
+    l_message varchar2(4000 char);
+    c_body    constant varchar2(200 char) := 'Config not allowed' || chr(10) || 'second line';
+  begin
+    uc_ai_test_http_mock.enqueue(c_body, 403);
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, json_object_t('{"language":"deu"}'), l_code, l_message);
+    ut.expect(l_code, 'code with options').to_equal(-20302);
+    ut.expect(l_message, 'status and first line').to_be_like('%HTTP 403: Config not allowed%');
+    ut.expect(l_message, 'hint').to_be_like('%allowPerRequestConfig%');
+    ut.expect(l_message, 'no second line').not_to_be_like('%second line%');
+
+    uc_ai_test_http_mock.enqueue(c_body, 403);
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, null, l_code, l_message);
+    ut.expect(l_code, 'code without options').to_equal(-20302);
+    ut.expect(l_message, 'no hint without options').not_to_be_like('%allowPerRequestConfig%');
+
+    test_uc_ai_wire.expect_all_consumed(2);
+  end tesseract_http_403;
+
+
+  procedure tesseract_http_500
+  as
+    l_code    number;
+    l_message varchar2(4000 char);
+  begin
+    uc_ai_test_http_mock.enqueue('Unexpected error occurred' || chr(10) || 'java.lang.NullPointerException', 500);
+
+    try_ocr(small_blob, 'application/pdf', uc_ai.c_provider_tesseract, null, l_code, l_message);
+
+    ut.expect(l_code, 'code').to_equal(-20302);
+    ut.expect(l_message, 'message').to_be_like('%HTTP 500: Unexpected error occurred%');
+    ut.expect(l_message, 'no stack').not_to_be_like('%NullPointerException%');
+    test_uc_ai_wire.expect_all_consumed(1);
+  end tesseract_http_500;
+
+
+  procedure tesseract_other_exception_warning
+  as
+    l_result json_object_t;
+  begin
+    uc_ai_test_http_mock.enqueue(tess_response(
+      '<div class="page"><p>Some text</p></div>'
+    , 'tk:exception:embedded-exception'
+    , 'org.apache.tika.exception.TikaException: embedded file failed' || chr(10) || chr(9) || 'at org.apache.Foo'));
+
+    l_result := tess_ocr;
+
+    ut.expect(l_result.get_clob('markdown'), 'text is kept').to_equal(to_clob('Some text'));
+    ut.expect(l_result.get_array('warnings').get_size, 'warnings').to_equal(1);
+    ut.expect(l_result.get_array('warnings').get_string(0), 'first line only').to_equal('org.apache.tika.exception.TikaException: embedded file failed');
+  end tesseract_other_exception_warning;
+
+
+  procedure tesseract_entities_and_pipes
+  as
+    c_amp constant varchar2(1 char) := chr(38);
+    l_result   json_object_t;
+    l_markdown clob;
+  begin
+    -- Tika writes an escaped ampersand before lt: the cell text is "a &lt; b" (the literal text), not "a < b"
+    uc_ai_test_http_mock.enqueue(tess_response(
+      '<div class="page"><p>Q' || c_amp || 'amp;A ' || c_amp || 'lt;b' || c_amp || 'gt; ' || c_amp || 'quot;x' || c_amp || 'quot; it' || c_amp || '#39;s' || c_amp || 'nbsp;ok</p>'
+      || '<table><tr><td><p>h1</p></td><td><p>h2</p></td></tr>'
+      || '<tr><td><p>a ' || c_amp || 'amp;lt; b | c</p></td><td><p>x' || c_amp || 'amp;amp;y</p></td></tr>'
+      || '<tr><td><p>short</p></td></tr></table></div>'));
+
+    l_result   := tess_ocr;
+    l_markdown := l_result.get_clob('markdown');
+
+    ut.expect(l_markdown, 'paragraph entities').to_be_like('Q' || c_amp || 'A <b> "x" it''s ok' || chr(10) || chr(10) || '|%');
+    ut.expect(sys.dbms_lob.instr(l_markdown, '| a ' || c_amp || 'lt; b \| c | x' || c_amp || 'amp;y |') > 0, 'decoded once, pipe escaped').to_be_true();
+    ut.expect(l_markdown, 'short row gets an empty cell').to_be_like('%| short |  |');
+    ut.expect(sys.dbms_lob.instr(l_markdown, '| h1 | h2 |' || chr(10) || '| --- | --- |' || chr(10)) > 0, 'header and separator').to_be_true();
+  end tesseract_entities_and_pipes;
+
+
+  procedure tesseract_usage_and_model
+  as
+    l_result json_object_t;
+  begin
+    -- NPages wins over the number of <div class="page">
+    uc_ai_test_http_mock.enqueue(tess_response('<div class="page"><p>one</p></div>', p_pages => '7'));
+    -- no NPages: the page count
+    uc_ai_test_http_mock.enqueue(tess_response('<div class="page"><p>one</p></div><div class="page"><p>two</p></div><div class="page"><p>three</p></div>'));
+    -- NPages that is not a number: the page count
+    uc_ai_test_http_mock.enqueue(tess_response('<div class="page"><p>one</p></div>', p_pages => 'many'));
+
+    l_result := tess_ocr;
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'NPages').to_equal(7);
+    ut.expect(l_result.get_object('usage').get_number('bytes'), 'bytes').to_equal(sys.dbms_lob.getlength(uc_ai_test_utils.get_emp_pdf));
+    ut.expect(l_result.get_string('model'), 'model').to_equal('tesseract');
+
+    l_result := tess_ocr;
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'counted pages').to_equal(3);
+    ut.expect(l_result.get_array('pages').get_size, 'three pages').to_equal(3);
+
+    l_result := tess_ocr;
+    ut.expect(l_result.get_object('usage').get_number('pages'), 'bad NPages').to_equal(1);
+  end tesseract_usage_and_model;
+
+
+  procedure tesseract_ocr_text
+  as
+    l_result json_object_t;
+    l_text   clob;
+  begin
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+    test_uc_ai_wire.enqueue_sample(c_tess_sample_pdf);
+
+    l_result := tess_ocr;
+    l_text := uc_ai.ocr_text(
+      p_document   => uc_ai_test_utils.get_emp_pdf
+    , p_media_type => 'application/pdf'
+    , p_provider   => uc_ai.c_provider_tesseract
+    );
+
+    ut.expect(l_text).to_equal(l_result.get_clob('markdown'));
+    ut.expect(l_text).to_be_like('List of users:%Dwight | Schrute%');
+  end tesseract_ocr_text;
+
+
+  procedure tesseract_url_overload_raises
+  as
+    l_result json_object_t;
+    l_code   number;
+  begin
+    begin
+      l_result := uc_ai.ocr(p_url => 'https://example.com/files/scan.png', p_provider => uc_ai.c_provider_tesseract);
+      l_code := 0;
+    exception
+      when others then
+        l_code := sqlcode;
+    end;
+    ut.expect(l_code).to_equal(-20508);
+    test_uc_ai_wire.expect_all_consumed(0);
+  end tesseract_url_overload_raises;
+
+
   procedure unsupported_ocr_providers
   as
     l_code    number;
@@ -2427,7 +2889,7 @@ create or replace package body test_uc_ai_ocr_wire as
       try_ocr(small_blob, 'application/pdf', r.provider, null, l_code, l_message);
       ut.expect(l_code, r.provider || ' code').to_equal(-20306);
       ut.expect(l_message, r.provider || ' names the provider').to_be_like('%' || r.provider || '%');
-      ut.expect(l_message, r.provider || ' lists the OCR providers').to_be_like('%mistral%oci%ollama%');
+      ut.expect(l_message, r.provider || ' lists the OCR providers').to_be_like('%mistral%oci%ollama%tesseract%');
     end loop provider_loop;
 
     test_uc_ai_wire.expect_all_consumed(0);

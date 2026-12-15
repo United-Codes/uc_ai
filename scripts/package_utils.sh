@@ -13,6 +13,9 @@
 declare -a API_PACKAGES=(
     "uc_ai_settings"
     "uc_ai_tools_api"
+    # tool approval follows tools_api: the tools_api body calls it (bodies come
+    # after every spec), and its spec only needs uc_ai_settings
+    "uc_ai_tool_approval"
     # message_api must precede prompt_profiles_api: the prompt_profiles_api spec
     # references uc_ai_message_api.t_files, so its spec fails to compile (PLS-00302)
     # if message_api's spec is not created first.
@@ -29,14 +32,23 @@ declare -a API_PACKAGES=(
     # http must follow logger and error: its body logs through uc_ai_logger, and
     # every provider body calls uc_ai_http.post in place of apex_web_service.
     "uc_ai_http"
+    # usage_api: its spec uses uc_ai_settings.t_settings, its body logs through
+    # uc_ai_logger. The uc_ai body (installed last) calls it after each provider call.
+    "uc_ai_usage_api"
     "uc_ai_toon"
     # ocr is called by the uc_ai body (bodies of API packages precede it) and its
     # body uses the mistral constants (all specs exist before any body).
     "uc_ai_ocr"
+    # transcription is called by the uc_ai body like ocr and uses the provider model
+    # constants (all specs exist before any body).
+    "uc_ai_transcription"
     # decisions is called by the uc_ai body like ocr and uses the openai constants
     # (all specs exist before any body).
     "uc_ai_decisions"
     "uc_ai_agents_api"
+    # the application door for approvals outside the chat: its body calls the engine
+    # and execute_agent (all specs exist before any body)
+    "uc_ai_tool_approval_api"
     "uc_ai_agent_exec_api"
     "uc_ai_agent_workflow_api"
     "uc_ai_utils"
@@ -44,9 +56,10 @@ declare -a API_PACKAGES=(
     # message api (all specs exist before any body). Only dynamic SQL touches ORDS.
     "uc_ai_a2a_core"
     "uc_ai_a2a"
-    # The UC AI Chat plug-in (export file in the repository root). widgets before chat: the chat body calls
-    # the widgets package. The hook is called by UC AI through dynamic SQL only.
+    # The UC AI Chat plug-in (export file in the repository root). widgets and client tools before chat: the chat
+    # body calls both. The hook is called by UC AI through dynamic SQL only.
     "uc_ai_chat_widgets"
+    "uc_ai_chat_client"
     "uc_ai_chat"
     "uc_ai_chat_hook"
 )
@@ -111,6 +124,12 @@ get_package_description() {
         "uc_ai_tools_api")
             echo "Tools API Package"
             ;;
+        "uc_ai_tool_approval")
+            echo "Tool Approval Package"
+            ;;
+        "uc_ai_tool_approval_api")
+            echo "Tool Approval API Package"
+            ;;
         "uc_ai_prompt_profiles_api")
             echo "Prompt Profiles API Package"
             ;;
@@ -119,6 +138,9 @@ get_package_description() {
             ;;
         "uc_ai_memory")
             echo "Agent Memory Package"
+            ;;
+        "uc_ai_usage_api")
+            echo "Usage Log Package"
             ;;
         "uc_ai_structured_output")
             echo "Structured Output Package"
@@ -153,6 +175,9 @@ get_package_description() {
         "uc_ai_ocr")
             echo "OCR Package"
             ;;
+        "uc_ai_transcription")
+            echo "Transcription Package"
+            ;;
         "uc_ai_decisions")
             echo "Decisions Package"
             ;;
@@ -173,6 +198,9 @@ get_package_description() {
             ;;
         "uc_ai_chat_widgets")
             echo "UC AI Chat Widgets Package"
+            ;;
+        "uc_ai_chat_client")
+            echo "UC AI Chat Client Tools Package"
             ;;
         "uc_ai_chat_hook")
             echo "UC AI Chat Progress Hook Package"

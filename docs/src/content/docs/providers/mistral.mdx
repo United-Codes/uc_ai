@@ -15,6 +15,7 @@ The UC AI Mistral package integrates Mistral AI's models (La Plateforme) into yo
 - Multi-modal support (text, images)
 - Structured output support
 - Embeddings support (`mistral-embed`, `codestral-embed`)
+- Audio transcription with `uc_ai.transcribe` (see [Transcription](/products/uc-ai/docs/api/transcribe/))
 
 ## Prerequisites
 
@@ -269,6 +270,8 @@ See the [file analysis guide](/products/uc-ai/docs/guides/file_analysis/) for mo
 ### Reasoning / Thinking
 
 UC AI does not send a reasoning effort parameter to Mistral. The variables `uc_ai.g_enable_reasoning` and `uc_ai.g_reasoning_level` have no effect for this provider. Mistral retired the dedicated Magistral reasoning models. Mistral Small 4 supports instruction tasks, reasoning, and coding.
+
+A reasoning model such as `mistral-large-4` sends its thinking and its answer as separate parts of the response. UC AI puts the answer in `final_message`. The assistant message in `messages` gets a `reasoning` part with the thinking text before the `text` part. `usage.reasoning_tokens` holds the number of reasoning tokens that Mistral reports.
 
 ```sql
 declare

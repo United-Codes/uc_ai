@@ -75,5 +75,8 @@ create or replace package test_uc_ai_tools_wire as
   --%test(Two top-level parameters, one of them an object, do not raise TOO_MANY_ROWS)
   procedure two_top_level_params_no_error;
 
+  --%test(Anthropic and Google hand a sole array-of-objects argument to the tool intact)
+  procedure array_of_objects_argument_reaches_tool;
+
 end test_uc_ai_tools_wire;
 /

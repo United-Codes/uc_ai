@@ -3,6 +3,62 @@ as
 
   c_scope_prefix constant varchar2(31 char) := lower($$plsql_unit) || '.';
 
+  -- Copies the top-level keys of the JSON object in p_bag into pio_target. A bag
+  -- that is null or no JSON object adds nothing.
+  procedure copy_keys(
+    pio_target in out nocopy json_object_t
+  , p_bag    in clob
+  )
+  as
+    l_src  json_object_t;
+    l_keys json_key_list;
+  begin
+    if p_bag is null then
+      return;
+    end if;
+
+    begin
+      l_src := json_object_t.parse(p_bag);
+    exception
+      when others then -- @dblinter ignore(g-5030, g-5040): a bag that is no JSON object only means there is nothing to attribute
+        return;
+    end;
+
+    if l_src is null then
+      return;
+    end if;
+
+    l_keys := l_src.get_keys;
+    <<key_loop>>
+    for k in 1 .. l_keys.count loop
+      pio_target.put(l_keys(k), l_src.get(l_keys(k)));
+    end loop key_loop;
+  end copy_keys;
+
+  -- Run context of a usage log row: top-level keys of the caller's p_run_context
+  -- plus the keys of the run's context, the run's keys win. The reserved key that
+  -- tools receive is removed. Null when nothing is left or when a bag is no JSON
+  -- object (the log is metadata: a bad bag is dropped, not raised).
+  function merge_usage_run_context(
+    p_caller_context in clob
+  , p_run_context    in clob
+  ) return clob
+  as
+    l_result json_object_t := json_object_t();
+  begin
+    -- caller first, run second: on a conflict the run's value replaces the caller's
+    copy_keys(l_result, p_caller_context);
+    copy_keys(l_result, p_run_context);
+
+    l_result.remove(uc_ai.c_run_context_key);
+
+    if l_result.get_size = 0 then
+      return null;
+    end if;
+
+    return l_result.to_clob;
+  end merge_usage_run_context;
+
   -- Framework defaults, mirroring the values uc_ai.reset_globals restores.
   -- build_from_config starts from these and overlays whatever the config supplies,
   -- so a config that omits a key behaves exactly like a freshly reset global.
@@ -18,7 +74,12 @@ as
     l_s.ctx_created_by                 := null;
     l_s.ctx_session_id                 := null;
     l_s.ctx_apex_app_id                := null;
+    l_s.ctx_exec_id                    := null;
+    l_s.ctx_acting_user                := null;
+    l_s.ctx_approver                   := null;
+    l_s.ctx_approval_ttl_minutes       := null;
     l_s.ctx_run_context                := null;
+    l_s.usage_run_context              := null;
 
     -- common
     l_s.base_url                       := null;
@@ -34,6 +95,7 @@ as
     l_s.extra_headers.delete();
     l_s.extra_body                     := null;
     l_s.provider_tools                 := null;
+    l_s.usage_log                      := null;
 
     -- openai
     l_s.oa_use_responses_api           := true;
@@ -106,12 +168,20 @@ as
     l_s.ctx_created_by                 := l_ctx.created_by;
     l_s.ctx_session_id                 := l_ctx.session_id;
     l_s.ctx_apex_app_id                := l_ctx.apex_app_id;
+    l_s.ctx_exec_id                    := l_ctx.exec_id;
+    l_s.ctx_acting_user                := l_ctx.acting_user;
+    l_s.ctx_approver                   := l_ctx.approver;
+    l_s.ctx_approval_ttl_minutes       := l_ctx.approval_ttl_minutes;
     -- Inside an agent run the run's own context wins: a p_run_context passed to
     -- a nested generate_text must not widen or re-target the bound run.
     l_s.ctx_run_context                := case
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context
                                           end;
+    l_s.usage_run_context              := merge_usage_run_context(
+                                            p_run_context
+                                          , case when l_ctx.agent_code is not null then l_ctx.run_context end
+                                          );
 
     -- common
     l_s.base_url                       := uc_ai.g_base_url;
@@ -127,6 +197,7 @@ as
     l_s.extra_headers                  := uc_ai.g_extra_headers;
     l_s.extra_body                     := uc_ai.g_extra_body;
     l_s.provider_tools                 := uc_ai.g_provider_tools;
+    l_s.usage_log                      := uc_ai.g_usage_log;
 
     -- openai
     l_s.oa_use_responses_api           := uc_ai_openai.g_use_responses_api;
@@ -208,10 +279,18 @@ as
     l_s.ctx_created_by                 := l_ctx.created_by;
     l_s.ctx_session_id                 := l_ctx.session_id;
     l_s.ctx_apex_app_id                := l_ctx.apex_app_id;
+    l_s.ctx_exec_id                    := l_ctx.exec_id;
+    l_s.ctx_acting_user                := l_ctx.acting_user;
+    l_s.ctx_approver                   := l_ctx.approver;
+    l_s.ctx_approval_ttl_minutes       := l_ctx.approval_ttl_minutes;
     l_s.ctx_run_context                := case
                                             when l_ctx.agent_code is not null then l_ctx.run_context
                                             else p_run_context
                                           end;
+    l_s.usage_run_context              := merge_usage_run_context(
+                                            p_run_context
+                                          , case when l_ctx.agent_code is not null then l_ctx.run_context end
+                                          );
 
     if p_config is null then
       return l_s;
@@ -299,6 +378,21 @@ as
         when 'g_provider_tools' then
           if l_value.is_array then
             l_s.provider_tools := treat(p_config.get(l_key) as json_array_t).clone();
+          end if;
+        when 'g_usage_log' then
+          if l_value.is_string then
+            l_s.usage_log := lower(p_config.get_string(l_key));
+            if l_s.usage_log not in (
+              uc_ai.c_usage_log_off, uc_ai.c_usage_log_autonomous, uc_ai.c_usage_log_transaction
+            ) then
+              uc_ai_error.raise_error(
+                p_error_code => uc_ai_error.c_err_invalid_config
+              , p_scope      => l_scope
+              , p0           => 'value of model config key g_usage_log (off, autonomous or transaction)'
+              , p1           => l_s.usage_log
+              , p_extra      => p_config.to_clob
+              );
+            end if;
           end if;
         when 'response_schema' then
           -- Not part of the settings record; pass the schema via

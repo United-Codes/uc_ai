@@ -23,10 +23,25 @@ create or replace package body uc_ai as
   , p_settings              in out nocopy uc_ai_settings.t_settings
   ) return json_object_t
   as
-    l_result json_object_t;
+    l_result     json_object_t;
+    l_started    timestamp with time zone := systimestamp;
+    l_request_id varchar2(32 char);
   begin
     -- assign a fresh correlation id for this AI call; used by fire_event to gate emission
     g_request_id := rawtohex(sys_guid());
+    l_request_id := g_request_id;
+
+    -- Tool approval: a history can hold the placeholder of a call that waited for the
+    -- decision of the user. Every provider gets its messages from here, so this is the
+    -- one place that patches the placeholders (in place) before a provider converts
+    -- the history. A run without a session has no request to apply. When the history
+    -- holds no placeholder this only reads the messages.
+    if p_settings.ctx_session_id is not null and p_messages is not null and p_messages.get_size > 0 then
+      uc_ai_tool_approval.apply_decisions(
+        p_messages => p_messages
+      , p_settings => p_settings
+      );
+    end if;
 
     case p_provider
       when c_provider_openai then
@@ -119,7 +134,32 @@ create or replace package body uc_ai as
     fire_event(c_event_response_complete, l_result);
     g_request_id := null;
 
+    -- one usage row per call, with the usage summed over all tool-loop round trips
+    uc_ai_usage_api.log_call(
+      p_settings   => p_settings
+    , p_call_type  => 'generate_text'
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_started    => l_started
+    , p_result     => l_result
+    , p_request_id => l_request_id
+    );
+
     return l_result;
+  exception
+    when others then
+      -- the provider may have charged for the call, so an error is logged too.
+      -- sqlcode is read first: nothing between here and the re-raise may change it.
+      uc_ai_usage_api.log_call(
+        p_settings   => p_settings
+      , p_call_type  => 'generate_text'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      , p_request_id => l_request_id
+      );
+      raise;
   end dispatch_generate_text;
 
   function generate_text (
@@ -251,18 +291,19 @@ create or replace package body uc_ai as
     );
   end generate_text;
 
-  -- Shared dispatch for the generate_embeddings overloads. The caller builds the
+  -- Shared dispatch for the embed and generate_embeddings overloads. The caller builds the
   -- settings record (from globals or from a JSON config) and hands it in.
-  function dispatch_generate_embeddings (
+  function dispatch_embed (
     p_input    in json_array_t
   , p_provider in provider_type
   , p_model    in model_type
   -- @dblinter ignore(g-7440): the settings record must round-trip through this dispatch, so in out is intentional
   -- @dblinter ignore(g-9110): kept as p_settings for consistency with the providers, where the same record is passed in
   , p_settings in out nocopy uc_ai_settings.t_settings
-  ) return json_array_t
+  ) return json_object_t
   as
-    l_result json_array_t;
+    l_result  json_object_t;
+    l_started timestamp with time zone := systimestamp;
   begin
     case p_provider
       when c_provider_openai then
@@ -308,14 +349,79 @@ create or replace package body uc_ai as
       else
         uc_ai_error.raise_error(
           p_error_code => uc_ai_error.c_err_unknown_provider
-        , p_scope      => c_scope_prefix || 'generate_embeddings'
+        , p_scope      => c_scope_prefix || 'embed'
         , p0           => p_provider
         );
 
     end case;
 
+    l_result.put('provider', p_provider);
+    l_result.put('model', p_model);
+
+    uc_ai_usage_api.log_call(
+      p_settings  => p_settings
+    , p_call_type => 'embed'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
     return l_result;
-  end dispatch_generate_embeddings;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => p_settings
+      , p_call_type  => 'embed'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
+  end dispatch_embed;
+
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+  begin
+    return dispatch_embed(
+      p_input    => p_input
+    , p_provider => p_provider
+    , p_model    => p_model
+    , p_settings => l_settings
+    );
+  end embed;
+
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  , p_config in json_object_t
+  , p_run_context in json_object_t default null
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings;
+  begin
+    l_settings := uc_ai_settings.build_from_config(
+                    p_config      => p_config
+                  , p_provider    => p_provider
+                  , p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
+    return dispatch_embed(
+      p_input    => p_input
+    , p_provider => p_provider
+    , p_model    => p_model
+    , p_settings => l_settings
+    );
+  end embed;
 
   function generate_embeddings (
     p_input in json_array_t
@@ -323,14 +429,12 @@ create or replace package body uc_ai as
   , p_model in model_type
   ) return json_array_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return dispatch_generate_embeddings(
+    return embed(
       p_input    => p_input
     , p_provider => p_provider
     , p_model    => p_model
-    , p_settings => l_settings
-    );
+    ).get_array('embeddings');
   end generate_embeddings;
 
   function generate_embeddings (
@@ -338,18 +442,72 @@ create or replace package body uc_ai as
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_array_t
   as
-    l_settings uc_ai_settings.t_settings;
   begin
-    l_settings := uc_ai_settings.build_from_config(p_config, p_provider);
-    return dispatch_generate_embeddings(
-      p_input    => p_input
-    , p_provider => p_provider
-    , p_model    => p_model
-    , p_settings => l_settings
-    );
+    return embed(
+      p_input       => p_input
+    , p_provider    => p_provider
+    , p_model       => p_model
+    , p_config      => p_config
+    , p_run_context => p_run_context
+    ).get_array('embeddings');
   end generate_embeddings;
+
+  -- Shared by both ocr overloads: runs the OCR call and writes the usage row.
+  function run_ocr (
+    p_document   in blob
+  , p_url        in varchar2
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type
+  , p_options    in json_object_t
+  , p_run_context in json_object_t
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
+  begin
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
+    l_result := uc_ai_ocr.ocr(
+      p_document   => p_document
+    , p_url        => p_url
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_settings   => l_settings
+    );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'ocr'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'ocr'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
+  end run_ocr;
 
   function ocr (
     p_document   in blob
@@ -357,18 +515,18 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return uc_ai_ocr.ocr(
+    return run_ocr(
       p_document   => p_document
     , p_url        => null
     , p_media_type => p_media_type
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
-    , p_settings   => l_settings
+    , p_run_context => p_run_context
     );
   end ocr;
 
@@ -377,18 +535,18 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
-    return uc_ai_ocr.ocr(
+    return run_ocr(
       p_document   => null
     , p_url        => p_url
     , p_media_type => null
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
-    , p_settings   => l_settings
+    , p_run_context => p_run_context
     );
   end ocr;
 
@@ -398,6 +556,7 @@ create or replace package body uc_ai as
   , p_provider   in provider_type
   , p_model      in model_type default null
   , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return clob
   as
   begin
@@ -407,8 +566,80 @@ create or replace package body uc_ai as
     , p_provider   => p_provider
     , p_model      => p_model
     , p_options    => p_options
+    , p_run_context => p_run_context
     ).get_clob('markdown');
   end ocr_text;
+
+  function transcribe (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return json_object_t
+  as
+    l_settings uc_ai_settings.t_settings;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
+  begin
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
+    l_result := uc_ai_transcription.transcribe(
+      p_audio      => p_audio
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_settings   => l_settings
+    );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'transcribe'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'transcribe'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
+  end transcribe;
+
+  function transcribe_text (
+    p_audio      in blob
+  , p_media_type in varchar2
+  , p_provider   in provider_type
+  , p_model      in model_type default null
+  , p_options    in json_object_t default null
+  , p_run_context in json_object_t default null
+  ) return clob
+  as
+  begin
+    return transcribe(
+      p_audio      => p_audio
+    , p_media_type => p_media_type
+    , p_provider   => p_provider
+    , p_model      => p_model
+    , p_options    => p_options
+    , p_run_context => p_run_context
+    ).get_clob('text');
+  end transcribe_text;
 
   function decide (
     p_state     in clob
@@ -417,11 +648,20 @@ create or replace package body uc_ai as
   , p_model     in model_type default null
   , p_files     in json_array_t default null
   , p_options   in json_object_t default null
+  , p_run_context in json_object_t default null
   ) return json_object_t
   as
-    l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
+    l_settings uc_ai_settings.t_settings;
+    l_started  timestamp with time zone := systimestamp;
+    l_result   json_object_t;
   begin
-    return uc_ai_decisions.decide(
+    l_settings := uc_ai_settings.build_from_globals(
+                    p_run_context => case
+                                       when p_run_context is not null
+                                       then p_run_context.to_clob
+                                     end
+                  );
+    l_result := uc_ai_decisions.decide(
       p_state     => p_state
     , p_questions => p_questions
     , p_provider  => p_provider
@@ -430,6 +670,28 @@ create or replace package body uc_ai as
     , p_options   => p_options
     , p_settings  => l_settings
     );
+
+    uc_ai_usage_api.log_call(
+      p_settings  => l_settings
+    , p_call_type => 'decide'
+    , p_provider  => p_provider
+    , p_model     => p_model
+    , p_started   => l_started
+    , p_result    => l_result
+    );
+
+    return l_result;
+  exception
+    when others then
+      uc_ai_usage_api.log_call(
+        p_settings   => l_settings
+      , p_call_type  => 'decide'
+      , p_provider   => p_provider
+      , p_model      => p_model
+      , p_started    => l_started
+      , p_error_code => sqlcode
+      );
+      raise;
   end decide;
 
   procedure reset_globals
@@ -448,6 +710,7 @@ create or replace package body uc_ai as
     g_provider_override := null;
     g_max_tool_calls := null;
     g_transfer_timeout := null;
+    g_usage_log := null;
     g_extra_headers.delete();
     g_extra_body := null;
     g_provider_tools := null;
@@ -492,6 +755,7 @@ create or replace package body uc_ai as
     uc_ai_oci.g_region := 'us-ashburn-1';
     uc_ai_oci.g_apex_web_credential := null;
     uc_ai_oci.g_use_responses_api := true;
+    uc_ai_oci.g_max_tokens := 4096;
 
     -- Reset xAI global variables
     uc_ai_xai.g_reasoning_effort := 'low';

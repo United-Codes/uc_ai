@@ -2,11 +2,16 @@
  * Homepage animation: one refund request through an orchestrator and two
  * specialist agents.
  *
- * The picture is one fixed 1600x900 canvas of HTML cards. A camera transform
- * on `.af-canvas` zooms and pans to the part of the canvas the current scene
- * is about, so a card can carry readable detail without the whole diagram
- * shrinking. Because `.af-viewport` has a fixed aspect ratio, the frame never
+ * The picture is one fixed 1660x800 canvas of HTML cards. A camera transform
+ * on `.af-canvas` pans to the part of the canvas the current shot is about, at
+ * one working zoom, so a card can carry readable detail without the whole
+ * diagram shrinking. It zooms out only for the overview at the start and the
+ * end. Because `.af-viewport` has a fixed aspect ratio, the frame never
  * changes height while playing.
+ *
+ * Nothing changes size while the camera moves. Cards fold before it leaves
+ * and open after it arrives; the clock in story.ts (`ENTRIES`) schedules that,
+ * and the transitions here are sized to match it.
  *
  * Sizes inside the canvas are in canvas units (px at scale 1). Sizes outside
  * it are in rem.
@@ -85,7 +90,8 @@
 	will-change: transform;
 }
 
-.af-static .af-canvas {
+.af-static .af-canvas,
+.af-canvas.is-unmeasured {
 	transition: none;
 }
 
@@ -98,12 +104,18 @@
  */
 .af-boundary-label {
 	display: inline-flex;
+	transition: opacity 250ms ease;
 	align-items: center;
 	gap: 9px;
 	margin: -4px 0 0 -6px;
 	border-radius: 8px;
 	background: var(--af-panel);
 	padding: 3px 8px;
+}
+
+/* Off camera, the label fades rather than leaving a cropped half word. */
+.af-boundary-label.is-hidden {
+	opacity: 0;
 }
 
 .af-boundary-db {
@@ -138,7 +150,22 @@
 .af-canvas.is-far .af-plan,
 .af-canvas.is-far .af-note,
 .af-canvas.is-far .af-msg {
-	display: none;
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		opacity 200ms ease,
+		visibility 0s linear 200ms;
+}
+
+/* The far view's larger labels grow and shrink with the cards. */
+.af-node-title,
+.af-boundary-db,
+.af-boundary-uc,
+.af-icon {
+	transition:
+		font-size 300ms ease,
+		width 300ms ease,
+		height 300ms ease;
 }
 
 /* Sized to fit the narrowest card, which is the orchestrator at 300 units. */
@@ -146,8 +173,12 @@
 	font-size: 34px;
 }
 
+/*
+ * Smaller than the titles, so the label ends left of where the orchestrator's
+ * wire leaves the database (x 625 on the canvas).
+ */
 .af-canvas.is-far .af-boundary-db {
-	font-size: 34px;
+	font-size: 28px;
 }
 
 .af-canvas.is-far .af-boundary-uc {
@@ -185,12 +216,33 @@
 }
 
 /*
+ * A card's body fades with the card's state rather than blinking. The hidden
+ * state waits for the fade before it turns visibility off, and the shown state
+ * turns it on at once, so both directions animate.
+ */
+.af-node > :not(.af-node-head, .af-tool-head, .af-boundary-label) {
+	transition:
+		opacity 250ms ease,
+		visibility 0s linear 0s;
+}
+
+/*
  * A dimmed card keeps its title as a landmark and hides its body, so no
  * half-legible paragraph competes with the lit node. A tool row's head is its
  * whole body, so it is spared.
  */
-.af-node.is-dim > :not(.af-node-head, .af-tool-head) {
+.af-node.is-dim > :not(.af-node-head, .af-tool-head, .af-boundary-label) {
+	opacity: 0;
 	visibility: hidden;
+	transition:
+		opacity 200ms ease,
+		visibility 0s linear 200ms;
+}
+
+/* Detail of the scene that is ending, fading before the camera moves on. */
+.af-canvas .af-node.is-leaving {
+	opacity: 0;
+	transition: opacity 200ms ease;
 }
 
 .af-node.is-lit {
@@ -362,19 +414,28 @@
 
 /* ------------------------------------------------------------------ tools */
 
-/* The two cards that grow: the conversation, and the agent whose turn it is. */
+/*
+ * The cards that change size: the conversation, the orchestrator in the far
+ * view, and the agent whose turn it is. An agent also moves, because the
+ * Policy agent's open card starts higher than its compact one. The duration is
+ * `ARRIVE_MS` and `LEAVE_MS` in story.ts, so a card has finished changing
+ * before the camera moves or the story goes on.
+ */
 .af-node--user,
+.af-node--orchestrator,
 .af-node--agent {
 	transition:
-		height 400ms cubic-bezier(0.4, 0, 0.2, 1),
+		height 380ms cubic-bezier(0.4, 0, 0.2, 1),
+		top 380ms cubic-bezier(0.4, 0, 0.2, 1),
 		opacity 300ms ease,
 		border-color 300ms ease,
-		box-shadow 300ms ease;
+		box-shadow 300ms ease,
+		transform 300ms ease;
 }
 
 /*
- * Detail fades in where the camera is. Nothing fades out: by the time an
- * agent's turn is over the camera has already moved on.
+ * Detail fades in where the camera is, once its card is nearly open, and
+ * fades out (`.is-leaving`) before the camera moves on.
  */
 .af-node--tool,
 .af-node--table {
@@ -791,6 +852,10 @@
 	font-weight: 600;
 }
 
+.af-caption-text {
+	animation: af-fade 300ms ease-out;
+}
+
 .af-controls {
 	display: flex;
 	flex-wrap: nowrap;
@@ -1072,6 +1137,7 @@
 }
 
 .af-static .af-answer,
+.af-static .af-caption-text,
 .af-static .af-note,
 .af-static .af-msg,
 .af-static .af-node--tool,

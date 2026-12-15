@@ -91,6 +91,7 @@ export default defineConfig({
 							label: "Core Features",
 							items: [
 								"guides/tools",
+								"guides/tool-approval",
 								"guides/programmatic-tool-calling",
 								"guides/file_analysis",
 								"guides/reasoning",
@@ -98,6 +99,7 @@ export default defineConfig({
 								"guides/prompt-profiles",
 								"guides/toon",
 								"guides/event-callbacks",
+								"guides/usage-log",
 							],
 							collapsed: true,
 						},
@@ -126,6 +128,7 @@ export default defineConfig({
 								"guides/apex-chat-plugin",
 								"guides/chat-widgets",
 								"guides/chat-widgets-custom-types",
+								"guides/chat-client-tools",
 							],
 						},
 						{

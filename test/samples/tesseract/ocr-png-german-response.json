@@ -1,0 +1,55 @@
+{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"1\">\n<meta name=\"img:height\" content=\"300\">\n<meta name=\"img:width\" content=\"1400\">\n<meta name=\"img:Document ImageModificationTime\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"img:tIME\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"tiff:ImageLength\" content=\"300\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"tk:resource-name\" content=\"german.png\">\n<meta name=\"img:Data BitsPerSample\" content=\"8\">\n<meta name=\"img:cHRM\" content=\"whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:bKGD bKGD_Grayscale\" content=\"255\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"GRAY\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"12541\">\n<meta name=\"tiff:BitsPerSample\" content=\"8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Chroma BackgroundColor\" content=\"red=255, green=255, blue=255\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.CompositeParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"1400\">\n<meta name=\"img:IHDR\" content=\"width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<title></title>\n</head>\n<body><div class=\"ocr\">Gr\u00f6\u00dfen\u00e4nderung f\u00fcr B\u00fcrogeb\u00e4ude\nStra\u00dfe: M\u00fcllerstra\u00dfe 12, K\u00f6ln\n\n\u00dcberm\u00e4\u00dfige Geb\u00fchren \u00e45U\u00df\n</div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}

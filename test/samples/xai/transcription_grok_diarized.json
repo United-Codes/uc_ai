@@ -1,0 +1,85 @@
+{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": "en",
+  "duration": 4.068,
+  "words": [
+    {
+      "text": "The",
+      "start": 0.06,
+      "end": 0.14,
+      "speaker": 0
+    },
+    {
+      "text": "quarterly",
+      "start": 0.2,
+      "end": 0.641,
+      "speaker": 0
+    },
+    {
+      "text": "report",
+      "start": 0.721,
+      "end": 1.062,
+      "speaker": 0
+    },
+    {
+      "text": "is",
+      "start": 1.122,
+      "end": 1.202,
+      "speaker": 0
+    },
+    {
+      "text": "due",
+      "start": 1.242,
+      "end": 1.403,
+      "speaker": 0
+    },
+    {
+      "text": "on",
+      "start": 1.463,
+      "end": 1.543,
+      "speaker": 0
+    },
+    {
+      "text": "Friday.",
+      "start": 1.623,
+      "end": 2.064,
+      "speaker": 0
+    },
+    {
+      "text": "Please",
+      "start": 2.365,
+      "end": 2.645,
+      "speaker": 0
+    },
+    {
+      "text": "send",
+      "start": 2.685,
+      "end": 2.886,
+      "speaker": 0
+    },
+    {
+      "text": "it",
+      "start": 2.926,
+      "end": 3.006,
+      "speaker": 0
+    },
+    {
+      "text": "to",
+      "start": 3.046,
+      "end": 3.106,
+      "speaker": 0
+    },
+    {
+      "text": "Michael",
+      "start": 3.166,
+      "end": 3.507,
+      "speaker": 0
+    },
+    {
+      "text": "Scott.",
+      "start": 3.587,
+      "end": 3.968,
+      "speaker": 0
+    }
+  ]
+}

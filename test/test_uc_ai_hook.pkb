@@ -144,6 +144,27 @@ create or replace package body test_uc_ai_hook as
   end before_receives_context;
 
 
+  procedure qualified_own_schema_fires
+  as
+    l_res json_object_t;
+  begin
+    -- The UC AI Chat plug-in registers SCHEMA.UC_AI_CHAT_HOOK. In a schema named
+    -- UC_AI (the dev schema), that name resolved to the package UC_AI and the
+    -- dispatch failed with PLS-00302 instead of calling the hook.
+    test_uc_ai_hook_stub.g_before_raise := true;
+    uc_ai_agents_api.set_execution_hook(sys_context('userenv', 'current_schema') || '.' || gc_stub_pkg);
+
+    begin
+      l_res := uc_ai_agents_api.execute_agent(p_agent_code => gc_agent_code);
+      ut.fail('Expected the hook veto to abort execution');
+    exception
+      when others then
+        ut.expect(sqlcode, 'the hook ran and vetoed').to_equal(test_uc_ai_hook_stub.c_before_veto_code);
+    end;
+    ut.expect(test_uc_ai_hook_stub.g_before_count).to_equal(1);
+  end qualified_own_schema_fires;
+
+
   procedure after_fires_on_failure
   as
     l_res json_object_t;

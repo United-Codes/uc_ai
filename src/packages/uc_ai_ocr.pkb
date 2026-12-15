@@ -1,4 +1,5 @@
 create or replace package body uc_ai_ocr as
+  -- @dblinter ignore(g-7210): the provider adapters share the private helpers of this body (result shape, options, pages); a package per adapter would have to make them public
 
   c_scope_prefix constant varchar2(31 char) := lower($$plsql_unit) || '.';
 
@@ -24,6 +25,12 @@ create or replace package body uc_ai_ocr as
     c_mime_pdf || ',image/png,image/jpeg,image/webp,image/avif,' || c_mime_docx || ',' || c_mime_pptx;
   c_types_oci     constant varchar2(1000 char) := c_mime_pdf || ',image/png,image/jpeg,image/tiff';
   c_types_ollama  constant varchar2(1000 char) := 'image/png,image/jpeg,image/webp';
+  -- the types Tika hands to Tesseract (images) or to its PDF parser
+  c_types_tesseract constant varchar2(1000 char) := c_mime_pdf || ',image/png,image/jpeg,image/tiff,image/bmp,image/gif';
+
+  -- Tesseract through an Apache Tika server (Tika's default port)
+  c_tesseract_base_url constant varchar2(100 char) := 'http://localhost:9998';
+  c_tesseract_model    constant varchar2(100 char) := 'tesseract';
 
   -- OCI Document Understanding
   c_oci_url_prefix   constant varchar2(100 char) := 'https://document.aiservice.';
@@ -72,6 +79,7 @@ create or replace package body uc_ai_ocr as
       when uc_ai.c_provider_mistral then c_types_mistral
       when uc_ai.c_provider_oci     then c_types_oci
       when uc_ai.c_provider_ollama  then c_types_ollama
+      when uc_ai.c_provider_tesseract then c_types_tesseract
     end;
   end supported_media_types;
 
@@ -1616,6 +1624,556 @@ create or replace package body uc_ai_ocr as
   end ocr_ollama;
 
 
+  -- ---- Tesseract adapter (Apache Tika server) ---------------------------------
+
+  function tesseract_url (
+    p_settings   in uc_ai_settings.t_settings
+  , p_use_config in boolean
+  ) return varchar2
+  as
+  begin
+    -- the json handler returns the metadata and the XHTML content as one object
+    return rtrim(coalesce(p_settings.base_url, c_tesseract_base_url), '/')
+           || case when p_use_config then '/tika/config/json/html' else '/tika/json/html' end;
+  end tesseract_url;
+
+
+  /*
+   * Make sure that pio_parent has the object p_key. A missing or null key gets a
+   * new object; a value that is not an object raises -20503.
+   */
+  procedure add_child_object (
+    pio_parent in out nocopy json_object_t
+  , p_key      in            varchar2
+  , p_scope    in            varchar2
+  )
+  as
+  begin
+    if not pio_parent.has(p_key) or pio_parent.get(p_key).is_null then
+      pio_parent.put(p_key, json_object_t());
+    elsif not pio_parent.get(p_key).is_object then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => p_scope
+      , p0           => 'OCR option config.' || p_key
+      , p1           => 'it must be a JSON object'
+      );
+    end if;
+  end add_child_object;
+
+
+  /*
+   * A string option, null when it is missing or JSON null. Another type or an
+   * empty string raises -20503.
+   */
+  function string_option (
+    p_options in json_object_t
+  , p_key     in varchar2
+  , p_scope   in varchar2
+  ) return varchar2
+  as
+    l_value varchar2(4000 char);
+  begin
+    if p_options is null or not p_options.has(p_key) or p_options.get(p_key).is_null then
+      return null;
+    end if;
+
+    if p_options.get(p_key).is_string then
+      l_value := trim(p_options.get_string(p_key));
+    end if;
+
+    if l_value is null then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => p_scope
+      , p0           => 'OCR option ' || p_key
+      , p1           => 'it must be a string that is not empty'
+      );
+    end if;
+
+    return l_value;
+  end string_option;
+
+
+  /*
+   * The Tika request config from the options config, language and ocr_strategy.
+   * Null when none of them is set: the request then goes to the endpoint that
+   * needs no allowPerRequestConfig on the server.
+   */
+  function tesseract_config (
+    p_options in json_object_t
+  , p_scope   in varchar2
+  ) return json_object_t
+  as
+    l_config   json_object_t;
+    l_language varchar2(4000 char);
+    l_strategy varchar2(4000 char);
+    l_parser   json_object_t;
+    l_ocr      json_object_t;
+  begin
+    if p_options is null then
+      return null;
+    end if;
+
+    if p_options.has('extra_body') and not p_options.get('extra_body').is_null then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => p_scope
+      , p0           => 'OCR option extra_body'
+      , p1           => 'provider ' || uc_ai.c_provider_tesseract || ' sends a file, not a JSON body. Use the option config'
+      );
+    end if;
+
+    if p_options.has('config') and not p_options.get('config').is_null then
+      if not p_options.get('config').is_object then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => p_scope
+        , p0           => 'OCR option config'
+        , p1           => 'it must be a JSON object (a Tika request configuration)'
+        );
+      end if;
+      -- a copy: the language and strategy below must not change the caller's object
+      l_config := json_object_t.parse(p_options.get_object('config').to_clob);
+    end if;
+
+    l_language := string_option(p_options, 'language', p_scope);
+    l_strategy := lower(string_option(p_options, 'ocr_strategy', p_scope));
+
+    if l_strategy is not null and l_strategy not in ('auto', 'no_ocr', 'ocr_only', 'ocr_and_text_extraction') then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => p_scope
+      , p0           => 'OCR option ocr_strategy'
+      , p1           => 'use auto, no_ocr, ocr_only or ocr_and_text_extraction'
+      );
+    end if;
+
+    if l_config is null and l_language is null and l_strategy is null then
+      return null;
+    end if;
+
+    l_config := coalesce(l_config, json_object_t());
+
+    -- get_object returns a live handle: a put on it changes l_config
+    if l_language is not null then
+      add_child_object(l_config, 'tesseract-ocr-parser', p_scope);
+      l_parser := l_config.get_object('tesseract-ocr-parser');
+      l_parser.put('language', l_language);
+    end if;
+
+    if l_strategy is not null then
+      add_child_object(l_config, 'pdf-parser', p_scope);
+      l_parser := l_config.get_object('pdf-parser');
+      add_child_object(l_parser, 'ocr', p_scope);
+      -- @dblinter ignore(g-2135): l_ocr is a live handle into l_config; the put below is the use
+      l_ocr := l_parser.get_object('ocr');
+      l_ocr.put('strategy', l_strategy);
+    end if;
+
+    return l_config;
+  end tesseract_config;
+
+
+  /*
+   * The XML entities Tika writes (lt, gt, quot, apos, #39, nbsp, amp) as text.
+   * amp goes last, so an escaped entity stays text. The ampersand is chr(38):
+   * a literal one would make SQL*Plus prompt for a substitution variable.
+   */
+  function decode_entities (
+    p_text in clob
+  ) return clob
+  as
+    c_amp constant varchar2(1 char) := chr(38);
+    l_text clob := p_text;
+  begin
+    l_text := replace(l_text, c_amp || 'lt;', '<');
+    l_text := replace(l_text, c_amp || 'gt;', '>');
+    l_text := replace(l_text, c_amp || 'quot;', '"');
+    l_text := replace(l_text, c_amp || 'apos;', '''');
+    l_text := replace(l_text, c_amp || '#39;', '''');
+    l_text := replace(l_text, c_amp || 'nbsp;', ' ');
+    l_text := replace(l_text, c_amp || 'amp;', c_amp);
+    return l_text;
+  end decode_entities;
+
+
+  /*
+   * The text of an XHTML fragment without its tags, on one line.
+   */
+  function html_inline_text (
+    p_html in clob
+  ) return clob
+  as
+  begin
+    return decode_entities(regexp_replace(regexp_replace(p_html, '<[^>]*>', ' '), '[[:space:]]+', ' '));
+  end html_inline_text;
+
+
+  /*
+   * A Markdown table from an XHTML table. Row 1 is the header row, as Markdown
+   * needs one; short rows get empty cells. Null when the table has no cell.
+   */
+  function html_table_markdown (
+    p_table in clob
+  ) return clob
+  as
+    l_result clob;
+    l_row    clob;
+    l_line   clob;
+    l_cells  pls_integer;
+    l_max    pls_integer := 0;
+    l_rows   pls_integer;
+  begin
+    l_rows := regexp_count(p_table, '<tr[ >]', 1, 'i');
+
+    <<width_loop>>
+    for r in 1 .. l_rows loop
+      l_row := regexp_substr(p_table, '<tr[ >].*?</tr>', 1, r, 'in');
+      l_max := greatest(l_max, regexp_count(l_row, '<t[dh][ >]', 1, 'i'));
+    end loop width_loop;
+
+    if l_max = 0 then
+      return null;
+    end if;
+
+    sys.dbms_lob.createtemporary(l_result, true);
+
+    <<row_loop>>
+    for r in 1 .. l_rows loop
+      l_row   := regexp_substr(p_table, '<tr[ >].*?</tr>', 1, r, 'in');
+      l_cells := regexp_count(l_row, '<t[dh][ >]', 1, 'i');
+      l_line  := '|';
+
+      <<cell_loop>>
+      for c in 1 .. l_max loop
+        l_line := l_line || ' '
+                  || case when c <= l_cells
+                          then markdown_cell(html_inline_text(
+                                 regexp_substr(l_row, '<t[dh][ >].*?</t[dh]>', 1, c, 'in')))
+                     end
+                  || ' |';
+      end loop cell_loop;
+
+      sys.dbms_lob.append(l_result, l_line || chr(10));
+
+      if r = 1 then
+        l_line := '|';
+        <<sep_loop>>
+        for c in 1 .. l_max loop
+          l_line := l_line || ' --- |';
+        end loop sep_loop;
+        sys.dbms_lob.append(l_result, l_line || chr(10));
+      end if;
+    end loop row_loop;
+
+    return l_result;
+  end html_table_markdown;
+
+
+  /*
+   * The text of one page of Tika XHTML as Markdown: tables become Markdown
+   * tables, paragraphs are separated by a blank line, the line breaks of the OCR
+   * text stay. Other markup is removed.
+   */
+  function html_page_markdown (
+    p_html in clob
+  ) return clob
+  as
+    l_html   clob := p_html;
+    l_out    clob;
+    l_tables_arr t_clob_tab;
+    l_start  pls_integer;
+    l_end    pls_integer;
+    l_marker varchar2(20 char);
+    l_table  clob;
+    l_rest   clob;
+  begin
+    -- 1. tables become placeholders, so the rules below do not touch their text
+    sys.dbms_lob.createtemporary(l_out, true);
+    <<table_loop>>
+    loop
+      l_start := regexp_instr(l_html, '<table[ >]', 1, 1, 0, 'i');
+      exit table_loop when nvl(l_start, 0) = 0;
+      l_end := regexp_instr(l_html, '</table>', l_start, 1, 1, 'i');
+      exit table_loop when nvl(l_end, 0) = 0;
+
+      if l_start > 1 then
+        sys.dbms_lob.append(l_out, substr(l_html, 1, l_start - 1));
+      end if;
+      l_tables_arr(l_tables_arr.count) := html_table_markdown(substr(l_html, l_start, l_end - l_start));
+      sys.dbms_lob.append(l_out, '<p>' || chr(1) || (l_tables_arr.count - 1) || chr(1) || '</p>');
+      l_html := substr(l_html, l_end);
+    end loop table_loop;
+    if l_html is not null and sys.dbms_lob.getlength(l_html) > 0 then
+      sys.dbms_lob.append(l_out, l_html);
+    end if;
+    l_html := l_out;
+
+    -- 2. block ends become line breaks, then every tag goes
+    l_html := regexp_replace(l_html, '<br[^>]*>', chr(10), 1, 0, 'i');
+    l_html := regexp_replace(l_html, '<li[^>]*>', chr(10) || '- ', 1, 0, 'i');
+    l_html := regexp_replace(l_html, '</(p|div|h[1-6]|li|ul|ol)>', chr(10) || chr(10), 1, 0, 'i');
+    l_html := regexp_replace(l_html, '<[^>]*>');
+    l_html := decode_entities(l_html);
+
+    -- 3. tidy the whitespace: no tab or trailing space, at most one blank line
+    l_html := replace(l_html, chr(13));
+    l_html := regexp_replace(l_html, '[ ' || chr(9) || ']+' || chr(10), chr(10));
+    l_html := regexp_replace(l_html, chr(10) || '[ ' || chr(9) || ']+', chr(10));
+    l_html := regexp_replace(l_html, chr(10) || '{3,}', chr(10) || chr(10));
+    l_html := regexp_replace(l_html, '^[[:space:]]+|[[:space:]]+$');
+
+    -- 4. the tables go back in; spliced, as replace() fails on a value over 32k
+    <<splice_loop>>
+    for i in 0 .. l_tables_arr.count - 1 loop
+      l_marker := chr(1) || i || chr(1);
+      l_start  := nvl(instr(l_html, l_marker), 0);
+      continue when l_start = 0;
+      l_out := null;
+      sys.dbms_lob.createtemporary(l_out, true);
+      if l_start > 1 then
+        sys.dbms_lob.append(l_out, substr(l_html, 1, l_start - 1));
+      end if;
+      l_table := rtrim(l_tables_arr(i), chr(10));
+      if l_table is not null then
+        sys.dbms_lob.append(l_out, l_table);
+      end if;
+      l_rest := substr(l_html, l_start + length(l_marker));
+      if l_rest is not null then
+        sys.dbms_lob.append(l_out, l_rest);
+      end if;
+      l_html := l_out;
+    end loop splice_loop;
+
+    return coalesce(regexp_replace(l_html, '^[[:space:]]+|[[:space:]]+$'), empty_clob());
+  end html_page_markdown;
+
+
+  /*
+   * The pages of Tika XHTML. A PDF has one <div class="page"> per page; an image
+   * has none and is one page.
+   */
+  function tesseract_pages (
+    p_html in clob
+  ) return t_clob_tab
+  as
+    l_body   clob;
+    l_pages_arr  t_clob_tab;
+    l_start  pls_integer;
+    l_next   pls_integer;
+    c_marker constant varchar2(30 char) := '<div class="page">';
+  begin
+    l_start := nvl(regexp_instr(p_html, '<body[^>]*>', 1, 1, 1, 'i'), 0);
+    if l_start = 0 then
+      l_body := p_html;
+    else
+      l_body := substr(p_html, l_start);
+    end if;
+    l_body := regexp_replace(l_body, '</body>.*$', null, 1, 1, 'in');
+
+    l_start := nvl(instr(l_body, c_marker), 0);
+    if l_start = 0 then
+      l_pages_arr(0) := l_body;
+      return l_pages_arr;
+    end if;
+
+    <<page_loop>>
+    loop
+      l_next := nvl(instr(l_body, c_marker, l_start + 1), 0);
+      l_pages_arr(l_pages_arr.count) := case when l_next = 0
+                                     then substr(l_body, l_start + length(c_marker))
+                                     else substr(l_body, l_start + length(c_marker), l_next - l_start - length(c_marker))
+                                end;
+      exit page_loop when l_next = 0;
+      l_start := l_next;
+    end loop page_loop;
+
+    return l_pages_arr;
+  end tesseract_pages;
+
+
+  /*
+   * The first line of a Tika exception text; the stack trace is left out.
+   */
+  function first_line (
+    p_text in clob
+  ) return varchar2
+  as
+  begin
+    return substr(regexp_substr(p_text, '^[^' || chr(10) || ']*'), 1, 1000);
+  end first_line;
+
+
+  function ocr_tesseract (
+    p_document   in blob
+  , p_media_type in varchar2
+  , p_options    in json_object_t
+  , p_settings   in uc_ai_settings.t_settings
+  ) return json_object_t
+  as
+    l_scope          uc_ai_logger.scope := c_scope_prefix || 'ocr_tesseract';
+    l_config         json_object_t;
+    l_config_clob    clob;
+    l_url            varchar2(4000 char);
+    l_parts          apex_web_service.t_multipart_parts;
+    l_body           blob;
+    l_method         varchar2(10 char);
+    l_web_credential varchar2(255 char);
+    l_resp           clob;
+    l_status         number;
+    l_resp_json      json_object_t;
+    l_keys           json_key_list;
+    l_content        clob;
+    l_page_html_arr      t_clob_tab;
+    l_pages_opt      json_array_t;
+    l_pages_arr          json_array_t := json_array_t();
+    l_page           json_object_t;
+    l_markdown       clob;
+    l_has_text       boolean := false;
+    l_usage          json_object_t := json_object_t();
+    l_warnings       json_array_t := json_array_t();
+    l_page_count     number;
+  begin
+    l_pages_opt := pages_option(p_options, l_scope);
+    l_config    := tesseract_config(p_options, l_scope);
+    l_url       := tesseract_url(p_settings, l_config is not null);
+
+    apex_web_service.clear_request_headers;
+    uc_ai_settings.apply_extra_headers(p_settings);
+
+    if l_config is null then
+      -- the raw file; Tika detects the type, the header is a hint
+      l_method := 'PUT';
+      l_body   := p_document;
+      apex_web_service.set_request_headers('Content-Type', p_media_type, p_reset => false);
+    else
+      -- multipart: the file and the request config. Needs allowPerRequestConfig on the server
+      l_method      := 'POST';
+      l_config_clob := l_config.to_clob;
+      apex_web_service.append_to_multipart(
+        p_multipart    => l_parts
+      , p_name         => 'file'
+      , p_filename     => 'document'
+      , p_content_type => p_media_type
+      , p_body_blob    => p_document
+      );
+      apex_web_service.append_to_multipart(
+        p_multipart    => l_parts
+      , p_name         => 'config'
+      , p_content_type => 'application/json'
+      , p_body         => l_config_clob
+      );
+      -- also sets the Content-Type header with the boundary
+      l_body := apex_web_service.generate_request_body(l_parts);
+    end if;
+
+    l_web_credential := p_settings.apex_web_credential;
+
+    -- Never log the body: it holds the whole document
+    uc_ai_logger.log(
+      'Calling Tesseract OCR (Tika) at ' || l_url || '. Web Credential: ' || nvl(l_web_credential, 'null')
+    , l_scope
+    , 'source=' || p_media_type || ', ' || sys.dbms_lob.getlength(p_document) || ' bytes'
+      || ', option keys=' || nvl(option_keys(p_options), 'none')
+      || case when l_config_clob is not null then ', config=' || substr(l_config_clob, 1, 2000) end
+    );
+
+    l_resp := uc_ai_http.send_blob(
+      p_url                  => l_url
+    , p_http_method          => l_method
+    , p_body_blob            => l_body
+    , p_credential_static_id => l_web_credential
+    , p_transfer_timeout     => coalesce(p_settings.transfer_timeout, c_transfer_timeout)
+    );
+    l_status := apex_web_service.g_status_code;
+
+    -- Tika reports a request error as plain text, not JSON
+    if nvl(l_status, 0) >= 400 then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_provider_response
+      , p_scope      => l_scope
+      , p0           => 'Tesseract'
+      , p1           => 'HTTP ' || l_status || ': ' || rtrim(first_line(substr(l_resp, 1, 1000)), '.')
+                        || case when l_status = 403 and l_config is not null
+                                then '. The options language, ocr_strategy and config need'
+                                     || ' "server": {"allowPerRequestConfig": true} in the Tika configuration'
+                           end
+      , p_extra      => l_resp
+      );
+    end if;
+
+    l_resp_json := uc_ai_error.parse_json_response(l_resp, 'Tesseract', l_scope);
+
+    -- a 200 can still hold a failure: the parse failed for the whole document
+    if l_resp_json.has('tk:exception:container-exception') then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_provider_response
+      , p_scope      => l_scope
+      , p0           => 'Tesseract'
+      , p1           => first_line(l_resp_json.get_clob('tk:exception:container-exception'))
+      , p_extra      => l_resp
+      );
+    end if;
+
+    -- other exceptions (an embedded file, a warning) do not stop the result
+    l_keys := l_resp_json.get_keys;
+    <<key_loop>>
+    for i in 1 .. l_keys.count loop
+      if l_keys(i) like 'tk:exception:%' and l_resp_json.get(l_keys(i)).is_string then
+        l_warnings.append(first_line(l_resp_json.get_clob(l_keys(i))));
+      end if;
+    end loop key_loop;
+
+    if l_resp_json.has('tk:content') and l_resp_json.get('tk:content').is_string then
+      l_content := l_resp_json.get_clob('tk:content');
+    end if;
+
+    l_page_html_arr := tesseract_pages(coalesce(l_content, empty_clob()));
+
+    <<page_loop>>
+    for i in 0 .. l_page_html_arr.count - 1 loop
+      continue when l_pages_opt is not null and not page_selected(l_pages_opt, i);
+
+      l_markdown := html_page_markdown(l_page_html_arr(i));
+      if sys.dbms_lob.getlength(l_markdown) > 0 then
+        l_has_text := true;
+      end if;
+
+      l_page := json_object_t();
+      l_page.put('index', i);
+      l_page.put('markdown', l_markdown);
+      l_pages_arr.append(l_page);
+    end loop page_loop;
+
+    if not l_has_text then
+      l_warnings.append('Tesseract found no text');
+    end if;
+
+    -- a PDF states its page count; an image is one page
+    if l_resp_json.has('xmpTPg:NPages') and l_resp_json.get('xmpTPg:NPages').is_string then
+      l_page_count := to_number(l_resp_json.get_string('xmpTPg:NPages') default null on conversion error);
+    end if;
+    l_usage.put('pages', coalesce(l_page_count, l_page_html_arr.count));
+    l_usage.put('bytes', sys.dbms_lob.getlength(p_document));
+
+    uc_ai_logger.log(
+      'Tesseract OCR response'
+    , l_scope
+    , 'pages=' || l_page_html_arr.count || ', warnings=' || l_warnings.get_size
+      || ', response length=' || sys.dbms_lob.getlength(l_resp)
+    );
+
+    return new_result(
+      p_pages    => l_pages_arr
+    , p_usage    => l_usage
+    , p_model    => c_tesseract_model
+    , p_warnings => l_warnings
+    , p_raw      => l_resp_json
+    );
+  end ocr_tesseract;
+
+
   -- ---- dispatcher -------------------------------------------------------------
 
   function ocr (
@@ -1635,12 +2193,15 @@ create or replace package body uc_ai_ocr as
     l_media_type := normalize_media_type(p_media_type);
 
     -- 1. provider: null, unknown and providers without OCR raise the same error
-    if p_provider is null or p_provider not in (uc_ai.c_provider_mistral, uc_ai.c_provider_oci, uc_ai.c_provider_ollama) then
+    if p_provider is null
+      or p_provider not in (uc_ai.c_provider_mistral, uc_ai.c_provider_oci, uc_ai.c_provider_ollama, uc_ai.c_provider_tesseract)
+    then
       uc_ai_error.raise_error(
         p_error_code => uc_ai_error.c_err_unknown_provider
       , p_scope      => l_scope
       , p_message    => 'Provider %0 has no OCR support. OCR providers: '
                         || uc_ai.c_provider_mistral || ', ' || uc_ai.c_provider_oci || ', ' || uc_ai.c_provider_ollama
+                        || ', ' || uc_ai.c_provider_tesseract
       , p0           => nvl(p_provider, 'null')
       );
     end if;
@@ -1698,6 +2259,15 @@ create or replace package body uc_ai_ocr as
         p_document   => p_document
       , p_media_type => l_media_type
       , p_model      => p_model
+      , p_options    => p_options
+      , p_settings   => p_settings
+      );
+    end if;
+
+    if p_provider = uc_ai.c_provider_tesseract then
+      return ocr_tesseract(
+        p_document   => p_document
+      , p_media_type => l_media_type
       , p_options    => p_options
       , p_settings   => p_settings
       );

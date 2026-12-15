@@ -1,0 +1,39 @@
+{
+  "img:Chroma NumChannels": "3",
+  "img:height": "200",
+  "img:width": "200",
+  "tiff:ImageLength": "200",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "img:Data BitsPerSample": "8 8 8",
+  "tk:content-type-magic-detected": "image/png",
+  "img:Chroma ColorSpaceType": "RGB",
+  "img:Compression CompressionTypeName": "deflate",
+  "tiff:BitsPerSample": "8 8 8",
+  "Content-Length": "32865",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:UnknownChunks UnknownChunk": "eXIf",
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"3\">\n<meta name=\"img:height\" content=\"200\">\n<meta name=\"img:width\" content=\"200\">\n<meta name=\"tiff:ImageLength\" content=\"200\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"img:Data BitsPerSample\" content=\"8 8 8\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"RGB\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"32865\">\n<meta name=\"tiff:BitsPerSample\" content=\"8 8 8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:UnknownChunks UnknownChunk\" content=\"eXIf\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"200\">\n<meta name=\"img:IHDR\" content=\"width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<meta name=\"img:sRGB\" content=\"Perceptual\">\n<title></title>\n</head>\n<body><div class=\"ocr\"></div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "200",
+  "img:IHDR": "width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "img:sRGB": "Perceptual",
+  "tk:content-handler-type": "HTML"
+}

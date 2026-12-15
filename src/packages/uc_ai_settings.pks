@@ -45,11 +45,22 @@ as
   , ctx_created_by                 varchar2(255 char)
   , ctx_session_id                 varchar2(255 char)
   , ctx_apex_app_id                number
+    -- execution row of the active run, acting principal and approver (see
+    -- uc_ai.t_exec_context); used by the tool approval gate
+  , ctx_exec_id                    number
+  , ctx_acting_user                varchar2(255 char)
+  , ctx_approver                   varchar2(30 char)
+  , ctx_approval_ttl_minutes       pls_integer
     -- Run context bound to this run: name/value pairs (document_id, ...) as a
     -- JSON object. Threaded down so execute_tool can hand it to every tool
     -- under uc_ai.c_run_context_key. Comes from the execution context inside an
     -- agent run, otherwise from the caller's p_run_context.
   , ctx_run_context                clob
+    -- Run context for the usage log row only: the caller's p_run_context keys plus
+    -- the run's keys (the run's keys win, the reserved uc_ai.c_run_context_key is
+    -- removed). Outside an agent run it is the caller's p_run_context. Tools never
+    -- see it: they get ctx_run_context.
+  , usage_run_context              clob
     -- common (from uc_ai.g_*)
   , base_url                       varchar2(4000 char)
   , provider_override              varchar2(4000 char)
@@ -64,6 +75,8 @@ as
   , extra_headers                  uc_ai.t_extra_headers
   , extra_body                     json_object_t
   , provider_tools                 json_array_t
+    -- usage log mode: null / autonomous (default), off or transaction (see uc_ai_usage_api)
+  , usage_log                      varchar2(20 char)
     -- openai
   , oa_use_responses_api           boolean
   , oa_reasoning_effort            varchar2(32 char)
@@ -127,7 +140,9 @@ as
    * p_run_context is the caller's run context (uc_ai.generate_text's
    * p_run_context, serialized). It applies only outside an agent run: when the
    * execution context carries an agent, that run's context wins, so a
-   * standalone argument can never widen or re-target a bound run.
+   * standalone argument can never widen or re-target a bound run. The usage log
+   * row is the one exception: its usage_run_context merges both (see
+   * t_settings.usage_run_context).
    */
   function build_from_globals(
     p_run_context in clob default null

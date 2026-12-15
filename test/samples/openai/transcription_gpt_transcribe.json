@@ -1,0 +1,12 @@
+{
+  "text": "The quarterly report is due on Friday, please send it to Michael Scott.",
+  "languages": [
+    {
+      "code": "en"
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}

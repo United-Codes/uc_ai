@@ -410,7 +410,7 @@ as
    * Validates the decision_config of a decision agent
    *
    * decision_config is a JSON object:
-   *   provider        string, required. A provider that supports uc_ai.decide: openai, typesafe or openrouter
+   *   provider        string, required. A provider that supports uc_ai.decide: openai, typesafe, openrouter or google
    *   model           string, optional. Null uses the default model of the provider
    *   state_template  string, required, not empty. The shared text state sent to the provider
    *   questions       object, required, at least one key. One entry per named question.
@@ -549,6 +549,15 @@ as
   procedure set_execution_hook(p_package_name in varchar2 default null);
 
   /*
+   * The hook package that UC AI calls in this session: the override of
+   * set_execution_hook, or else a VALID package UC_AI_HOOK in the UC AI
+   * schema. Null when there is none. A caller in another schema cannot see
+   * that package in the data dictionary, so it can ask here before it
+   * replaces the hook with an override.
+   */
+  function get_execution_hook return varchar2;
+
+  /*
    * Fires the optional per-tool-call hook (before_tool_call) on the resolved hook
    * package, if that package implements it. Called by uc_ai_tools_api at each
    * provider tool-call site, immediately before a tool runs. Exceptions PROPAGATE
@@ -619,8 +628,37 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_provider_override Provider for this run only, instead of the provider of the prompt
+   *                            profile. Profile and orchestrator agents only; any other agent type
+   *                            raises an error. Not inherited by nested runs. On a follow-up turn,
+   *                            the value passed on that call applies to that turn.
+   * @param p_model_override    Model for this run only, instead of the model of the prompt profile.
+   *                            Same rules as p_provider_override.
+   * @param p_config_override   JSON object deep-merged over the model_config_json of the prompt
+   *                            profile for this run only: nested objects merge key by key, an array
+   *                            or a scalar in the override replaces the profile value. A key the
+   *                            override does not name keeps the profile value. Same rules as
+   *                            p_provider_override.
+
+   * @param p_acting_user       User on whose behalf the run acts (top-level runs only; default: the
+   *                            caller, that is the APEX user or else the database user). A nested run
+   *                            inherits the acting user of the run it starts from and ignores this parameter.
+   * @param p_approver          Name of the component that can answer an approval request of a tool in
+   *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
+   *                            nobody can). Never inherited: a nested run cannot ask for approval.
+   *                            A label has 2 to 30 characters: a lower case letter, then lower case
+   *                            letters, digits and underscores. The prefix uc_ai_ is reserved: only
+   *                            'uc_ai_chat' and 'uc_ai_a2a' are accepted. Any other label raises an error.
+   * @param p_approval_ttl_minutes Minutes that a new approval request of this run waits for a decision,
+   *                            1 to 43200 (default null: 60). Top-level runs only, never inherited.
+   *                            Any other value raises an error. The time that a call has to start after
+   *                            an approval stays 60 minutes.
    *
-   * @return                    JSON result object
+   * @return                    JSON result object. When the run froze tool calls that wait for approval,
+   *                            the member pending_approvals lists them: [{"approvalId","toolCode",
+   *                            "expiresAt"}] (the status stays completed; no member when nothing waits).
+   *                            The requests belong to the transaction of the caller: commit after
+   *                            execute_agent, or a rollback deletes them.
    */
   function execute_agent(
     p_agent_code        in uc_ai_agents.code%type,
@@ -633,7 +671,13 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t;
 
 
@@ -663,8 +707,37 @@ as
    *                            first turn of a conversation only: a follow-up turn reuses the
    *                            system message of the stored history, so it ignores this parameter.
    *                            Null or empty text leaves the prompt unchanged.
+   * @param p_provider_override Provider for this run only, instead of the provider of the prompt
+   *                            profile. Profile and orchestrator agents only; any other agent type
+   *                            raises an error. Not inherited by nested runs. On a follow-up turn,
+   *                            the value passed on that call applies to that turn.
+   * @param p_model_override    Model for this run only, instead of the model of the prompt profile.
+   *                            Same rules as p_provider_override.
+   * @param p_config_override   JSON object deep-merged over the model_config_json of the prompt
+   *                            profile for this run only: nested objects merge key by key, an array
+   *                            or a scalar in the override replaces the profile value. A key the
+   *                            override does not name keeps the profile value. Same rules as
+   *                            p_provider_override.
+
+   * @param p_acting_user       User on whose behalf the run acts (top-level runs only; default: the
+   *                            caller, that is the APEX user or else the database user). A nested run
+   *                            inherits the acting user of the run it starts from and ignores this parameter.
+   * @param p_approver          Name of the component that can answer an approval request of a tool in
+   *                            this run, for example 'uc_ai_chat' (top-level runs only; default null:
+   *                            nobody can). Never inherited: a nested run cannot ask for approval.
+   *                            A label has 2 to 30 characters: a lower case letter, then lower case
+   *                            letters, digits and underscores. The prefix uc_ai_ is reserved: only
+   *                            'uc_ai_chat' and 'uc_ai_a2a' are accepted. Any other label raises an error.
+   * @param p_approval_ttl_minutes Minutes that a new approval request of this run waits for a decision,
+   *                            1 to 43200 (default null: 60). Top-level runs only, never inherited.
+   *                            Any other value raises an error. The time that a call has to start after
+   *                            an approval stays 60 minutes.
    *
-   * @return                    JSON result object
+   * @return                    JSON result object. When the run froze tool calls that wait for approval,
+   *                            the member pending_approvals lists them: [{"approvalId","toolCode",
+   *                            "expiresAt"}] (the status stays completed; no member when nothing waits).
+   *                            The requests belong to the transaction of the caller: commit after
+   *                            execute_agent, or a rollback deletes them.
    */
   function execute_agent(
     p_agent_id          in uc_ai_agents.id%type,
@@ -676,7 +749,13 @@ as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t;
 
 

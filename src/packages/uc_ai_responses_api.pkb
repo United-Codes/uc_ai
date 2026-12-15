@@ -879,7 +879,7 @@ create or replace package body uc_ai_responses_api as
     -- are enabled OR when provider (server-side) tools were supplied.
     if l_settings.enable_tools
        or (l_settings.provider_tools is not null and l_settings.provider_tools.get_size > 0) then
-      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_responses_api, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools);
+      l_tools := uc_ai_tools_api.get_tools_array(uc_ai.c_provider_responses_api, p_tool_tags => l_settings.tool_tags, p_enable_tools => l_settings.enable_tools, p_provider_tools => l_settings.provider_tools, p_programmatic_tools => l_settings.enable_programmatic_tools, p_run_context => l_settings.ctx_run_context);
       if l_tools.get_size > 0 then
         l_input_obj.put('tools', l_tools);
       end if;

@@ -40,12 +40,35 @@ as
   ) return clob;
 
   /*
+   * Send the binary body p_body_blob to p_url with p_http_method (PUT or POST)
+   * and return the response body. For a service that takes a raw file or a
+   * multipart body (apex_web_service.generate_request_body) instead of JSON.
+   * Same headers, status and timeout rules as post().
+   */
+  function send_blob(
+    p_url                  in varchar2
+  , p_http_method          in varchar2
+  , p_body_blob            in blob
+  , p_credential_static_id in varchar2 default null
+  , p_transfer_timeout     in number   default null
+  ) return clob;
+
+  /*
    * Register a package that replaces apex_web_service for the rest of the session.
    * The package must expose a function with the signature of post() above:
    *
    *   function post(
    *     p_url                  in varchar2
    *   , p_body                 in clob
+   *   , p_credential_static_id in varchar2
+   *   ) return clob;
+   *
+   * A transport that serves send_blob() also exposes
+   *
+   *   function send_blob(
+   *     p_url                  in varchar2
+   *   , p_http_method          in varchar2
+   *   , p_body_blob            in blob
    *   , p_credential_static_id in varchar2
    *   ) return clob;
    *

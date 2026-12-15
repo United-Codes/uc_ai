@@ -43,6 +43,14 @@ as
   c_model_gemini_1_5_flash_8b         constant uc_ai.model_type := 'gemini-1.5-flash-8b';
   c_model_gemini_1_5_pro              constant uc_ai.model_type := 'gemini-1.5-pro';
 
+  -- Decision model. Use with uc_ai.decide (the default model of the provider google there).
+  -- It cannot chat: uc_ai.generate_text does not accept it. See https://aistudio.google.com/docs/decisions-api
+  c_model_gemini_decision_1    constant uc_ai.model_type := 'gemini-decision-1';
+
+  -- Transcription model: use with uc_ai.transcribe, not with generate_text
+  -- See https://ai.google.dev/gemini-api/docs/transcribe
+  c_model_gemini_3_5_transcribe constant uc_ai.model_type := 'gemini-3.5-transcribe';
+
   -- Embedding models
   -- See https://ai.google.dev/gemini-api/docs/embeddings#model-versions
   c_model_gemini_embedding_2   constant uc_ai.model_type := 'gemini-embedding-2-preview';
@@ -82,13 +90,14 @@ as
    * p_input: JSON array of strings to embed
    * p_model: Embedding model to use (e.g., gemini-embedding-001)
    * 
-   * Returns: JSON array of embedding arrays (one per input string)
+   * Returns: JSON object {"embeddings": [one array per input string], "usage": {"prompt_tokens", "total_tokens"}}
+   * (a count the provider does not report is null)
    */
   function generate_embeddings (
     p_input in json_array_t
   , p_model in uc_ai.model_type
   , p_settings in uc_ai_settings.t_settings default null
-  ) return json_array_t;
+  ) return json_object_t;
 
 
   /*

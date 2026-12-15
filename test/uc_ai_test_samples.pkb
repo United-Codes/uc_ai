@@ -984,6 +984,225 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'google/decisions/error_unknown_model_response' then
+        return q'~{"error":{"message":"Requested model not found. See https://ai.google.dev/gemini-api/docs/models for a list of available models.","code":"not_found"}}
+~';
+
+      when 'google/decisions/triage_request' then
+        return q'~{"model":"gemini-decision-1","input":"I was charged twice for my order. Please refund the extra charge.","questions":{"department":{"type":"choice","instructions":"Which team should handle this message?","criteria":{"billing":"Payments, invoices, and refunds.","support":"Product usage and technical problems.","sales":"New purchases and pricing questions."}},"severity":{"type":"score","instructions":"How severe is the problem described?","criteria":["Appearance only; no lost functionality.","Something is broken but the customer can continue.","The customer cannot continue or lost money."]},"wants_refund":{"type":"noul","instructions":"Does the customer ask for money back?","criteria":{"true_description":"The customer asks for a refund or a reimbursement.","false_description":"The customer does not ask for money back."}}}}
+~';
+
+      when 'google/decisions/triage_response' then
+        return q'~{"answers":{"department":{"confidence":0.9932013373440453,"choice":"billing","probabilities":{"support":0.003315737502853652,"billing":0.9932013373440453,"sales":0.003482925153101102},"type":"choice"},"severity":{"confidence":0.9541396746347317,"score":1.9518807851325264,"probabilities":{"2":0.9541396746347317,"1":0.043601435863063025,"0":0.0022588895022052466},"legend":{"2":"The customer cannot continue or lost money.","0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue."},"type":"score"},"wants_refund":{"confidence":0.9742790210788969,"noul":0.9742790210788969,"type":"noul"}},"usage":{"total_tokens":287,"total_input_tokens":287,"input_tokens_by_modality":[{"modality":"text","tokens":287}],"total_output_tokens":0}}
+~';
+
+      when 'google/transcription_gemini' then
+        return q'~{
+  "id": "v1_ChdkX25fYXRpbkdiS0JrZFVQeDlQSC1RZxIXZF9uX2F0aW5HYktCa2RVUHg5UEgtUWc",
+  "status": "completed",
+  "usage": {
+    "total_tokens": 116,
+    "total_input_tokens": 101,
+    "input_tokens_by_modality": [
+      {
+        "modality": "text",
+        "tokens": 1
+      },
+      {
+        "modality": "audio",
+        "tokens": 100
+      }
+    ],
+    "total_cached_tokens": 0,
+    "total_output_tokens": 15,
+    "total_tool_use_tokens": 0,
+    "total_thought_tokens": 0,
+    "initial_input_tokens": 101
+  },
+  "created": "2026-11-20T07:40:39Z",
+  "updated": "2026-11-20T07:40:39Z",
+  "service_tier": "standard",
+  "steps": [
+    {
+      "content": [
+        {
+          "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+          "type": "text"
+        }
+      ],
+      "type": "model_output"
+    }
+  ],
+  "object": "interaction",
+  "model": "gemini-3.5-transcribe"
+}
+~';
+
+      when 'google/transcription_gemini_words_diarized' then
+        return q'~{
+  "id": "v1_Chdldm5fYXRqUUZZNi14TjhQb2Z6UnFRTRIXZXZuX2F0alFGWTYteE44UG9melJxUU0",
+  "status": "completed",
+  "usage": {
+    "total_tokens": 116,
+    "total_input_tokens": 101,
+    "input_tokens_by_modality": [
+      {
+        "modality": "audio",
+        "tokens": 100
+      },
+      {
+        "modality": "text",
+        "tokens": 1
+      }
+    ],
+    "total_cached_tokens": 0,
+    "total_output_tokens": 15,
+    "total_tool_use_tokens": 0,
+    "total_thought_tokens": 0,
+    "initial_input_tokens": 101
+  },
+  "created": "2026-11-20T07:40:43Z",
+  "updated": "2026-11-20T07:40:43Z",
+  "service_tier": "standard",
+  "steps": [
+    {
+      "content": [
+        {
+          "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+          "annotations": [
+            {
+              "start_index": 0,
+              "end_index": 3,
+              "text": "The",
+              "start_offset": "0.100s",
+              "end_offset": "0.200s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 4,
+              "end_index": 13,
+              "text": "quarterly",
+              "start_offset": "0.200s",
+              "end_offset": "0.700s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 14,
+              "end_index": 20,
+              "text": "report",
+              "start_offset": "0.700s",
+              "end_offset": "1s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 21,
+              "end_index": 23,
+              "text": "is",
+              "start_offset": "1s",
+              "end_offset": "1.100s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 24,
+              "end_index": 27,
+              "text": "due",
+              "start_offset": "1.100s",
+              "end_offset": "1.300s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 28,
+              "end_index": 30,
+              "text": "on",
+              "start_offset": "1.300s",
+              "end_offset": "1.500s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 31,
+              "end_index": 38,
+              "text": "Friday.",
+              "start_offset": "1.500s",
+              "end_offset": "2.200s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 39,
+              "end_index": 45,
+              "text": "Please",
+              "start_offset": "2.300s",
+              "end_offset": "2.600s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 46,
+              "end_index": 50,
+              "text": "send",
+              "start_offset": "2.600s",
+              "end_offset": "2.800s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 51,
+              "end_index": 53,
+              "text": "it",
+              "start_offset": "2.800s",
+              "end_offset": "2.900s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 54,
+              "end_index": 56,
+              "text": "to",
+              "start_offset": "2.900s",
+              "end_offset": "3s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 57,
+              "end_index": 64,
+              "text": "Michael",
+              "start_offset": "3s",
+              "end_offset": "3.400s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            },
+            {
+              "start_index": 65,
+              "end_index": 71,
+              "text": "Scott.",
+              "start_offset": "3.400s",
+              "end_offset": "3.800s",
+              "speaker": "spk:0",
+              "type": "word_info"
+            }
+          ],
+          "type": "text"
+        }
+      ],
+      "type": "model_output"
+    }
+  ],
+  "object": "interaction",
+  "model": "gemini-3.5-transcribe"
+}
+~';
+
+      when 'mistral/chat-thinking-chunks-response' then
+        return q'~{"model":"mistral-large-4","usage":{"prompt_tokens":50,"total_tokens":134,"completion_tokens":84,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":75}},"object":"chat.completion","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","tool_calls":null,"content":[{"type":"thinking","thinking":[{"type":"text","text":"The user wants me to return ..."}],"closed":true},{"type":"text","text":"{\"a\": 1}"}]}}]}
+~';
+
       when 'mistral/ocr-invalid-model-response' then
         return q'~{"object":"error","message":"Invalid model: no-such-ocr-model","type":"invalid_model","param":null,"code":"1500","raw_status_code":400}
 ~';
@@ -1002,6 +1221,63 @@ create or replace package body uc_ai_test_samples as
 
       when 'mistral/ocr-webp-empty-response' then
         return q'~{"pages":[{"index":0,"markdown":"","images":[],"tables":[],"hyperlinks":[],"header":null,"footer":null,"dimensions":{"dpi":200,"height":130,"width":130},"confidence_scores":null,"blocks":[]}],"model":"mistral-ocr-latest","document_annotation":null,"usage_info":{"pages_processed":1,"doc_size_bytes":1906}}
+~';
+
+      when 'mistral/transcription_voxtral' then
+        return q'~{
+  "model": "voxtral-mini-transcribe-3-0",
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": null,
+  "segments": [],
+  "usage": {
+    "prompt_audio_seconds": 3,
+    "prompt_tokens": 3,
+    "total_tokens": 395,
+    "completion_tokens": 17,
+    "prompt_tokens_details": {
+      "cached_tokens": 1,
+      "audio_tokens": 375
+    },
+    "service_tier": "standard"
+  },
+  "finish_reason": null
+}
+~';
+
+      when 'mistral/transcription_voxtral_diarized' then
+        return q'~{
+  "model": "voxtral-mini-transcribe-3-0",
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": null,
+  "segments": [
+    {
+      "type": "transcription_segment",
+      "text": "The quarterly report is due on Friday.",
+      "start": 0,
+      "end": 2,
+      "speaker_id": "speaker_1"
+    },
+    {
+      "type": "transcription_segment",
+      "text": " Please send it to Michael Scott.",
+      "start": 2.3,
+      "end": 3.9,
+      "speaker_id": "speaker_1"
+    }
+  ],
+  "usage": {
+    "prompt_audio_seconds": 3,
+    "prompt_tokens": 5,
+    "total_tokens": 415,
+    "completion_tokens": 35,
+    "prompt_tokens_details": {
+      "cached_tokens": 1,
+      "audio_tokens": 375
+    },
+    "service_tier": "standard"
+  },
+  "finish_reason": null
+}
 ~';
 
       when 'oci/ocr-pdf-tables-response' then
@@ -2780,6 +3056,200 @@ create or replace package body uc_ai_test_samples as
 }
 ~';
 
+      when 'openai/transcription_diarized' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "task": "transcribe",
+  "duration": 3.971125,
+  "segments": [
+    {
+      "type": "transcript.text.segment",
+      "text": " The quarterly report is due on Friday.",
+      "speaker": "A",
+      "start": 0,
+      "end": 1.8499999999999999,
+      "id": "seg_0"
+    },
+    {
+      "type": "transcript.text.segment",
+      "text": " Please send it to Michael Scott.",
+      "speaker": "A",
+      "start": 2.3,
+      "end": 3.6499999999999995,
+      "id": "seg_1"
+    }
+  ],
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 196,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 157
+  }
+}
+~';
+
+      when 'openai/transcription_gpt_4o_transcribe' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 56,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 17
+  }
+}
+~';
+
+      when 'openai/transcription_gpt_transcribe' then
+        return q'~{
+  "text": "The quarterly report is due on Friday, please send it to Michael Scott.",
+  "languages": [
+    {
+      "code": "en"
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}
+~';
+
+      when 'openai/transcription_whisper_1_verbose_timestamps' then
+        return q'~{
+  "task": "transcribe",
+  "language": "english",
+  "duration": 3.9700000286102295,
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "segments": [
+    {
+      "id": 0,
+      "seek": 0,
+      "start": 0,
+      "end": 1.940000057220459,
+      "text": " The quarterly report is due on Friday.",
+      "tokens": [
+        50364,
+        440,
+        38633,
+        2275,
+        307,
+        3462,
+        322,
+        6984,
+        13,
+        50478
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    },
+    {
+      "id": 1,
+      "seek": 0,
+      "start": 2.4600000381469727,
+      "end": 3.880000114440918,
+      "text": " Please send it to Michael Scott.",
+      "tokens": [
+        50478,
+        2555,
+        2845,
+        309,
+        281,
+        5116,
+        6659,
+        13,
+        50562
+      ],
+      "temperature": 0,
+      "avg_logprob": -0.35922855138778687,
+      "compression_ratio": 0.9726027250289917,
+      "no_speech_prob": 0.00911327451467514
+    }
+  ],
+  "words": [
+    {
+      "word": "The",
+      "start": 0,
+      "end": 0.2199999988079071
+    },
+    {
+      "word": "quarterly",
+      "start": 0.2199999988079071,
+      "end": 0.5799999833106995
+    },
+    {
+      "word": "report",
+      "start": 0.5799999833106995,
+      "end": 1
+    },
+    {
+      "word": "is",
+      "start": 1,
+      "end": 1.2200000286102295
+    },
+    {
+      "word": "due",
+      "start": 1.2200000286102295,
+      "end": 1.3600000143051147
+    },
+    {
+      "word": "on",
+      "start": 1.3600000143051147,
+      "end": 1.6200000047683716
+    },
+    {
+      "word": "Friday",
+      "start": 1.6200000047683716,
+      "end": 1.940000057220459
+    },
+    {
+      "word": "Please",
+      "start": 2.4600000381469727,
+      "end": 2.619999885559082
+    },
+    {
+      "word": "send",
+      "start": 2.619999885559082,
+      "end": 2.8399999141693115
+    },
+    {
+      "word": "it",
+      "start": 2.8399999141693115,
+      "end": 2.9600000381469727
+    },
+    {
+      "word": "to",
+      "start": 2.9600000381469727,
+      "end": 3.1600000858306885
+    },
+    {
+      "word": "Michael",
+      "start": 3.1600000858306885,
+      "end": 3.4800000190734863
+    },
+    {
+      "word": "Scott",
+      "start": 3.4800000190734863,
+      "end": 3.880000114440918
+    }
+  ],
+  "usage": {
+    "type": "duration",
+    "seconds": 4
+  }
+}
+~';
+
       when 'openrouter/1-simple-request' then
         return q'~{
   "model": "amazon/nova-2-lite-v1:free",
@@ -2914,6 +3384,292 @@ create or replace package body uc_ai_test_samples as
 
       when 'openrouter/decisions/triage_response' then
         return q'~{"model":"typesafe/jev-1.13-20260917","answers":{"department":{"type":"choice","choice":"billing","probabilities":{"billing":1,"support":0,"sales":0},"confidence":1},"severity":{"type":"score","score":1.97,"legend":{"0":"Appearance only; no lost functionality.","1":"Something is broken but the customer can continue.","2":"The customer cannot continue or lost money."},"probabilities":{"0":0,"1":0.03,"2":0.97},"confidence":0.95},"wants_refund":{"type":"noul","noul":0.99}},"usage":{"input_tokens":458,"output_tokens":71,"cost":0.000019236},"id":"gen-dec-REDACTED","provider":"TypeSafe"}
+~';
+
+      when 'tesseract/ocr-pdf-text-layer-response' then
+        return q'~{
+  "xmp:pdf:PDFVersion": "1.7",
+  "xmp:CreatorTool": "Writer",
+  "pdf:has-xfa": "false",
+  "pdf:chars-per-page": "286",
+  "dc:format": "application/pdf; version=1.7",
+  "access-permission:assemble-document": "true",
+  "pdf:num-3d-annotations": "0",
+  "pdf:docinfo:creator-tool": "Writer",
+  "tk:content-type-magic-detected": "application/pdf",
+  "pdf:unmapped-unicode-chars-per-page": "0",
+  "pdf:encrypted": "false",
+  "xmp:CreateDate": "2025-07-14T19:01:55Z",
+  "pdf:overall-percentage-unmapped-unicode-chars": "0.0",
+  "pdf:has-xmp": "true",
+  "access-permission:can-print-faithful": "true",
+  "xmp:ModifyDate": "2025-07-14T19:01:55Z",
+  "pdf:contains-damaged-font": "false",
+  "pdf:has-marked-content": "true",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "access-permission:modify-annotations": "true",
+  "access-permission:extract-for-accessibility": "true",
+  "access-permission:fill-in-form": "true",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "pdf:docinfo:producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "pdf:marked-content-pages-fallback": "0",
+  "pdf:incremental-update-count": "0",
+  "dcterms:created": "2025-07-14T19:01:55Z",
+  "dcterms:modified": "2025-07-14T19:01:55Z",
+  "pdf:has-collection": "false",
+  "pdf:eof-offsets": "34116",
+  "pdf:marked-content-pages-tagged": "1",
+  "pdf:pdf-version": "1.7",
+  "access-permission:can-modify": "true",
+  "pdf:contains-non-embedded-font": "false",
+  "access-permission:extract-content": "true",
+  "Content-Length": "34116",
+  "Content-Type": "application/pdf",
+  "tk:content-type-parser-override": "application/pdf",
+  "access-permission:can-print": "true",
+  "xmp:MetadataDate": "2025-07-14T19:01:55Z",
+  "dc:language": "en-US",
+  "pdf:producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "xmp:pdf:Producer": "LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community",
+  "tk:version-count": "0",
+  "xmpTPg:NPages": "1",
+  "pdf:total-unmapped-unicode-chars": "0",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"xmp:pdf:PDFVersion\" content=\"1.7\">\n<meta name=\"xmp:CreatorTool\" content=\"Writer\">\n<meta name=\"pdf:incremental-update-count\" content=\"0\">\n<meta name=\"pdf:has-xfa\" content=\"false\">\n<meta name=\"dcterms:created\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dcterms:modified\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dc:format\" content=\"application/pdf; version=1.7\">\n<meta name=\"access-permission:assemble-document\" content=\"true\">\n<meta name=\"pdf:has-collection\" content=\"false\">\n<meta name=\"pdf:eof-offsets\" content=\"34116\">\n<meta name=\"pdf:docinfo:creator-tool\" content=\"Writer\">\n<meta name=\"tk:content-type-magic-detected\" content=\"application/pdf\">\n<meta name=\"pdf:pdf-version\" content=\"1.7\">\n<meta name=\"access-permission:can-modify\" content=\"true\">\n<meta name=\"pdf:encrypted\" content=\"false\">\n<meta name=\"xmp:CreateDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"Content-Length\" content=\"34116\">\n<meta name=\"access-permission:extract-content\" content=\"true\">\n<meta name=\"Content-Type\" content=\"application/pdf\">\n<meta name=\"pdf:has-xmp\" content=\"true\">\n<meta name=\"tk:content-type-parser-override\" content=\"application/pdf\">\n<meta name=\"access-permission:can-print-faithful\" content=\"true\">\n<meta name=\"xmp:ModifyDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"access-permission:can-print\" content=\"true\">\n<meta name=\"xmp:MetadataDate\" content=\"2025-07-14T19:01:55Z\">\n<meta name=\"dc:language\" content=\"en-US\">\n<meta name=\"pdf:producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"xmp:pdf:Producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"tk:version-count\" content=\"0\">\n<meta name=\"xmpTPg:NPages\" content=\"1\">\n<meta name=\"pdf:has-marked-content\" content=\"true\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.pdf.PDFParser\">\n<meta name=\"access-permission:modify-annotations\" content=\"true\">\n<meta name=\"access-permission:extract-for-accessibility\" content=\"true\">\n<meta name=\"access-permission:fill-in-form\" content=\"true\">\n<meta name=\"pdf:docinfo:producer\" content=\"LibreOffice 25.2.4.3 (AARCH64) / LibreOffice Community\">\n<meta name=\"pdf:docinfo:created\" content=\"2025-07-14T19:01:55Z\">\n<title></title>\n</head>\n<body><div class=\"page\"><p>List of users:</p>\n<table><tr>\t<td><p>First Name</p>\n</td>\t<td><p>Last Name</p>\n</td>\t<td><p>Email</p>\n</td></tr>\n<tr>\t<td><p>Michael</p>\n</td>\t<td><p>Scott</p>\n</td>\t<td><p>michael.scott@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Pam</p>\n</td>\t<td><p>Beesly</p>\n</td>\t<td><p>pam.beesly@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Jim</p>\n</td>\t<td><p>Halpert</p>\n</td>\t<td><p>jim.halpert@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Angela</p>\n</td>\t<td><p>Martin</p>\n</td>\t<td><p>angela.martin@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Dwight</p>\n</td>\t<td><p>Schrute</p>\n</td>\t<td><p>dwight.schrute@dundermifflin.com</p>\n</td></tr>\n<tr>\t<td><p>Kevin</p>\n</td>\t<td><p>Malone</p>\n</td>\t<td><p>kevin.malone@dundermifflin.com</p>\n</td></tr>\n</table>\n</div>\n</body></html>",
+  "pdf:docinfo:created": "2025-07-14T19:01:55Z",
+  "pdf:ocr-page-count": "0",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-pdf-two-pages-response' then
+        return q'~{
+  "pdf:docinfo:title": "two",
+  "xmp:CreatorTool": "https://imagemagick.org",
+  "pdf:incremental-update-count": "0",
+  "pdf:has-xfa": "false",
+  "dc:creator": "https://imagemagick.org",
+  "pdf:chars-per-page": [
+    "0",
+    "0"
+  ],
+  "tk:resource-name": "two.pdf",
+  "dcterms:created": "2026-10-26T08:22:54Z",
+  "dcterms:modified": "2026-10-26T08:22:54Z",
+  "dc:format": "application/pdf; version=1.3",
+  "access-permission:assemble-document": "true",
+  "pdf:num-3d-annotations": "0",
+  "pdf:has-collection": "false",
+  "pdf:eof-offsets": "80635",
+  "pdf:docinfo:creator-tool": "https://imagemagick.org",
+  "tk:content-type-magic-detected": "application/pdf",
+  "pdf:docinfo:modified": "2026-10-26T08:22:54Z",
+  "pdf:pdf-version": "1.3",
+  "pdf:unmapped-unicode-chars-per-page": [
+    "0",
+    "0"
+  ],
+  "access-permission:can-modify": "true",
+  "pdf:encrypted": "false",
+  "dc:title": "two",
+  "pdf:contains-non-embedded-font": "false",
+  "Content-Length": "80635",
+  "access-permission:extract-content": "true",
+  "Content-Type": "application/pdf",
+  "pdf:has-xmp": "false",
+  "tk:content-type-parser-override": "application/pdf",
+  "access-permission:can-print-faithful": "true",
+  "pdf:docinfo:creator": "https://imagemagick.org",
+  "access-permission:can-print": "true",
+  "pdf:contains-damaged-font": "false",
+  "pdf:producer": "https://imagemagick.org",
+  "tk:version-count": "0",
+  "xmpTPg:NPages": "2",
+  "pdf:has-marked-content": "false",
+  "pdf:total-unmapped-unicode-chars": "0",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"pdf:docinfo:title\" content=\"two\">\n<meta name=\"xmp:CreatorTool\" content=\"https://imagemagick.org\">\n<meta name=\"pdf:incremental-update-count\" content=\"0\">\n<meta name=\"pdf:has-xfa\" content=\"false\">\n<meta name=\"dc:creator\" content=\"https://imagemagick.org\">\n<meta name=\"tk:resource-name\" content=\"two.pdf\">\n<meta name=\"dcterms:created\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"dcterms:modified\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"dc:format\" content=\"application/pdf; version=1.3\">\n<meta name=\"access-permission:assemble-document\" content=\"true\">\n<meta name=\"pdf:has-collection\" content=\"false\">\n<meta name=\"pdf:eof-offsets\" content=\"80635\">\n<meta name=\"pdf:docinfo:creator-tool\" content=\"https://imagemagick.org\">\n<meta name=\"tk:content-type-magic-detected\" content=\"application/pdf\">\n<meta name=\"pdf:docinfo:modified\" content=\"2026-10-26T08:22:54Z\">\n<meta name=\"pdf:pdf-version\" content=\"1.3\">\n<meta name=\"access-permission:can-modify\" content=\"true\">\n<meta name=\"pdf:encrypted\" content=\"false\">\n<meta name=\"dc:title\" content=\"two\">\n<meta name=\"Content-Length\" content=\"80635\">\n<meta name=\"access-permission:extract-content\" content=\"true\">\n<meta name=\"Content-Type\" content=\"application/pdf\">\n<meta name=\"pdf:has-xmp\" content=\"false\">\n<meta name=\"tk:content-type-parser-override\" content=\"application/pdf\">\n<meta name=\"access-permission:can-print-faithful\" content=\"true\">\n<meta name=\"pdf:docinfo:creator\" content=\"https://imagemagick.org\">\n<meta name=\"access-permission:can-print\" content=\"true\">\n<meta name=\"pdf:producer\" content=\"https://imagemagick.org\">\n<meta name=\"tk:version-count\" content=\"0\">\n<meta name=\"xmpTPg:NPages\" content=\"2\">\n<meta name=\"pdf:has-marked-content\" content=\"false\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.CompositeParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.pdf.PDFParser\">\n<meta name=\"access-permission:modify-annotations\" content=\"true\">\n<meta name=\"access-permission:extract-for-accessibility\" content=\"true\">\n<meta name=\"access-permission:fill-in-form\" content=\"true\">\n<meta name=\"pdf:docinfo:producer\" content=\"https://imagemagick.org\">\n<meta name=\"pdf:docinfo:created\" content=\"2026-10-26T08:22:54Z\">\n<title>two</title>\n</head>\n<body><div class=\"page\"><div class=\"ocr\">List of users:\n\nFirst Name Last Name Email\n\nMichael Scott michael.scott@dundermifflin.com\nPam Beesly pam.beesly@dundermifflin.com\nJim Halpert jim.halpert@dundermifflin.com\nAngela Martin angela.martin@dundermifflin.com\nDwight Schrute dwight.schrute@dundermifflin.com\nKevin Malone kevin.malone@dundermifflin.com\n\n</div>\n\n</div>\n<div class=\"page\"><div class=\"ocr\">List of users:\n\nFirst Name Last Name Email\n\nMichael Scott michael.scott@dundermifflin.com\nPam Beesly pam.beesly@dundermifflin.com\nJim Halpert jim.halpert@dundermifflin.com\nAngela Martin angela.martin@dundermifflin.com\nDwight Schrute dwight.schrute@dundermifflin.com\nKevin Malone kevin.malone@dundermifflin.com\n\n</div>\n\n</div>\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser"
+  ],
+  "access-permission:modify-annotations": "true",
+  "access-permission:extract-for-accessibility": "true",
+  "access-permission:fill-in-form": "true",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.pdf.PDFParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "pdf:docinfo:producer": "https://imagemagick.org",
+  "pdf:docinfo:created": "2026-10-26T08:22:54Z",
+  "pdf:ocr-page-count": "2",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-png-german-response' then
+        return q'~{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"1\">\n<meta name=\"img:height\" content=\"300\">\n<meta name=\"img:width\" content=\"1400\">\n<meta name=\"img:Document ImageModificationTime\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"img:tIME\" content=\"year=2026, month=10, day=26, hour=8, minute=48, second=59\">\n<meta name=\"tiff:ImageLength\" content=\"300\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"tk:resource-name\" content=\"german.png\">\n<meta name=\"img:Data BitsPerSample\" content=\"8\">\n<meta name=\"img:cHRM\" content=\"whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:bKGD bKGD_Grayscale\" content=\"255\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"GRAY\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"12541\">\n<meta name=\"tiff:BitsPerSample\" content=\"8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:tEXt tEXtEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Chroma BackgroundColor\" content=\"red=255, green=255, blue=255\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.CompositeParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Text TextEntry\" content=\"keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"1400\">\n<meta name=\"img:IHDR\" content=\"width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<title></title>\n</head>\n<body><div class=\"ocr\">Gr\u00f6\u00dfen\u00e4nderung f\u00fcr B\u00fcrogeb\u00e4ude\nStra\u00dfe: M\u00fcllerstra\u00dfe 12, K\u00f6ln\n\n\u00dcberm\u00e4\u00dfige Geb\u00fchren \u00e45U\u00df\n</div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-png-no-text-response' then
+        return q'~{
+  "img:Chroma NumChannels": "3",
+  "img:height": "200",
+  "img:width": "200",
+  "tiff:ImageLength": "200",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "img:Data BitsPerSample": "8 8 8",
+  "tk:content-type-magic-detected": "image/png",
+  "img:Chroma ColorSpaceType": "RGB",
+  "img:Compression CompressionTypeName": "deflate",
+  "tiff:BitsPerSample": "8 8 8",
+  "Content-Length": "32865",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:UnknownChunks UnknownChunk": "eXIf",
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "img:Transparency Alpha": "none",
+  "tk:content": "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head>\n<meta name=\"img:Chroma NumChannels\" content=\"3\">\n<meta name=\"img:height\" content=\"200\">\n<meta name=\"img:width\" content=\"200\">\n<meta name=\"tiff:ImageLength\" content=\"200\">\n<meta name=\"img:Data SampleFormat\" content=\"UnsignedIntegral\">\n<meta name=\"img:Data BitsPerSample\" content=\"8 8 8\">\n<meta name=\"tk:content-type-magic-detected\" content=\"image/png\">\n<meta name=\"img:Chroma ColorSpaceType\" content=\"RGB\">\n<meta name=\"img:Compression CompressionTypeName\" content=\"deflate\">\n<meta name=\"Content-Length\" content=\"32865\">\n<meta name=\"tiff:BitsPerSample\" content=\"8 8 8\">\n<meta name=\"Content-Type\" content=\"image/png\">\n<meta name=\"tk:content-type-parser-override\" content=\"image/png\">\n<meta name=\"img:UnknownChunks UnknownChunk\" content=\"eXIf\">\n<meta name=\"img:Dimension PixelAspectRatio\" content=\"1.0\">\n<meta name=\"img:Dimension ImageOrientation\" content=\"Normal\">\n<meta name=\"img:Transparency Alpha\" content=\"none\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.DefaultParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.image.ImageParser\">\n<meta name=\"tk:parsed-by\" content=\"org.apache.tika.parser.ocr.TesseractOCRParser\">\n<meta name=\"img:Compression NumProgressiveScans\" content=\"1\">\n<meta name=\"img:Data PlanarConfiguration\" content=\"PixelInterleaved\">\n<meta name=\"img:Compression Lossless\" content=\"true\">\n<meta name=\"tk:num-images\" content=\"1\">\n<meta name=\"img:Chroma BlackIsZero\" content=\"true\">\n<meta name=\"tiff:ImageWidth\" content=\"200\">\n<meta name=\"img:IHDR\" content=\"width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none\">\n<meta name=\"img:sRGB\" content=\"Perceptual\">\n<title></title>\n</head>\n<body><div class=\"ocr\"></div>\n\n</body></html>",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "200",
+  "img:IHDR": "width=200, height=200, bitDepth=8, colorType=RGB, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "img:sRGB": "Perceptual",
+  "tk:content-handler-type": "HTML"
+}
+~';
+
+      when 'tesseract/ocr-unknown-language-response' then
+        return q'~{
+  "img:Chroma NumChannels": "1",
+  "img:height": "300",
+  "img:width": "1400",
+  "img:Document ImageModificationTime": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "img:tIME": "year=2026, month=10, day=26, hour=8, minute=48, second=59",
+  "tiff:ImageLength": "300",
+  "img:Data SampleFormat": "UnsignedIntegral",
+  "tk:resource-name": "german.png",
+  "img:Data BitsPerSample": "8",
+  "img:cHRM": "whitePointX=31270, whitePointY=32900, redX=64000, redY=33000, greenX=30000, greenY=60000, blueX=15000, blueY=6000",
+  "tk:content-type-magic-detected": "image/png",
+  "img:bKGD bKGD_Grayscale": "255",
+  "img:Chroma ColorSpaceType": "GRAY",
+  "img:Compression CompressionTypeName": "deflate",
+  "Content-Length": "12541",
+  "tiff:BitsPerSample": "8",
+  "Content-Type": "image/png",
+  "tk:content-type-parser-override": "image/png",
+  "img:tEXt tEXtEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00"
+  ],
+  "img:Dimension PixelAspectRatio": "1.0",
+  "img:Dimension ImageOrientation": "Normal",
+  "tk:exception:container-exception": "org.apache.tika.exception.TikaException: TesseractOCRParser bad exit value 1 err msg: Error opening data file /usr/share/tesseract-ocr/5/tessdata/xyz.traineddata\nPlease make sure the TESSDATA_PREFIX environment variable is set to your \"tessdata\" directory.\nFailed loading language 'xyz'\nTesseract couldn't load any languages!\nCould not initialize tesseract.\n\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.runOCRProcess(TesseractOCRParser.java:548)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.doOCR(TesseractOCRParser.java:501)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:389)\n\tat org.apache.tika.parser.ocr.TesseractOCRParser.parse(TesseractOCRParser.java:289)\n\tat org.apache.tika.parser.enricher.ContentEnrichers$GuardedEnricher.parse(ContentEnrichers.java:579)\n\tat org.apache.tika.parser.image.AbstractImageParser.parse(AbstractImageParser.java:97)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.CompositeParser.parse(CompositeParser.java:359)\n\tat org.apache.tika.parser.AutoDetectParser.parse(AutoDetectParser.java:201)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseConcatenated(ParseHandler.java:243)\n\tat org.apache.tika.pipes.core.server.ParseHandler.parseWithStream(ParseHandler.java:103)\n\tat org.apache.tika.pipes.core.server.PipesWorker.parseFromTuple(PipesWorker.java:533)\n\tat org.apache.tika.pipes.core.server.PipesWorker.doCall(PipesWorker.java:134)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:122)\n\tat org.apache.tika.pipes.core.server.PipesWorker.call(PipesWorker.java:66)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.Executors$RunnableAdapter.call(Executors.java:545)\n\tat java.base/java.util.concurrent.FutureTask.run(FutureTask.java:328)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1090)\n\tat java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:614)\n\tat java.base/java.lang.Thread.run(Thread.java:1474)\n",
+  "img:Chroma BackgroundColor": "red=255, green=255, blue=255",
+  "img:Transparency Alpha": "none",
+  "tk:parsed-by": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Compression NumProgressiveScans": "1",
+  "img:Text TextEntry": [
+    "keyword=date:create, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:modify, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none",
+    "keyword=date:timestamp, value=2026-10-26T08:48:59+00:00, encoding=ISO-8859-1, compression=none"
+  ],
+  "img:Data PlanarConfiguration": "PixelInterleaved",
+  "img:Compression Lossless": "true",
+  "tk:num-images": "1",
+  "tk:parsed-by-full-set": [
+    "org.apache.tika.parser.CompositeParser",
+    "org.apache.tika.parser.DefaultParser",
+    "org.apache.tika.parser.image.ImageParser",
+    "org.apache.tika.parser.ocr.TesseractOCRParser"
+  ],
+  "img:Chroma BlackIsZero": "true",
+  "tiff:ImageWidth": "1400",
+  "img:IHDR": "width=1400, height=300, bitDepth=8, colorType=Grayscale, compressionMethod=deflate, filterMethod=adaptive, interlaceMethod=none",
+  "tk:content-handler-type": "HTML"
+}
 ~';
 
       when 'typesafe/decisions/choices_255_response' then
@@ -3619,6 +4375,169 @@ create or replace package body uc_ai_test_samples as
     "num_sources_used": 0
   },
   "system_fingerprint": "fp_adbb3573fd"
+}
+~';
+
+      when 'xai/transcription_grok' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": "en",
+  "duration": 4.068,
+  "words": [
+    {
+      "text": "The",
+      "start": 0.06,
+      "end": 0.14
+    },
+    {
+      "text": "quarterly",
+      "start": 0.2,
+      "end": 0.641
+    },
+    {
+      "text": "report",
+      "start": 0.721,
+      "end": 1.062
+    },
+    {
+      "text": "is",
+      "start": 1.122,
+      "end": 1.202
+    },
+    {
+      "text": "due",
+      "start": 1.242,
+      "end": 1.403
+    },
+    {
+      "text": "on",
+      "start": 1.463,
+      "end": 1.543
+    },
+    {
+      "text": "Friday.",
+      "start": 1.623,
+      "end": 2.064
+    },
+    {
+      "text": "Please",
+      "start": 2.365,
+      "end": 2.645
+    },
+    {
+      "text": "send",
+      "start": 2.685,
+      "end": 2.886
+    },
+    {
+      "text": "it",
+      "start": 2.926,
+      "end": 3.006
+    },
+    {
+      "text": "to",
+      "start": 3.046,
+      "end": 3.106
+    },
+    {
+      "text": "Michael",
+      "start": 3.166,
+      "end": 3.507
+    },
+    {
+      "text": "Scott.",
+      "start": 3.587,
+      "end": 3.968
+    }
+  ]
+}
+~';
+
+      when 'xai/transcription_grok_diarized' then
+        return q'~{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": "en",
+  "duration": 4.068,
+  "words": [
+    {
+      "text": "The",
+      "start": 0.06,
+      "end": 0.14,
+      "speaker": 0
+    },
+    {
+      "text": "quarterly",
+      "start": 0.2,
+      "end": 0.641,
+      "speaker": 0
+    },
+    {
+      "text": "report",
+      "start": 0.721,
+      "end": 1.062,
+      "speaker": 0
+    },
+    {
+      "text": "is",
+      "start": 1.122,
+      "end": 1.202,
+      "speaker": 0
+    },
+    {
+      "text": "due",
+      "start": 1.242,
+      "end": 1.403,
+      "speaker": 0
+    },
+    {
+      "text": "on",
+      "start": 1.463,
+      "end": 1.543,
+      "speaker": 0
+    },
+    {
+      "text": "Friday.",
+      "start": 1.623,
+      "end": 2.064,
+      "speaker": 0
+    },
+    {
+      "text": "Please",
+      "start": 2.365,
+      "end": 2.645,
+      "speaker": 0
+    },
+    {
+      "text": "send",
+      "start": 2.685,
+      "end": 2.886,
+      "speaker": 0
+    },
+    {
+      "text": "it",
+      "start": 2.926,
+      "end": 3.006,
+      "speaker": 0
+    },
+    {
+      "text": "to",
+      "start": 3.046,
+      "end": 3.106,
+      "speaker": 0
+    },
+    {
+      "text": "Michael",
+      "start": 3.166,
+      "end": 3.507,
+      "speaker": 0
+    },
+    {
+      "text": "Scott.",
+      "start": 3.587,
+      "end": 3.968,
+      "speaker": 0
+    }
+  ]
 }
 ~';
 

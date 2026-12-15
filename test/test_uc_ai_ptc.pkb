@@ -66,6 +66,7 @@ create or replace package body test_uc_ai_ptc as
     l_args     json_object_t := json_object_t();
     l_settings uc_ai_settings.t_settings := uc_ai_settings.build_from_globals;
   begin
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
     l_args.put('code', 'const result = await callTool("' || gc_prefix || 'GET_EMPLOYEES", {});');
     return uc_ai_tools_api.execute_agent_tool(
              uc_ai_tools_api.c_code_mode_tool_code, l_args, l_settings);
@@ -175,6 +176,7 @@ create or replace package body test_uc_ai_ptc as
     uc_ai.g_enable_tools := true;
     uc_ai.g_tool_tags    := apex_t_varchar2(gc_tag);
     l_settings := uc_ai_settings.build_from_globals;
+    l_settings.enable_programmatic_tools := true; -- the meta-tool exists only in a code-mode run
     l_args.put('code', p_js);
     return uc_ai_tools_api.execute_agent_tool(
              uc_ai_tools_api.c_code_mode_tool_code, l_args, l_settings);

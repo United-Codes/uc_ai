@@ -113,11 +113,14 @@ select code from uc_ai_tools where active = 1 order by code;
 set feedback on
 
 -- ---------------------------------------------------------------------------
--- 2. Is authorization_schema a control? Find out, do not assume.
+-- 2. Restrict a tool with an authorization scheme
 -- ---------------------------------------------------------------------------
--- uc_ai_tools has an AUTHORIZATION_SCHEMA column, and the name invites you to
--- treat it as a permission. This probe registers a tool that names a scheme
--- which does not exist, and then counts whether it is offered anyway.
+-- uc_ai_tools has an AUTHORIZATION_SCHEMA column. It holds the name of an APEX
+-- authorization scheme. UC AI offers the tool to the model only when the scheme
+-- grants access in the running application. This probe registers a tool that
+-- names a scheme that does not exist, and counts the tools that the run offers.
+-- It then calls execute_tool directly, which is the PL/SQL API for your own code
+-- and does not check the scheme.
 declare
   l_tool_id number;
   l_tools   json_array_t;
@@ -137,9 +140,9 @@ begin
              , p_enable_tools => true
              );
   sys.dbms_output.put_line('probe registered as tool ' || l_tool_id);
-  sys.dbms_output.put_line('offered although the scheme does not exist: '
-    || l_tools.get_size || ' tool');
-  sys.dbms_output.put_line('and it runs: '
+  sys.dbms_output.put_line('offered with a scheme that grants no access: '
+    || l_tools.get_size || ' tools');
+  sys.dbms_output.put_line('execute_tool called directly: '
     || uc_ai_tools_api.execute_tool('AP_AUTH_PROBE', json_object_t()));
 end;
 /

@@ -44,7 +44,7 @@ The next call reads a PDF or an image. See [OCR](/products/uc-ai/docs/api/ocr/).
 uc_ai.ocr(
   p_document   => l_blob,
   p_media_type => 'application/pdf',
-  p_provider   => uc_ai.c_provider_mistral,   -- or c_provider_oci, c_provider_ollama
+  p_provider   => uc_ai.c_provider_mistral,   -- or c_provider_oci, c_provider_ollama, c_provider_tesseract
   p_model      => null,                       -- optional. Ollama requires a vision model
   p_options    => json_object_t('{"tables":true}')  -- optional
 ) return json_object_t;   -- markdown, pages, usage, model, warnings, raw
@@ -56,10 +56,26 @@ uc_ai.ocr(p_url => 'https://...', p_provider => uc_ai.c_provider_mistral) return
 uc_ai.ocr_text(l_blob, 'application/pdf', uc_ai.c_provider_mistral) return clob;
 ```
 
+The next call turns speech into text. See [Transcription](/products/uc-ai/docs/api/transcribe/).
+
+```sql
+-- Transcribe: text, segments, words and speakers of an audio file
+uc_ai.transcribe(
+  p_audio      => l_blob,
+  p_media_type => 'audio/mpeg',               -- null: UC AI detects the type
+  p_provider   => uc_ai.c_provider_openai,    -- or c_provider_mistral, c_provider_xai, c_provider_google
+  p_model      => null,                       -- optional. The provider default is used
+  p_options    => json_object_t('{"language":"en","timestamps":["segment"],"diarize":true}')  -- optional
+) return json_object_t;   -- text, segments, words, language, duration_seconds, usage, model, warnings, raw
+
+-- Only the text (result.text)
+uc_ai.transcribe_text(l_blob, 'audio/mpeg', uc_ai.c_provider_openai) return clob;
+```
+
 The next call is experimental. It answers questions about a text with choices, scores, and probabilities. See [Decide](/products/uc-ai/docs/api/decide/).
 
 ```sql
--- Decide: typed answers with probabilities (OpenAI, TypeSafe and OpenRouter only)
+-- Decide: typed answers with probabilities (OpenAI, TypeSafe, OpenRouter and Google only)
 uc_ai.decide(
   p_state     => 'I was charged twice for my order.',
   p_questions => json_object_t('{
@@ -69,9 +85,9 @@ uc_ai.decide(
                    "criteria": ["Cosmetic", "Workaround exists", "Blocking"]},
     "refund":     {"type": "boolean", "instructions": "Does the customer ask for money back?"}
   }'),
-  p_provider  => uc_ai.c_provider_openai,   -- or c_provider_typesafe, c_provider_openrouter
+  p_provider  => uc_ai.c_provider_openai,   -- or c_provider_typesafe, c_provider_openrouter, c_provider_google
   p_model     => null,                      -- optional. The provider default is used
-  p_files     => null,                      -- optional. Images, OpenAI only
+  p_files     => null,                      -- optional. Images (Google: and PDF). Not for OpenRouter
   p_options   => null                       -- optional. safety_identifier, extra_body
 ) return json_object_t;   -- answers, usage, model, provider_metadata, warnings, raw
 ```
@@ -100,7 +116,23 @@ dbms_output.put_line( l_result.get_clob('final_message') );
 | --- | --- | --- |
 | `markdown` | CLOB | The text of all pages, joined with a blank line. |
 | `pages` | array | `index` (from 0), `markdown`, and optional `blocks`, `dimensions`, `confidence`. |
-| `usage` | object | `pages` and `bytes` (Mistral), `pages` (OCI), `input_tokens` and `output_tokens` (Ollama). |
+| `usage` | object | `pages` and `bytes` (Mistral), `pages` (OCI), `input_tokens` and `output_tokens` (Ollama), `pages` and `bytes` (Tesseract). |
+| `warnings` | array | Problems that did not stop the call. |
+| `raw` | object | The response of the provider. |
+
+## Reading a transcription result
+
+`uc_ai.transcribe` returns a `json_object_t`. Keys:
+
+| Key | Type | Description |
+| --- | --- | --- |
+| `text` | CLOB | The transcript. |
+| `segments` | array | `text`, `start`, `end` in seconds, and optional `speaker`. Empty if the provider returns no segments. |
+| `words` | array | `text`, `start`, `end`, and optional `speaker`. Only if the provider returns word timings. |
+| `language` | string | The ISO-639-1 code, or null. |
+| `duration_seconds` | number | The length of the audio, or null. |
+| `usage` | object | `audio_seconds`, `input_tokens`, `output_tokens` and `total_tokens`, where the provider reports them. |
+| `model` | string | The model that the provider reports, or the requested model. |
 | `warnings` | array | Problems that did not stop the call. |
 | `raw` | object | The response of the provider. |
 
@@ -129,6 +161,7 @@ uc_ai.c_provider_google       uc_ai.c_provider_ollama
 uc_ai.c_provider_oci          uc_ai.c_provider_xai
 uc_ai.c_provider_mistral      uc_ai.c_provider_openrouter
 uc_ai.c_provider_typesafe     -- decide only, no chat and no embeddings
+uc_ai.c_provider_tesseract    -- OCR only, through an Apache Tika server
 ```
 
 Model constants live in each provider package, e.g. `uc_ai_openai.c_model_gpt_5_6_luna`, `uc_ai_anthropic.c_model_claude_5_5_haiku`, `uc_ai_google.c_model_gemini_3_8_flash`. See each [provider page](/products/uc-ai/docs/guides/providers/) for the full list, or use the [utility functions](/products/uc-ai/docs/api/utils/) to list them at runtime.

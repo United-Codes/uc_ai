@@ -1,0 +1,13 @@
+{
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "usage": {
+    "type": "tokens",
+    "total_tokens": 56,
+    "input_tokens": 39,
+    "input_token_details": {
+      "text_tokens": 0,
+      "audio_tokens": 39
+    },
+    "output_tokens": 17
+  }
+}

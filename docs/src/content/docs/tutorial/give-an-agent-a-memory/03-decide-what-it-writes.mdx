@@ -62,26 +62,36 @@ end;
 ```
 
 ```
-Length: 918 characters.
+Length: 815
 # MEMORY PROTOCOL
 You have a persistent memory directory at /memories, accessed through the "memory"
-tool. It survives across conversations.
-1. ALWAYS check your memory first: view /memories before doing anything else, and
-   read the files relevant to the task.
-2. Record important context as you work - decisions, user preferences, learnings,
-   task progress. Update memory continuously, not only at the end.
-3. ASSUME INTERRUPTION: your context window may be reset at any moment; anything
-   not recorded in memory is lost.
-4. Keep memory organized: small focused files; update or delete stale content
-   instead of piling up new files.
+tool. It keeps notes across conversations, so a later conversation can build on
+what an earlier one learned.
+At the start of a new conversation, view /memories and read the files that matter
+for the request.
+What you keep is your decision. Memory is for what you learn that your other tools
+cannot give you again.
+Memory can be out of date. When it conflicts with what a tool returns now, trust
+the tool and correct the memory.
+A memory command can report that it could not determine your memory store, rather
+than that a file is missing. That is a failure to reach your memory, NOT an empty
+memory. After such a result, do not state what you do or do not remember: tell the
+user that the memory could not be read.
 ```
 
-Rule 4 says "keep memory organized". It cannot say what organized means at your
-plant, because it does not know your plant.
+The output shows the lines of the block wrapped. The block tells the model what
+memory is for, and leaves the choice of what to record to the model. It says
+nothing about file names, because it does not know your plant.
 
-That block is 918 characters, it is the same text for every agent in every
-installation, and `enable_for_agent` has no parameter that changes it. So the layout
-is your job, and it belongs in the system prompt of the prompt profile.
+The runs of lessons 1 and 2 were recorded on 2026-08-25 with an earlier text of
+this block. That text told the model to view `/memories` before anything else and
+to record what it learns as it works. With the current text, a run can record less.
+
+That block is 815 characters. It is the default text of the mode `auto`. The
+guide [Change the MEMORY
+PROTOCOL block](/products/uc-ai/docs/guides/agent-memory/#change-the-memory-protocol-block)
+describes the other modes and your own text. None of them knows your plant, so the
+layout is your job, and it belongs in the system prompt of the prompt profile.
 
 ## Add filing rules to the profile
 
@@ -250,8 +260,9 @@ For external content stored in memory, read
 
 ## Key takeaways
 
-- The `MEMORY PROTOCOL` is 918 fixed characters and there is no parameter that
-  changes it. Your file layout has to come from your own prompt profile.
+- The default `MEMORY PROTOCOL` is 815 characters. The protocol mode and
+  `protocol_text` change it, but your file layout still has to come from your own
+  prompt profile.
 - Change a profile by reading the row with `get_prompt_profile`, setting the one
   column you want, and passing the row back. Columns you do not touch keep their
   value, so the memory tool tag survives.

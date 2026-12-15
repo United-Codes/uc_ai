@@ -229,6 +229,43 @@ that implements `augment_system_prompt` sees the prompt with the addendum.
 The APEX Chat plug-in uses this parameter to add the protocol of its [chat
 widgets](/products/uc-ai/docs/guides/chat-widgets/) to the first turn.
 
+### Overriding the provider, model, and configuration
+
+Three parameters of `execute_agent` change the model setup of one run. The prompt
+profile of the agent stays unchanged. Use them when the provider, the model, or the
+model configuration depends on the caller, for example on the collection of a
+document.
+
+| Parameter | Type | Effect |
+| --- | --- | --- |
+| `p_provider_override` | `uc_ai_prompt_profiles.provider%type` | Replaces the provider of the prompt profile for this run. |
+| `p_model_override` | `uc_ai_prompt_profiles.model%type` | Replaces the model of the prompt profile for this run. |
+| `p_config_override` | `JSON_OBJECT_T` | Is merged into the `model_config_json` of the prompt profile for this run. |
+
+```sql
+l_result := uc_ai_agents_api.execute_agent(
+  p_agent_code      => 'DOC_AGENT',
+  p_model_override  => 'gpt-4.1-mini',
+  p_config_override => json_object_t('{"g_reasoning_level":"low"}')
+);
+```
+
+`p_config_override` is a deep merge, not a replacement. A key that the override does
+not name keeps the value from the profile. If both objects have a key and both values
+are objects, UC AI merges them key by key, recursively. In every other case the value
+of the override wins. An array in the override replaces the array in the profile.
+
+If you pass a response schema or the agent adds a tool tag, UC AI adds them after
+the merge. The order is: the configuration of the profile, then the override, then the
+tool tag and the response schema.
+
+- Only a profile agent and an orchestrator agent accept an override. For any other
+  agent type, `execute_agent` raises `ORA-20503` before it creates a run.
+- An override applies to the run that you call. A nested run (a delegate, a workflow
+  step, or an agent that a tool calls) does not receive it.
+- On a follow-up turn, the overrides that you pass on that call apply to that turn.
+  A call without overrides uses the configuration of the profile again.
+
 ### Input mapping
 
 An input mapping defines how the data flows between agents. It uses a path in curly braces to reference a value in the workflow state:
@@ -491,6 +528,8 @@ and it maintains the row with each later turn.
 
 Each run records only the tokens of the LLM calls that it made itself. The session
 totals are therefore a true sum, and a nested sub-agent run does not double count.
+
+These totals cover the agent runs of the session. For the token usage of the whole application, read the [usage log](/products/uc-ai/docs/guides/usage-log/).
 
 `list_sessions` reads the headers. It gives a front end its conversation list directly:
 

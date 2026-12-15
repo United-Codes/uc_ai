@@ -43,6 +43,12 @@ as
   c_model_mistral_ocr      constant uc_ai.model_type := 'mistral-ocr-latest';
   c_model_mistral_ocr_4_1  constant uc_ai.model_type := 'mistral-ocr-4-1';
 
+  -- Transcription models: use with uc_ai.transcribe, not with generate_text
+  -- See https://docs.mistral.ai/api/endpoint/audio/transcriptions
+  c_model_voxtral_mini_transcribe_3_0  constant uc_ai.model_type := 'voxtral-mini-transcribe-3-0';
+  c_model_voxtral_small_transcribe_3_0 constant uc_ai.model_type := 'voxtral-small-transcribe-3-0';
+  c_model_voxtral_mini_latest          constant uc_ai.model_type := 'voxtral-mini-latest';
+
   -- Note: UC AI sends no reasoning effort parameter to Mistral.
 
   -- type: HTTP-Header, credential-name: Authorization, value: Bearer <token>

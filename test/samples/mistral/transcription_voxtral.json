@@ -1,0 +1,18 @@
+{
+  "model": "voxtral-mini-transcribe-3-0",
+  "text": "The quarterly report is due on Friday. Please send it to Michael Scott.",
+  "language": null,
+  "segments": [],
+  "usage": {
+    "prompt_audio_seconds": 3,
+    "prompt_tokens": 3,
+    "total_tokens": 395,
+    "completion_tokens": 17,
+    "prompt_tokens_details": {
+      "cached_tokens": 1,
+      "audio_tokens": 375
+    },
+    "service_tier": "standard"
+  },
+  "finish_reason": null
+}

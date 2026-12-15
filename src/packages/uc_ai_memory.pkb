@@ -38,6 +38,17 @@ create or replace package body uc_ai_memory as
   end current_user_id;
 
 
+  -- Raises c_err_config_invalid for a value that is not a MEMORY PROTOCOL mode.
+  procedure check_protocol_mode(p_mode in varchar2)
+  as
+  begin
+    if p_mode is null or p_mode not in (c_protocol_auto, c_protocol_on_demand, c_protocol_none) then
+      raise_application_error(c_err_config_invalid,
+        'Invalid memory protocol mode "' || p_mode || '". Valid: auto, on_demand, none.');
+    end if;
+  end check_protocol_mode;
+
+
   /*
    * du-style human-readable size from a char count: plain below 1K, else one
    * decimal with K/M suffix (e.g. 812, 5.5K, 1.2M).
@@ -1387,15 +1398,22 @@ create or replace package body uc_ai_memory as
     p_update_profile  in boolean  default true,
     p_max_file_chars  in number   default null,
     p_max_store_chars in number   default null,
-    p_max_files       in number   default null
+    p_max_files       in number   default null,
+    p_protocol_mode   in varchar2 default null,
+    p_protocol_text   in clob     default null
   )
   as
     l_scope_lc varchar2(50 char);
+    l_mode_lc  varchar2(20 char);
     l_cnt      pls_integer;
     l_user     varchar2(255 char);
   begin
     l_scope_lc := lower(trim(p_scope));
+    l_mode_lc  := lower(trim(p_protocol_mode));
     l_user     := current_user_id();
+    if l_mode_lc is not null then
+      check_protocol_mode(l_mode_lc);
+    end if;
     if l_scope_lc not in (c_scope_agent, c_scope_user, c_scope_session, c_scope_shared, c_scope_global,
                           c_scope_context) then
       raise_application_error(c_err_invalid_scope,
@@ -1430,20 +1448,51 @@ create or replace package body uc_ai_memory as
       t.max_file_chars  = coalesce(p_max_file_chars, t.max_file_chars),
       t.max_store_chars = coalesce(p_max_store_chars, t.max_store_chars),
       t.max_files       = coalesce(p_max_files, t.max_files),
+      t.protocol_mode   = coalesce(l_mode_lc, t.protocol_mode),
+      t.protocol_text   = coalesce(p_protocol_text, t.protocol_text),
       t.updated_by      = l_user,
       t.updated_at      = systimestamp
     when not matched then insert
-      (agent_code, scope, store_code, context_key, enabled, max_file_chars, max_store_chars, max_files)
+      (agent_code, scope, store_code, context_key, enabled, max_file_chars, max_store_chars, max_files,
+       protocol_mode, protocol_text)
     values
       (p_agent_code, l_scope_lc, p_store_code, p_context_key, 'Y',
        coalesce(p_max_file_chars, c_default_max_file_chars),
        p_max_store_chars,
-       coalesce(p_max_files, c_default_max_files));
+       coalesce(p_max_files, c_default_max_files),
+       coalesce(l_mode_lc, c_protocol_auto), p_protocol_text);
 
     if p_update_profile then
       add_tag_to_profile(p_agent_code);
     end if;
   end enable_for_agent;
+
+
+  procedure set_protocol(
+    p_agent_code    in uc_ai_agents.code%type,
+    p_protocol_mode in varchar2 default c_protocol_auto,
+    p_protocol_text in clob     default null
+  )
+  as
+    l_mode_lc varchar2(20 char);
+    l_user    varchar2(255 char);
+  begin
+    l_mode_lc := lower(trim(coalesce(p_protocol_mode, c_protocol_auto)));
+    check_protocol_mode(l_mode_lc);
+    l_user := current_user_id();
+
+    update uc_ai_memory_config
+       set protocol_mode = l_mode_lc,
+           protocol_text = p_protocol_text,
+           updated_by    = l_user,
+           updated_at    = systimestamp
+     where agent_code = p_agent_code;
+
+    if sql%rowcount = 0 then
+      raise_application_error(c_err_config_invalid,
+        'Memory was never enabled for agent "' || p_agent_code || '".');
+    end if;
+  end set_protocol;
 
 
   procedure disable_for_agent(
@@ -1510,16 +1559,38 @@ create or replace package body uc_ai_memory as
   -- Prompt protocol
   -- ==========================================================================
 
-  function get_memory_protocol return clob
+  function get_memory_protocol(p_mode in varchar2 default c_protocol_auto) return clob
   as
+    l_mode_lc varchar2(20 char);
+    l_rule_1  varchar2(1000 char);
   begin
+    l_mode_lc := lower(trim(p_mode));
+    check_protocol_mode(l_mode_lc);
+
+    if l_mode_lc = c_protocol_none then
+      return null;
+    end if;
+
+    -- The block says what memory is for and when to read it, not what to write:
+    -- the model judges what is worth keeping, and which files matter for the
+    -- request, so the read scales with a large store. A list of what (not) to
+    -- record was not needed in the 2026-11 benchmark, and a rule that limits WHEN
+    -- to read lost stored preferences. Older models (gpt-5.4) skipped a preference
+    -- file by its name: the guide shows a read-every-file text for them. The read
+    -- sentence is the only one that differs between the modes.
+    l_rule_1 := case l_mode_lc
+      when c_protocol_on_demand then
+        'Do not view memory by default. View /memories only when the user refers to an earlier conversation or a stored preference, or when the task cannot be done without earlier context.'
+      else
+        'At the start of a new conversation, view /memories and read the files that matter for the request.'
+    end;
+
     return '# MEMORY PROTOCOL' || chr(10)
-      || 'You have a persistent memory directory at /memories, accessed through the "memory" tool. It survives across conversations.' || chr(10)
-      || '1. ALWAYS check your memory first: view /memories before doing anything else, and read the files relevant to the task.' || chr(10)
-      || '2. Record important context as you work - decisions, user preferences, learnings, task progress. Update memory continuously, not only at the end.' || chr(10)
-      || '3. ASSUME INTERRUPTION: your context window may be reset at any moment; anything not recorded in memory is lost.' || chr(10)
-      || '4. Keep memory organized: small focused files; update or delete stale content instead of piling up new files.' || chr(10)
-      || '5. A memory command can report that it could not determine your memory store, rather than that a file is missing. That is a failure to reach your memory, NOT an empty memory. After such a result, do not state what you do or do not remember: tell the user that the memory could not be read.';
+      || 'You have a persistent memory directory at /memories, accessed through the "memory" tool. It keeps notes across conversations, so a later conversation can build on what an earlier one learned.' || chr(10)
+      || l_rule_1 || chr(10)
+      || 'What you keep is your decision. Memory is for what you learn that your other tools cannot give you again.' || chr(10)
+      || 'Memory can be out of date. When it conflicts with what a tool returns now, trust the tool and correct the memory.' || chr(10)
+      || 'A memory command can report that it could not determine your memory store, rather than that a file is missing. That is a failure to reach your memory, NOT an empty memory. After such a result, do not state what you do or do not remember: tell the user that the memory could not be read.';
   end get_memory_protocol;
 
 
@@ -1569,30 +1640,42 @@ create or replace package body uc_ai_memory as
     pio_system_prompt in out nocopy clob
   )
   as
-    l_ctx uc_ai.t_exec_context;
-    l_cnt pls_integer;
+    l_ctx   uc_ai.t_exec_context;
+    l_mode  uc_ai_memory_config.protocol_mode%type;
+    l_text  uc_ai_memory_config.protocol_text%type;
+    l_block clob;
   begin
     l_ctx := uc_ai.get_exec_context;
     if l_ctx.agent_code is null then
       return;
     end if;
 
-    -- @dblinter ignore(g-8110): an existence check; the count itself is not used
-    select count(*)
-      into l_cnt
-      from uc_ai_memory_config
-     where agent_code = l_ctx.agent_code
-       and enabled = 'Y';
+    begin
+      select protocol_mode, protocol_text
+        into l_mode, l_text
+        from uc_ai_memory_config
+       where agent_code = l_ctx.agent_code
+         and enabled = 'Y';
+    exception
+      when no_data_found then
+        return;
+    end;
 
-    if l_cnt = 0 then
+    if l_mode = c_protocol_none then
       return;
+    end if;
+
+    if l_text is not null and sys.dbms_lob.getlength(l_text) > 0 then
+      l_block := l_text;
+    else
+      l_block := get_memory_protocol(l_mode);
     end if;
 
     pio_system_prompt :=
       case
         when pio_system_prompt is not null then pio_system_prompt || chr(10) || chr(10)
       end
-      || get_memory_protocol;
+      || l_block;
   end augment_system_prompt;
 
 

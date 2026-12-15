@@ -8,8 +8,12 @@ create table uc_ai_tools(
   response_schema      clob,
   version              varchar2(50 char) default on null '1.0' not null,
   function_call        clob not null,
-  authorization_schema varchar2(255 char),
+  authorization_schema varchar2(255 char),                -- APEX authorization scheme; the tool is offered only when it grants access
+  server_condition     clob,                              -- PL/SQL function body returning boolean; the tool is offered only when it returns true
   code_mode_access     varchar2(10 char) default on null 'both' not null,
+  execution_target     varchar2(10 char) default on null 'server' not null,  -- server = the body runs in the database; client = the body only checks the arguments and the browser runs the action after the turn
+  approval_mode        varchar2(30 char) default on null 'never' not null,  -- never | always | first_use_per_session: whether a call waits for the approval of the user
+  approval_condition   clob,                              -- PL/SQL function body returning boolean (TRUE = approval required); used when approval_mode is not never
   created_by           varchar2(255 char) not null,
   created_at           timestamp not null,
   updated_by           varchar2(255 char) not null,
@@ -19,7 +23,13 @@ create table uc_ai_tools(
   constraint uc_ai_tools_active_ck check (active in (0,1)),
   -- Programmatic tool calling ("code mode") availability:
   --   direct = normal tool only, code = only via callTool() in a program, both = either
-  constraint uc_ai_tools_cma_ck check (code_mode_access in ('direct','code','both'))
+  constraint uc_ai_tools_cma_ck check (code_mode_access in ('direct','code','both')),
+  constraint uc_ai_tools_target_ck check (execution_target in ('server','client')),
+  -- A client tool is never callable from a code mode program
+  constraint uc_ai_tools_client_cma_ck check (execution_target = 'server' or code_mode_access = 'direct'),
+  constraint uc_ai_tools_appr_ck check (approval_mode in ('never','always','first_use_per_session')),
+  -- A tool that needs approval is never callable from a code mode program
+  constraint uc_ai_tools_appr_cma_ck check (approval_mode = 'never' or code_mode_access = 'direct')
 );
 
 create sequence uc_ai_tool_parameters_seq;
@@ -525,6 +535,8 @@ create table uc_ai_memory_config (
   max_file_chars  number             default on null 100000 not null,
   max_store_chars number,
   max_files       number             default on null 1000 not null,
+  protocol_mode   varchar2(20 char)  default on null 'auto' not null,
+  protocol_text   clob,
   created_by  varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
   created_at  timestamp          default on null systimestamp not null,
   updated_by  varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
@@ -534,7 +546,8 @@ create table uc_ai_memory_config (
   constraint uc_ai_memory_config_scope_ck  check (scope in ('agent', 'user', 'session', 'shared', 'global', 'context')),
   constraint uc_ai_memory_config_en_ck     check (enabled in ('Y', 'N')),
   constraint uc_ai_memory_config_shared_ck check (scope != 'shared' or store_code is not null),
-  constraint uc_ai_memory_config_ctx_ck    check (scope != 'context' or context_key is not null)
+  constraint uc_ai_memory_config_ctx_ck    check (scope != 'context' or context_key is not null),
+  constraint uc_ai_memory_config_pmode_ck  check (protocol_mode in ('auto', 'on_demand', 'none'))
 );
 
 comment on table  uc_ai_memory_config is 'Per-agent memory enablement + store scoping and size caps';
@@ -544,6 +557,8 @@ comment on column uc_ai_memory_config.context_key is 'Required for scope = conte
 comment on column uc_ai_memory_config.max_file_chars is 'Cap for a single file''s content length (enforced on create/insert/str_replace)';
 comment on column uc_ai_memory_config.max_store_chars is 'Optional cap for the summed content length of the resolved store (null = unlimited)';
 comment on column uc_ai_memory_config.max_files is 'Cap for the number of files in the resolved store';
+comment on column uc_ai_memory_config.protocol_mode is 'MEMORY PROTOCOL block in the system prompt: auto (default, check memory when the task can depend on an earlier conversation) | on_demand (view memory only when the user refers to earlier context) | none (no block; the prompt must explain the tool)';
+comment on column uc_ai_memory_config.protocol_text is 'Optional own text that replaces the built-in MEMORY PROTOCOL block for modes auto and on_demand. Null = built-in text. Ignored for mode none';
 
 
 -- ============================================================================
@@ -734,6 +749,13 @@ create table uc_ai_chat_messages (
   -- tracked only on the 'user' row. Resolved from the widgets region attribute in
   -- AI_SEND_MESSAGE, never from the client; null = widgets off.
   widgets               varchar2(200 char),
+  -- Client tool policy for this turn (JSON object: tool code -> allowed values),
+  -- tracked only on the 'user' row. Resolved from uc_ai_chat_client_policy in
+  -- AI_SEND_MESSAGE, never from the client; null = client tools off.
+  client_tools          clob,
+  -- Approval that this turn resumes (uc_ai_tool_approvals.id), tracked only on the
+  -- 'user' row of a resume turn. Set by AI_APPROVE / AI_DENY; null for a normal turn.
+  approval_id           number,
   -- Widget snapshot of the answer (JSON array of parts), tracked only on the
   -- 'assistant' row. Rendered once by execute_agent_job and stored only when the
   -- answer holds a widget or a rejected one; null for a plain answer.
@@ -745,13 +767,17 @@ create table uc_ai_chat_messages (
   created_at            timestamp default on null systimestamp not null,
   constraint uc_ai_chat_messages_pk primary key (id),
   constraint uc_ai_chat_msg_parts_ck check (parts is json),
+  constraint uc_ai_chat_msg_ctools_ck check (client_tools is json),
   constraint uc_ai_chat_msg_role_ck check (role in ('user', 'assistant', 'tool_call', 'tool_result')),
   constraint uc_ai_chat_msg_tool_ck check (tool_status is null or tool_status in ('running', 'success', 'error')),
   constraint uc_ai_chat_msg_tstatus_ck check (
     turn_status is null
     or (role = 'user' and turn_status in ('pending', 'processing', 'done', 'error', 'cancelled'))
   )
-);
+)
+-- Oracle caches a LOB with an IS JSON check in some cases; set it explicitly so
+-- a fresh install and an upgrade always agree
+lob (parts) store as (cache);
 
 create index uc_ai_chat_msg_session_idx on uc_ai_chat_messages(session_id, created_at);
 create index uc_ai_chat_msg_exec_idx on uc_ai_chat_messages(execution_id);
@@ -773,8 +799,156 @@ create table uc_ai_chat_widget_types (
   constraint uc_ai_chat_wtypes_en_ck check (enabled in ('Y', 'N'))
 );
 
+-- Which client tools the chat of an app (and page) may use, and with which values.
+-- One row = one allowed tool; allowed_value limits it to a page id or alias, an item
+-- name or a region static id. See uc_ai_chat_client.allow_tool. A table, not a package
+-- global: the turn runs in a scheduler job. AI_SEND_MESSAGE copies the rows of the
+-- current page into uc_ai_chat_messages.client_tools.
+create sequence uc_ai_chat_client_policy_seq;
+
+create table uc_ai_chat_client_policy (
+  id             number default on null uc_ai_chat_client_policy_seq.nextval not null,
+  app_id         number not null,
+  page_id        number,                       -- null = every page of the app
+  tool_code      varchar2(255 char) not null,
+  allowed_value  varchar2(255 char),           -- page id or alias, item name, region static id; null = tool on, no value
+  created_by     varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
+  created_at     timestamp default on null systimestamp not null,
+  constraint uc_ai_chat_cpol_pk primary key (id),
+  constraint uc_ai_chat_cpol_uk unique (app_id, page_id, tool_code, allowed_value)
+);
+
+-- Browser actions that a finished turn queued from its client tool calls. The browser
+-- fetches them with the messages of the turn and claims each one once (claimed_at).
+create sequence uc_ai_chat_client_actions_seq;
+
+create table uc_ai_chat_client_actions (
+  id             number default on null uc_ai_chat_client_actions_seq.nextval not null,
+  user_msg_id    number not null,
+  session_id     varchar2(255 char) not null,
+  execution_id   number,
+  seq            number not null,
+  tool_code      varchar2(255 char) not null,
+  tool_call_id   varchar2(255 char),
+  payload        clob not null,
+  created_by     varchar2(255 char) not null,
+  created_at     timestamp default on null systimestamp not null,
+  claimed_at     timestamp,
+  constraint uc_ai_chat_cact_pk primary key (id),
+  constraint uc_ai_chat_cact_uk unique (user_msg_id, seq),
+  constraint uc_ai_chat_cact_msg_fk foreign key (user_msg_id) references uc_ai_chat_messages(id) on delete cascade,
+  constraint uc_ai_chat_cact_payload_ck check (payload is json)
+);
+
+-- Tool calls that wait for the approval of a user. The call is stored frozen: the
+-- arguments are the ones the model sent. The turn ends with a placeholder result. An
+-- approval starts a new turn that runs the frozen call. See uc_ai_tool_approval.
+-- No foreign key on resume_execution_id: the resume turn may be deleted on its own.
+create sequence uc_ai_tool_approvals_seq;
+
+create table uc_ai_tool_approvals (
+  id                   number default on null uc_ai_tool_approvals_seq.nextval not null,
+  session_id           varchar2(255 char) not null,
+  execution_id         number not null,                -- execution that froze the call
+  tool_code            varchar2(255 char) not null,
+  tool_updated_at      timestamp not null,             -- uc_ai_tools.updated_at when the call was frozen
+  arguments            clob not null,                  -- as the model sent them, never _ctx
+  tool_call_id         varchar2(255 char),             -- audit only; ids repeat across turns with some providers
+  acting_user          varchar2(255 char) not null,
+  approver             varchar2(30 char) not null,     -- who may decide, for example uc_ai_chat
+  status               varchar2(20 char) default on null 'pending' not null,
+  expires_at           timestamp not null,
+  decided_by           varchar2(255 char),
+  decided_at           timestamp,
+  resume_execution_id  number,                         -- execution that ran the call after the approval
+  result               clob,
+  created_at           timestamp default on null systimestamp not null,
+  constraint uc_ai_tool_appr_pk primary key (id),
+  constraint uc_ai_tool_appr_exec_fk foreign key (execution_id) references uc_ai_agent_executions(id) on delete cascade,
+  constraint uc_ai_tool_appr_status_ck check (status in ('pending','approved','denied','expired','running','executed','failed')),
+  constraint uc_ai_tool_appr_args_ck check (arguments is json)
+);
+
+create index uc_ai_tool_appr_sess_idx on uc_ai_tool_approvals(session_id, status);
+create index uc_ai_tool_appr_exec_idx on uc_ai_tool_approvals(execution_id);
+create index uc_ai_tool_appr_resume_idx on uc_ai_tool_approvals(resume_execution_id);
+create index uc_ai_tool_appr_status_idx on uc_ai_tool_approvals(status, expires_at);
+
 comment on table  uc_ai_chat_messages is 'Messages of the AI mode of the UC AI Chat plug-in: one row per user message, answer, tool call and tool result';
 comment on column uc_ai_chat_messages.session_id is 'Chat session. Equals uc_ai_agent_sessions.session_id';
 comment on column uc_ai_chat_messages.execution_id is 'Agent execution (uc_ai_agent_executions.id) that produced the row';
 
 comment on table  uc_ai_chat_widget_types is 'Custom widget types of the UC AI Chat plug-in and the package that checks and builds each one';
+
+
+-- ============================================================================
+-- USAGE LOG
+-- ============================================================================
+-- One metadata-only row per provider call (generate_text, embed, ocr, decide),
+-- written by the uc_ai_usage_api package (on by default; uc_ai.g_usage_log = off
+-- turns it off). It never
+-- holds a prompt, a message, a result, a file, a tool argument or an error
+-- message. agent_execution_id has no foreign key on purpose: executions are
+-- purged independently of the log.
+
+create sequence uc_ai_usage_log_seq;
+
+create table uc_ai_usage_log (
+  id                   number default on null uc_ai_usage_log_seq.nextval not null,
+  call_type            varchar2(30 char)  not null,
+  provider             varchar2(64 char),
+  model                varchar2(128 char),
+  input_tokens         number,
+  output_tokens        number,
+  reasoning_tokens     number,
+  total_tokens         number,
+  pages                number,
+  audio_seconds        number,
+  finish_reason        varchar2(255 char),
+  duration_ms          number,
+  status               varchar2(10 char)  not null,
+  error_code           number,
+  agent_code           varchar2(255 char),
+  agent_execution_id   number,
+  session_id           varchar2(255 char),
+  request_id           varchar2(32 char),
+  run_context          clob,
+  created_by           varchar2(255 char) default on null coalesce(sys_context('APEX$SESSION','APP_USER'), user) not null,
+  created_at           timestamp          default on null systimestamp not null,
+  constraint uc_ai_usage_log_pk primary key (id),
+  constraint uc_ai_usage_log_type_ck check (call_type in ('generate_text', 'embed', 'ocr', 'decide', 'transcribe')),
+  constraint uc_ai_usage_log_status_ck check (status in ('success', 'error')),
+  constraint uc_ai_usage_log_ctx_ck check (run_context is json)
+);
+
+create index uc_ai_usage_log_created_idx on uc_ai_usage_log(created_at);
+create index uc_ai_usage_log_exec_idx on uc_ai_usage_log(agent_execution_id);
+
+comment on table  uc_ai_usage_log is 'One metadata-only row per provider call. On by default (autonomous transaction); uc_ai.g_usage_log = off turns it off, transaction writes in the caller''s transaction. The place to read token spend of every provider call, inside and outside agent runs. Holds no prompt, message, result, file, tool argument or error message';
+comment on column uc_ai_usage_log.call_type is 'generate_text | embed | ocr | decide | transcribe';
+comment on column uc_ai_usage_log.provider is 'Provider constant of the call, for example openai';
+comment on column uc_ai_usage_log.model is 'Model of the call. For ocr, decide and transcribe with no model passed, the model the provider reports';
+comment on column uc_ai_usage_log.input_tokens is 'Input tokens. For generate_text the sum over all provider round trips of the call. Null when the provider reports none';
+comment on column uc_ai_usage_log.output_tokens is 'Output tokens (generate_text: summed over all round trips). Null for embed and when the provider reports none';
+comment on column uc_ai_usage_log.reasoning_tokens is 'Reasoning tokens as far as the provider reports them separately (generate_text only)';
+comment on column uc_ai_usage_log.total_tokens is 'Total tokens as reported or, when the provider reports only the parts, their sum';
+comment on column uc_ai_usage_log.pages is 'Pages processed (ocr only, when the provider reports it)';
+comment on column uc_ai_usage_log.audio_seconds is 'Seconds of audio processed (transcribe only, when the provider reports it)';
+comment on column uc_ai_usage_log.finish_reason is 'Finish reason of the last round trip (generate_text only)';
+comment on column uc_ai_usage_log.duration_ms is 'Wall-clock time of the whole call in milliseconds, tool calls included';
+comment on column uc_ai_usage_log.status is 'success | error. The provider may have charged for an error call';
+comment on column uc_ai_usage_log.error_code is 'SQLCODE of the error of an error call. No error message is stored, because messages can echo prompt content';
+comment on column uc_ai_usage_log.agent_code is 'Code of the agent (uc_ai_agents.code) whose run the call belongs to. No foreign key. Null for a call outside an agent run';
+comment on column uc_ai_usage_log.agent_execution_id is 'Agent execution (uc_ai_agent_executions.id) the call ran in. No foreign key: executions are purged independently. Null for a call outside an agent run';
+comment on column uc_ai_usage_log.session_id is 'Agent session of the run, null outside an agent run';
+comment on column uc_ai_usage_log.request_id is 'Correlation id of a generate_text call (uc_ai.g_request_id, the id the event callback receives)';
+comment on column uc_ai_usage_log.run_context is 'Run context of the call (JSON object) without the reserved _ctx entry. Holds caller identifiers such as a document id, for attribution. Inside an agent run: the keys passed by the caller plus the keys of the run context (the run wins on a conflict)';
+
+comment on column uc_ai_tools.execution_target is 'server | client. A client tool body only checks the arguments; the browser runs the action after the turn';
+comment on column uc_ai_chat_messages.client_tools is 'Client tool policy of the turn (JSON object), user row only';
+comment on table  uc_ai_chat_client_policy is 'Client tools that the chat of an app or page may use, with the values each one may use';
+comment on table  uc_ai_chat_client_actions is 'Browser actions queued by the client tool calls of a finished chat turn. The browser claims each one once';
+comment on column uc_ai_tools.approval_mode is 'never | always | first_use_per_session. A call that needs approval is frozen and runs only after the user approves it';
+comment on column uc_ai_tools.approval_condition is 'PL/SQL function body returning boolean (TRUE = approval required). Binds :ARGS, :USER and :CTX';
+comment on column uc_ai_chat_messages.approval_id is 'Approval (uc_ai_tool_approvals.id) that this resume turn runs, user row only';
+comment on table  uc_ai_tool_approvals is 'Tool calls that wait for the approval of a user. The call is stored frozen and runs in a new turn after the approval';

@@ -190,12 +190,25 @@ create or replace package body uc_ai_agents_api as
    */
   procedure set_execution_hook(p_package_name in varchar2 default null)
   as
+    l_name varchar2(261 char);
+    l_dot  pls_integer;
   begin
     if p_package_name is null then
       g_hook_override := null;
     else
       -- validates SCHEMA.PACKAGE syntax (raises ORA-44003 on bad input); no existence check
-      g_hook_override := sys.dbms_assert.qualified_sql_name(p_package_name);
+      l_name := sys.dbms_assert.qualified_sql_name(p_package_name);
+      -- Drop a schema prefix that names the owner of this package: the dispatch
+      -- resolves a bare name in this schema anyway. In a schema that has the name
+      -- of one of its packages (UC_AI), "UC_AI.X" resolves to the package UC_AI
+      -- and every dispatch fails with PLS-00302.
+      l_dot := instr(l_name, '.');
+      if l_dot > 0
+         and upper(trim(both '"' from substr(l_name, 1, l_dot - 1))) = $$plsql_unit_owner
+      then
+        l_name := substr(l_name, l_dot + 1);
+      end if;
+      g_hook_override := l_name;
     end if;
     -- force convention re-resolution on next dispatch
     g_hook_resolved  := false;
@@ -203,6 +216,13 @@ create or replace package body uc_ai_agents_api as
     g_hook_tool_cb   := null;
     g_hook_prompt_cb := null;
   end set_execution_hook;
+
+
+  function get_execution_hook return varchar2
+  as
+  begin
+    return resolve_hook_pkg();
+  end get_execution_hook;
 
 
   /*
@@ -2508,12 +2528,13 @@ create or replace package body uc_ai_agents_api as
     -- provider: required. The same providers as the dispatcher of uc_ai_decisions
     l_value := l_json.get('provider');
     if l_value is null or not l_value.is_string then
-      return fail('requires provider (string): ' || uc_ai.c_provider_openai || ', ' || uc_ai.c_provider_typesafe || ' or ' || uc_ai.c_provider_openrouter);
+      return fail('requires provider (string): ' || uc_ai.c_provider_openai || ', ' || uc_ai.c_provider_typesafe || ', ' || uc_ai.c_provider_openrouter || ' or ' || uc_ai.c_provider_google);
     end if;
     l_provider := l_json.get_string('provider');
-    if l_provider not in (uc_ai.c_provider_openai, uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter) then
+    if l_provider not in (uc_ai.c_provider_openai, uc_ai.c_provider_typesafe, uc_ai.c_provider_openrouter, uc_ai.c_provider_google) then
       return fail('has a provider without decision support: ' || substr(l_provider, 1, 100)
-        || '. Allowed: ' || uc_ai.c_provider_openai || ', ' || uc_ai.c_provider_typesafe || ', ' || uc_ai.c_provider_openrouter);
+        || '. Allowed: ' || uc_ai.c_provider_openai || ', ' || uc_ai.c_provider_typesafe || ', ' || uc_ai.c_provider_openrouter
+        || ', ' || uc_ai.c_provider_google);
     end if;
 
     -- model: optional, null selects the default model of the provider
@@ -2668,6 +2689,28 @@ create or replace package body uc_ai_agents_api as
 
 
   /*
+   * A label of an approver: 2 to 30 characters, a lower case letter first, then
+   * lower case letters, digits and underscores. The prefix uc_ai_ is reserved for
+   * the two labels of the UC AI components.
+   */
+  function is_valid_approver(
+    p_approver in varchar2
+  ) return boolean
+  as
+  begin
+    -- translate, not a regular expression: "$" also matches before a final line break
+    if length(p_approver) between 2 and 30
+       and translate(substr(p_approver, 1, 1), '!abcdefghijklmnopqrstuvwxyz', '!') is null
+       and translate(p_approver, '!0123456789_abcdefghijklmnopqrstuvwxyz', '!') is null
+    then
+      return p_approver not like 'uc\_ai\_%' escape '\'
+          or p_approver in (uc_ai_tool_approval.c_approver_chat, uc_ai_tool_approval.c_approver_a2a);
+    end if;
+    return false;
+  end is_valid_approver;
+
+
+  /*
    * Executes an agent by code
    */
   function execute_agent(
@@ -2681,7 +2724,13 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t
   as
     l_scope          uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -2701,6 +2750,7 @@ create or replace package body uc_ai_agents_api as
     l_ctx_published  boolean := false;
     l_prev_ctx       uc_ai.t_exec_context;
     l_this_ctx       uc_ai.t_exec_context;
+    l_pending        json_array_t;
   begin
     uc_ai_logger.log('Executing agent: ' || p_agent_code, l_scope);
 
@@ -2758,6 +2808,45 @@ create or replace package body uc_ai_agents_api as
       , p0           => 'prompt_addendum'
       , p1           => 'can only be used with profile or orchestrator agents, not ' || l_agent.agent_type
       );
+    end if;
+
+    -- Validate provider/model/config overrides: only agents that run through a
+    -- prompt profile have a provider, model and model config to override
+    if (p_provider_override is not null or p_model_override is not null or p_config_override is not null)
+       and l_agent.agent_type not in (c_type_profile, c_type_orchestrator) then
+      uc_ai_error.raise_error(
+        p_error_code => uc_ai_error.c_err_invalid_config
+      , p_scope      => l_scope
+      , p0           => 'provider_override/model_override/config_override'
+      , p1           => 'can only be used with profile or orchestrator agents, not ' || l_agent.agent_type
+      );
+    end if;
+
+    -- Validate the approval parameters of a top-level run. A nested run ignores
+    -- both (it cannot ask anybody), so they are not read there.
+    if l_is_top_level then
+      -- A label is 2 to 30 lower case characters. The prefix uc_ai_ belongs to the
+      -- two labels of the UC AI components: no other label may use it.
+      if p_approver is not null and not is_valid_approver(p_approver)
+      then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => 'approver'
+        , p1           => 'must start with a lower case letter and have 2 to 30 lower case letters, digits or underscores; the prefix uc_ai_ is reserved'
+        );
+      end if;
+
+      if p_approval_ttl_minutes is not null
+         and p_approval_ttl_minutes not between 1 and uc_ai_tool_approval.c_max_ttl_minutes
+      then
+        uc_ai_error.raise_error(
+          p_error_code => uc_ai_error.c_err_invalid_config
+        , p_scope      => l_scope
+        , p0           => 'approval_ttl_minutes'
+        , p1           => 'must be between 1 and ' || uc_ai_tool_approval.c_max_ttl_minutes
+        );
+      end if;
     end if;
 
     -- Validate follow_up_message usage
@@ -2878,6 +2967,19 @@ create or replace package body uc_ai_agents_api as
     l_this_ctx.apex_app_id := g_exec_env.apex_app_id;
     l_this_ctx.exec_id     := l_exec_id;
     l_this_ctx.run_context := l_run_context;
+    -- Acting principal and approver. A top-level run takes them from the caller.
+    -- A nested run inherits the principal and never the approver: only the
+    -- caller of the top-level run can answer an approval request, and the
+    -- p_acting_user/p_approver of a nested call are ignored on purpose.
+    if l_is_top_level then
+      l_this_ctx.acting_user := coalesce(p_acting_user, g_exec_env.created_by);
+      l_this_ctx.approver    := p_approver;
+      l_this_ctx.approval_ttl_minutes := p_approval_ttl_minutes;
+    else
+      l_this_ctx.acting_user := coalesce(l_prev_ctx.acting_user, g_exec_env.created_by);
+      l_this_ctx.approver    := null;
+      l_this_ctx.approval_ttl_minutes := null;
+    end if;
     uc_ai.set_exec_context(l_this_ctx);
     l_ctx_published := true;
 
@@ -2885,13 +2987,13 @@ create or replace package body uc_ai_agents_api as
       -- Execute based on agent type (delegating to sub-package)
       case l_agent.agent_type
         when c_type_profile then
-          l_result := uc_ai_agent_exec_api.execute_profile_agent(l_agent, p_input_parameters, l_exec_id, p_response_schema, p_follow_up_message, l_session_id, p_files, p_extra_tool_tag, l_run_context, p_prompt_addendum);
+          l_result := uc_ai_agent_exec_api.execute_profile_agent(l_agent, p_input_parameters, l_exec_id, p_response_schema, p_follow_up_message, l_session_id, p_files, p_extra_tool_tag, l_run_context, p_prompt_addendum, p_provider_override, p_model_override, p_config_override);
 
         when c_type_workflow then
           l_result := uc_ai_agent_exec_api.execute_workflow_agent(l_agent, p_input_parameters, l_session_id, l_exec_id);
 
         when c_type_orchestrator then
-          l_result := uc_ai_agent_exec_api.execute_orchestrator_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message, p_files, l_run_context, p_prompt_addendum);
+          l_result := uc_ai_agent_exec_api.execute_orchestrator_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message, p_files, l_run_context, p_prompt_addendum, p_provider_override, p_model_override, p_config_override);
 
         when c_type_handoff then
           l_result := uc_ai_agent_exec_api.execute_handoff_agent(l_agent, p_input_parameters, l_session_id, l_exec_id, p_follow_up_message);
@@ -2938,6 +3040,16 @@ create or replace package body uc_ai_agents_api as
       -- defaults and both columns read 0 for every run.
       l_tool_calls := nvl(l_result.get_number('tool_calls_count'), 0);
       l_iterations := nvl(l_result.get_number('_workflow_iterations'), 0);
+
+      -- Requests of this session, user and approver that wait for a decision (top-level
+      -- only: a nested run cannot ask). They are the requests of this turn and the older
+      -- ones that the turn reused. Added only when there are some, the status stays completed.
+      if l_is_top_level then
+        l_pending := uc_ai_tool_approval.pending_for_execution(l_session_id, l_this_ctx.approver, l_this_ctx.acting_user);
+        if l_pending.get_size > 0 then
+          l_result.put('pending_approvals', l_pending);
+        end if;
+      end if;
 
       -- Update execution as completed
       complete_execution(
@@ -3033,7 +3145,13 @@ create or replace package body uc_ai_agents_api as
     p_files             in uc_ai_message_api.t_files default null,
     p_extra_tool_tag    in varchar2 default null,
     p_run_context       in json_object_t default null,
-    p_prompt_addendum   in clob default null
+    p_prompt_addendum   in clob default null,
+    p_provider_override in uc_ai_prompt_profiles.provider%type default null,
+    p_model_override    in uc_ai_prompt_profiles.model%type default null,
+    p_config_override   in json_object_t default null,
+    p_acting_user       in varchar2 default null,
+    p_approver          in varchar2 default null,
+    p_approval_ttl_minutes in pls_integer default null
   ) return json_object_t
   as
     l_scope uc_ai_logger.scope := gc_scope_prefix || 'execute_agent';
@@ -3052,7 +3170,13 @@ create or replace package body uc_ai_agents_api as
       p_files             => p_files,
       p_extra_tool_tag    => p_extra_tool_tag,
       p_run_context       => p_run_context,
-      p_prompt_addendum   => p_prompt_addendum
+      p_prompt_addendum   => p_prompt_addendum,
+      p_provider_override => p_provider_override,
+      p_model_override    => p_model_override,
+      p_config_override   => p_config_override,
+      p_acting_user       => p_acting_user,
+      p_approver          => p_approver,
+      p_approval_ttl_minutes => p_approval_ttl_minutes
     );
   exception
     when others then

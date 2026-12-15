@@ -101,6 +101,11 @@ Parameters:
 - `p_function_call`: the PL/SQL function that UC AI calls. This function must return a `CLOB`. If the tool has parameters, use `:parameters` to pass them into a `CLOB` parameter.
 - `p_json_schema`: the JSON schema of the parameters
 - `p_tags`: the tags of the tool. Tags enable or disable a tool for one call.
+- `p_server_condition`: optional. The body of a PL/SQL function that returns a `BOOLEAN`. UC AI offers the tool only when the function returns `true`. See [Offer a tool only when a condition is true](#offer-a-tool-only-when-a-condition-is-true).
+- `p_authorization_schema`: optional. The name of an APEX authorization scheme. UC AI offers the tool only when the scheme grants access.
+- `p_execution_target`: optional. `server` (the default) or `client`. A client tool starts a fixed action in the browser of an APEX Chat user. See [Client tools](#client-tools).
+- `p_approval_mode`: optional. `never` (the default), `always`, or `first_use_per_session`. A call of a tool with another mode waits for the approval of the user. See [Tool approval](#tool-approval).
+- `p_approval_condition`: optional. The body of a PL/SQL function that returns a `BOOLEAN`. `TRUE` means that the call needs approval. The bind variables are `:ARGS`, `:USER` and `:CTX`. See [Write an approval condition](/products/uc-ai/docs/guides/tool-approval/#write-an-approval-condition).
 
 `create_tool_from_schema` is **create-only**. If a tool with the same `p_tool_code` exists, the function raises an error.
 
@@ -233,6 +238,126 @@ l_result := uc_ai.generate_text(
   p_run_context => json_object_t('{"document_id": "7"}')
 );
 ```
+
+## Offer a tool only when a condition is true
+
+A tool can have two gates: a server condition and an authorization scheme. UC AI offers the tool to the model only when each gate that is set lets the tool through. A tool without a gate is always offered.
+
+| Gate | Parameter | The tool is offered when |
+| --- | --- | --- |
+| Authorization scheme | `p_authorization_schema` | the APEX scheme grants access in the running application |
+| Server condition | `p_server_condition` | the PL/SQL function body returns `true` |
+
+UC AI checks the scheme first. The condition does not run when the scheme denies access.
+
+### Add a server condition
+
+The condition is the body of a PL/SQL function that returns a `BOOLEAN`. The run context is available as the bind variable `:CTX`. It is the JSON text of the context, bound as a `CLOB`. It is `{}` when the run has no context. `:CTX` is the only bind variable that a condition can use. To read an APEX value, call `v('APP_USER')` or `sys_context()`. The following tool is offered only to runs for the tenant `ACME`:
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code        => 'ACME_PRICE_LIST',
+  p_description      => 'Get the price list of ACME',
+  p_function_call    => 'return my_pkg.price_list(:parameters);',
+  p_json_schema      => l_schema,
+  p_tags             => apex_t_varchar2('pricing'),
+  p_server_condition => q'[return json_value(:ctx, '$.tenant_id') = 'ACME';]'
+);
+```
+
+A run that supplies `p_run_context => json_object_t('{"tenant_id": "ACME"}')` receives the tool. A run for another tenant, and a run without context, do not. See [The run context](#the-run-context).
+
+The condition can also use other data, for example a table or the time of day. This condition offers a tool only during working hours:
+
+```sql
+return to_char(sysdate, 'HH24') between '08' and '17';
+```
+
+### Add an authorization scheme
+
+Pass the name of an authorization scheme of your APEX application:
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code            => 'DELETE_ORDER',
+  p_description          => 'Delete an order',
+  p_function_call        => 'return my_pkg.delete_order(:parameters);',
+  p_json_schema          => l_schema,
+  p_authorization_schema => 'Administration Rights'
+);
+```
+
+UC AI calls `apex_authorization.is_authorized` with this name. The check depends on the application:
+
+- A scheme belongs to one application. The scheme must exist in each application that runs the tool.
+- The check needs the APEX session of the user. The scheme does not grant access in a SQLcl script or in another database session without an APEX session. UC AI does not offer the tool there.
+- An agent run that starts without an APEX session gets a technical session for the user `UC_AI_AGENT_EXEC`. This session does not identify the real user or the real application. The scheme does not grant access in it, and UC AI does not offer the tool. The chat plug-in, the A2A server, and scheduler jobs run agents in this way.
+- A scheme that does not exist does not grant access.
+
+To restrict a tool in a run without the real session of the user, use a server condition. Pass the user in the run context, for example `{"user": "SMITH"}`, and compare it in the condition.
+
+### When a gate hides the tool
+
+- **The tool is not offered.** The tool list that the model receives does not contain the tool. This check runs for each call to `uc_ai.generate_text`. In an APEX chat, each message of the user is a new call.
+- **A call for a tool that does not pass the checks gets an error result.** UC AI does not run the tool. The model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. The result does not give the reason. UC AI does not call the [`before_tool_call` hook](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional) for such a call. UC AI writes a warning to the log. A tool counts as offered when all of these are true:
+  - Tools are enabled for the run.
+  - The tool is active. If the run has tags, the tool has one of them.
+  - The gates of the tool let it through.
+  - The run does not use code mode, or the tool allows direct calls (`p_code_mode_access` is `direct` or `both`).
+
+  UC AI does these checks again at the time of each call. A gate can open during a run, for example after another tool writes a status. Then a later call runs the tool, also when the tool list of that request did not contain it.
+
+  UC AI checks the gates two times for each call: before the `before_tool_call` hook, and again before the tool runs. If the hook changes data that a condition reads, the second check can refuse the call after the hook ran. For example, a hook that takes the last unit of a quota makes a quota condition false. Make sure that a hook does not change data that a server condition reads.
+- **A failure hides the tool.** If the condition returns `null`, or raises an error, UC AI does not offer the tool. The same is true for an authorization scheme that raises an error. UC AI writes the error to the log. Read the log to find a condition that hides a tool without a reason.
+- **Registration checks the condition.** A syntax error raises `ORA-20503` when you register the tool. A bind variable other than `:CTX` raises the same error. The check does not resolve names: a call to a function that does not exist registers, and the condition then fails at each evaluation.
+
+The condition runs with the privileges of the UC AI schema, as the function of the tool does. Only users who can write to `uc_ai_tools` can change it. `merge_tool_from_schema` replaces the stored condition and scheme. A merge that omits `p_server_condition` removes the condition.
+
+<Aside type="caution">
+`uc_ai_tools_api.execute_tool` is the PL/SQL API for your own code. It does not check the gates, the tag set, the `active` flag, or the approval mode. Only a tool call that a model requests goes through these checks.
+</Aside>
+
+## Control the APEX session of an agent run
+
+A tool handler can use APEX features, for example `v('APP_USER')` or `apex_util`. These need an APEX session. If `execute_agent` runs outside APEX, for example in a scheduler job, UC AI creates a session for the user `UC_AI_AGENT_EXEC`. If a session exists, UC AI creates none.
+
+You have two ways to control the session:
+
+- Create your own session before you call `execute_agent`. Call `apex_session.create_session` in your own application. UC AI then creates no session, and your session stays unchanged.
+- Let UC AI create the session. UC AI chooses the application with the lowest application ID in the workspace of the current database session. A database session has a workspace after a call to `apex_util.set_security_group_id`. If no workspace is set, UC AI uses the lowest application ID of all visible workspaces, except `INTERNAL`.
+
+Creating a session runs the initialization code of the chosen application. This code can reset application contexts that your job set before. Set application contexts after the first agent call, or create your own session first.
+
+To create the session in a specific application, call the procedure yourself before the agent run. The procedure raises an error if the application is not visible.
+
+```sql
+begin
+  uc_ai_agent_exec_api.create_apex_session_if_needed(p_app_id => 100);
+end;
+/
+```
+
+## Client tools
+
+A client tool starts a fixed action in the browser of the user, for example a refresh of an APEX region. Register it with `p_execution_target => 'client'`. The function body of a client tool does not run the action. It is a validator that returns `null` when the call is valid, and a reason for the model when it is not.
+
+The model gets `queued` or `rejected` and no result of the action. UC AI offers a client tool only in a turn of the APEX Chat plug-in whose policy enables it. UC AI does this check again for each call. If the turn does not enable the tool at the time of the call, the model gets the error result of a tool that was not offered. UC AI never offers a client tool in code mode. The page [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) describes the policy, the five built-in tools, and how to register your own.
+
+## Tool approval
+
+A tool can need the approval of the user before it runs. Register it with `p_approval_mode` set to `always` or `first_use_per_session`. When the model calls the tool, UC AI does not run it. UC AI stores the call, and the model gets the result `approval_pending`. The user approves or denies the call in the chat. A new turn then runs the stored call.
+
+```sql
+l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
+  p_tool_code     => 'SEND_INVOICE',
+  p_description   => 'Sends the invoice of an order by mail',
+  p_function_call => 'return invoice_pkg.send_invoice(:parameters);',
+  p_json_schema   => l_schema,
+  p_approval_mode => 'always'
+);
+```
+
+Use `uc_ai_tools_api.set_tool_approval` to change the policy of an existing tool. APEX Chat asks for approval in the chat. To request approval from PL/SQL, pass `p_approver` to `execute_agent`. If a run cannot ask for approval, UC AI returns a refusal to the model and skips the tool call. A tool with an approval mode is never part of code mode. The page [Tool Approval](/products/uc-ai/docs/guides/tool-approval/) describes the modes, the condition, the failures, and the security model.
 
 ## Using tools
 

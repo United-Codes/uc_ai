@@ -324,7 +324,13 @@ create or replace package body uc_ai_chat_widgets as
     l_h := case when l_have.is_boolean
              then case when p_have.get_boolean(p_key) then 'true' else 'false' end
              else p_have.get_string(p_key) end;
-    return l_w = l_h;
+    -- An empty string is null in SQL: compare it null-safe, so that "west"
+    -- never matches an empty argument (null = 'west' is null, not false).
+    return case
+             when l_w = l_h then true
+             when l_w is null and l_h is null then true
+             else false
+           end;
   end arg_equal;
 
   -- The widget's "args" holds only scalars, at most 10.
@@ -490,6 +496,86 @@ create or replace package body uc_ai_chat_widgets as
     fail('the result of tool ' || l_tool || ' holds no array of rows');
     return null; -- unreachable: fail always raises
   end resolve_rows;
+
+  function resolve_source(
+    p_source     in varchar2,
+    p_tool_calls in json_array_t
+  ) return json_array_t
+  as
+    l_spec json_object_t := json_object_t();
+  begin
+    l_spec.put('source', p_source);
+    return resolve_rows(l_spec, p_tool_calls);
+  end resolve_source;
+
+  function turn_tool_calls(
+    p_execution_id in number
+  ) return json_array_t
+  as
+    l_calls json_array_t := json_array_t();
+    l_call  json_object_t;
+    l_el    json_element_t;
+  begin
+    <<call_loop>>
+    for rec in (
+      -- A result is paired with exactly ONE call. Some providers build the call
+      -- id per response ('tool_call_0', ...), so an id can repeat across the tool
+      -- rounds of one turn, for the same tool and for different tools. Calls and
+      -- results are therefore numbered by their order (seq) inside each group of
+      -- (call id, tool name), and a call takes the result with the same group and
+      -- the same number. A call without an id pairs with a result without an id
+      -- in the same way. Null ids group together.
+      with calls as (
+        select m.seq, m.tool_name, m.tool_input, m.tool_call_id,
+               row_number() over (partition by m.tool_call_id, m.tool_name order by m.seq) as rn
+          from uc_ai_agent_messages m
+         where m.execution_id = p_execution_id
+           and m.role = 'tool_call'
+      ),
+      results as (
+        select m.tool_name, m.tool_output, m.tool_call_id,
+               row_number() over (partition by m.tool_call_id, m.tool_name order by m.seq) as rn
+          from uc_ai_agent_messages m
+         where m.execution_id = p_execution_id
+           and m.role = 'tool_result'
+      )
+      select c.tool_name, c.tool_input, c.tool_call_id, r.tool_output
+        from calls c
+        left join results r
+          on r.tool_name = c.tool_name
+         and r.rn = c.rn
+         and (r.tool_call_id = c.tool_call_id
+              or (r.tool_call_id is null and c.tool_call_id is null))
+       order by c.seq
+    ) loop
+      l_call := json_object_t();
+      l_call.put('name', rec.tool_name);
+      if rec.tool_call_id is not null then
+        l_call.put('toolCallId', rec.tool_call_id);
+      end if;
+
+      begin
+        l_call.put('args', json_object_t.parse(rec.tool_input));
+      exception
+        when others then -- @dblinter ignore(G-5040): arguments that are not JSON are kept as text and match no "args"
+          l_call.put('args', rec.tool_input);
+      end;
+
+      if rec.tool_output is not null then
+        begin
+          l_el := json_element_t.parse(rec.tool_output);
+          l_call.put('output', l_el);
+        exception
+          when others then -- @dblinter ignore(G-5040): output that is not JSON has no usable rows; the call stays without 'output'
+            null;
+        end;
+      end if;
+
+      l_calls.append(l_call);
+    end loop call_loop;
+
+    return l_calls;
+  end turn_tool_calls;
 
   function row_at(
     p_rows in json_array_t,

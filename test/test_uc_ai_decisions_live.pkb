@@ -5,6 +5,7 @@ create or replace package body test_uc_ai_decisions_live as
   -- @dblinter ignore(g-5080): the tests catch the expected exception to assert on its message; a backtrace adds nothing
 
   c_ts_credential constant varchar2(30 char) := 'TYPESAFE_AI';
+  c_go_credential constant varchar2(30 char) := 'GOOGLE';
 
 
   procedure reset_state
@@ -14,6 +15,7 @@ create or replace package body test_uc_ai_decisions_live as
     uc_ai_http.set_transport(null);
     uc_ai_openai.g_apex_web_credential := 'OPENAI';
     uc_ai_typesafe.g_apex_web_credential := c_ts_credential;
+    uc_ai_google.g_apex_web_credential := c_go_credential;
   end reset_state;
 
 
@@ -290,6 +292,110 @@ create or replace package body test_uc_ai_decisions_live as
     ut.expect(l_message, 'vendor message').to_be_like('%provider TypeSafe: HTTP 400: Unknown model: jev-nope%');
   end ts_bad_model;
 
+  -- ---- Google Gemini Decisions ------------------------------------------------
+
+  procedure go_triage_example
+  as
+    l_result  json_object_t;
+    l_answers json_object_t;
+  begin
+    if credential_missing(c_go_credential) then
+      sys.dbms_output.put_line('SKIPPED: the web credential ' || c_go_credential || ' is not available here');
+      return;
+    end if;
+
+    l_result := uc_ai.decide(
+      p_state     => 'I was charged twice for my order. Please refund the extra charge.'
+    , p_questions => json_object_t.parse(
+        '{"department":{"type":"choice","instructions":"Which team should handle this message?","criteria":{'
+        || '"billing":"Payments, invoices, and refunds.","support":"Product usage and technical problems.","sales":"New purchases and pricing questions."}}'
+        || ',"severity":{"type":"score","instructions":"How severe is the problem described?","criteria":['
+        || '"Appearance only; no lost functionality.","Something is broken but the customer can continue.","The customer cannot continue or lost money."]}'
+        || ',"wants_refund":{"type":"boolean","instructions":"Does the customer ask for money back?"'
+        || ',"criteria":{"true":"The customer asks for a refund or a reimbursement.","false":"The customer does not ask for money back."}}}')
+    , p_provider  => uc_ai.c_provider_google
+    );
+
+    sys.dbms_output.put_line('Google triage: ' || l_result.get_object('answers').to_string);
+    l_answers := l_result.get_object('answers');
+
+    ut.expect(l_answers.get_object('department').get_string('choice'), 'department').to_equal('billing');
+    ut.expect(l_answers.get_object('department').get_object('probabilities').get_number('billing'), 'billing probability').to_be_greater_than(0.5);
+    ut.expect(l_answers.get_object('severity').get_number('score'), 'severity').to_be_greater_or_equal(1);
+    ut.expect(l_answers.get_object('severity').get_object('probabilities').get_size, 'one probability per level').to_equal(3);
+    ut.expect(l_answers.get_object('wants_refund').get_number('probability'), 'wants_refund').to_be_greater_than(0.5);
+
+    ut.expect(l_result.get_array('warnings').get_size, 'no warnings').to_equal(0);
+    ut.expect(l_result.get_string('model'), 'model').to_equal('gemini-decision-1');
+    ut.expect(l_result.get_object('usage').get_number('input_tokens'), 'input tokens').to_be_greater_than(0);
+    ut.expect(l_result.get_object('usage').get_number('output_tokens'), 'a decision has no output tokens').to_equal(0);
+    ut.expect(l_result.get_object('provider_metadata').get_object('confidence').has('department'), 'confidence').to_be_true();
+    ut.expect(l_result.get_object('answers').to_clob, 'no wire names in the answers').not_to_be_like('%noul%');
+  end go_triage_example;
+
+
+  /*
+   * A 64x64 solid red PNG (RGB 220, 30, 30), made for this test.
+   */
+  procedure go_image_example
+  as
+    l_files  json_array_t := json_array_t();
+    l_result json_object_t;
+    l_png    clob;
+  begin
+    if credential_missing(c_go_credential) then
+      sys.dbms_output.put_line('SKIPPED: the web credential ' || c_go_credential || ' is not available here');
+      return;
+    end if;
+
+    l_png := 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwCqpf1ETMxF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj13PLIEAOXyUUwAAAABJRU5ErkJggg==';
+    l_files.append(uc_ai_message_api.create_file_content('image/png', l_png, 'red.png'));
+
+    l_result := uc_ai.decide(
+      p_state     => 'The attached image was taken by a user.'
+    , p_questions => json_object_t.parse(
+        '{"color":{"type":"choice","instructions":"What is the main color of the image?","criteria":{'
+        || '"red":"Mostly red.","green":"Mostly green.","blue":"Mostly blue."}}}')
+    , p_provider  => uc_ai.c_provider_google
+    , p_files     => l_files
+    );
+
+    sys.dbms_output.put_line('Google image: ' || l_result.get_object('answers').to_string);
+
+    ut.expect(l_result.get_object('answers').get_object('color').get_string('choice'), 'color').to_equal('red');
+    ut.expect(l_result.get_array('warnings').get_size, 'no warnings').to_equal(0);
+    ut.expect(l_result.get_object('usage').get_number('input_tokens'), 'image tokens are counted').to_be_greater_than(100);
+  end go_image_example;
+
+
+  procedure go_bad_model
+  as
+    l_code    number := 0;
+    l_message varchar2(4000 char);
+    l_result  json_object_t;
+  begin
+    if credential_missing(c_go_credential) then
+      sys.dbms_output.put_line('SKIPPED: the web credential ' || c_go_credential || ' is not available here');
+      return;
+    end if;
+
+    begin
+      l_result := uc_ai.decide(
+        p_state     => 'Hello'
+      , p_questions => json_object_t.parse('{"p":{"type":"boolean","instructions":"The text is a greeting."}}')
+      , p_provider  => uc_ai.c_provider_google
+      , p_model     => 'gemini-decision-nope'
+      );
+    exception
+      when others then
+        l_code    := sqlcode;
+        l_message := sqlerrm;
+    end;
+
+    ut.expect(l_code, 'error code').to_equal(uc_ai_error.c_err_provider_response);
+    ut.expect(l_message, 'vendor message').to_be_like('%provider Google: HTTP 404: Requested model not found%');
+  end go_bad_model;
+
   -- ---- decision agent ---------------------------------------------------------
 
   /*
@@ -404,6 +510,18 @@ create or replace package body test_uc_ai_decisions_live as
 
     run_triage_agent(uc_ai.c_provider_typesafe, c_ts_credential);
   end ts_agent_triage_example;
+
+
+  procedure go_agent_triage_example
+  as
+  begin
+    if credential_missing(c_go_credential) then
+      sys.dbms_output.put_line('SKIPPED: the web credential ' || c_go_credential || ' is not available here');
+      return;
+    end if;
+
+    run_triage_agent(uc_ai.c_provider_google, c_go_credential);
+  end go_agent_triage_example;
 
 
 end test_uc_ai_decisions_live;

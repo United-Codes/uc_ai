@@ -26,6 +26,8 @@ The `generate_embeddings` function has this signature:
 | `p_provider` | `provider_type` | Yes      | AI provider to use. See `uc_ai` spec for constants.          |
 | `p_model`    | `model_type`    | Yes      | Specific AI model to use (varies by provider). See `uc_ai` spec for constants. |
 
+UC AI records the tokens, the duration, and the status of each call in the [usage log](/products/uc-ai/docs/guides/usage-log/). To attribute the call to your own data, pass `p_run_context` to the overload with `p_config`.
+
 The return is **an array of arrays**. As you can pass multiple input texts you can get back multiple vectors. The first vector represents the first input text and so on.
 
 ### Config-driven variant (p_config)
@@ -40,8 +42,16 @@ config-driven mechanism as [`generate_text`](/products/uc-ai/docs/api/generate_t
   , p_provider in provider_type
   , p_model in model_type
   , p_config in json_object_t
+  , p_run_context in json_object_t default null
   ) return json_array_t;
 ```
+
+| Parameter       | Type            | Required | Description |
+| --------------- | --------------- | -------- | ----------- |
+| `p_config`      | `json_object_t` | Yes      | Configuration of the call. An empty `json_object_t()` means the framework defaults. |
+| `p_run_context` | `json_object_t` | No       | Name/value pairs that UC AI stores in the `run_context` column of the [usage log](/products/uc-ai/docs/guides/usage-log/#attribute-a-call-to-your-own-data). UC AI does not send them to the provider. |
+
+The overload without `p_config` has no `p_run_context`. To attribute an embedding call, use this overload.
 
 ```sql
 l_result := uc_ai.generate_embeddings(
@@ -50,6 +60,72 @@ l_result := uc_ai.generate_embeddings(
   p_model    => uc_ai_openai.c_model_text_embedding_3_small,
   p_config   => json_object_t('{"openai": {"g_apex_web_credential": "MY_OPENAI_CRED"}}')
 );
+```
+
+## Get token usage with embed
+
+`generate_embeddings` returns only the vectors. To read the token usage of the call, use `uc_ai.embed`. It has the same parameters as both overloads of `generate_embeddings`, with and without `p_config`. It returns a `json_object_t`.
+
+```sql
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  ) return json_object_t;
+
+  function embed (
+    p_input in json_array_t
+  , p_provider in provider_type
+  , p_model in model_type
+  , p_config in json_object_t
+  , p_run_context in json_object_t default null
+  ) return json_object_t;
+```
+
+Only the overload with `p_config` has `p_run_context`. It has the same meaning as in `generate_embeddings`.
+
+`generate_embeddings` calls `embed` and returns `embeddings` of the result. Its signature and result do not change.
+
+### Result of embed
+
+| Key          | Type     | Description                                                           |
+| ------------ | -------- | --------------------------------------------------------------------- |
+| `embeddings` | array    | One vector for each input text, in the order of `p_input`.            |
+| `usage`      | object   | Token counts of the call. See the next table.                         |
+| `provider`   | string   | The provider of the call.                                             |
+| `model`      | string   | The model of the call.                                                |
+
+The `usage` object uses the key names of the `usage` object of `generate_text`.
+
+| Key             | Description                                                                 |
+| --------------- | --------------------------------------------------------------------------- |
+| `prompt_tokens` | Input tokens of the call.                                                   |
+| `total_tokens`  | Total tokens of the call. An embedding has no output tokens, so this equals `prompt_tokens`. |
+
+`usage` has no `completion_tokens` key. If the provider reports no count, the value is JSON `null`. UC AI does not count tokens itself.
+
+| Provider                       | Source in the response                                  |
+| ------------------------------ | ------------------------------------------------------- |
+| OpenAI, OpenRouter, Mistral    | `usage.prompt_tokens` and `usage.total_tokens`          |
+| OCI                            | `usage.promptTokens` and `usage.totalTokens`            |
+| Ollama                         | `prompt_eval_count` for both keys                       |
+| Google                         | `usageMetadata.promptTokenCount` and `usageMetadata.totalTokenCount`, when the response has them. Otherwise `null`. |
+
+```sql
+declare
+  l_result json_object_t;
+begin
+  l_result := uc_ai.embed(
+    p_input    => json_array_t('["hello world", "oracle database"]'),
+    p_provider => uc_ai.c_provider_openai,
+    p_model    => uc_ai_openai.c_model_text_embedding_3_small
+  );
+
+  sys.dbms_output.put_line(
+    'Vectors: ' || l_result.get_array('embeddings').get_size
+    || ', input tokens: ' || l_result.get_object('usage').get_number('prompt_tokens')
+  );
+end;
 ```
 
 ## Usage Example

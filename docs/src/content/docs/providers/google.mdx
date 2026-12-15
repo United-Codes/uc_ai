@@ -13,6 +13,8 @@ The UC AI Google package integrates Google's Gemini models into your Oracle data
 - Full function calling (tools) support
 - Reasoning capabilities with reasoning budget control
 - Multi-modal support (text, images, PDFs)
+- Typed decisions with `uc_ai.decide` (model `gemini-decision-1`)
+- Audio transcription with `uc_ai.transcribe` (see [Transcription](/products/uc-ai/docs/api/transcribe/))
 
 ## Prerequisites
 
@@ -221,3 +223,34 @@ end;
 ```
 
 For more information about the `generate_embeddings` function, visit its [documentation page](/products/uc-ai/docs/api/generate_embeddings/).
+
+## Typed Decisions
+
+Google offers the Decisions API (beta) with the model `gemini-decision-1`. It answers several questions about one text, image, or PDF file. Each answer is a choice, a score, or the probability that a statement is true. The model generates no text, so a decision has no output tokens. Only the input tokens are billed.
+
+Use `uc_ai.decide` with `uc_ai.c_provider_google`. If you pass no model, UC AI uses `uc_ai_google.c_model_gemini_decision_1`. The model cannot chat, so `generate_text` does not accept it.
+
+```sql
+declare
+  l_result json_object_t;
+begin
+  uc_ai_google.g_apex_web_credential := 'GOOGLE';
+
+  l_result := uc_ai.decide(
+    p_state     => 'I was charged twice for my order. Please refund the extra charge.'
+  , p_questions => json_object_t('{
+      "department": {"type": "choice", "instructions": "Which team handles this message?",
+                     "criteria": {"billing": "Payments and refunds.", "support": "Technical problems."}},
+      "wants_refund": {"type": "boolean", "instructions": "Does the customer ask for money back?"}
+    }')
+  , p_provider  => uc_ai.c_provider_google
+  );
+
+  sys.dbms_output.put_line(l_result.get_object('answers').to_string);
+end;
+/
+```
+
+The call uses the same web credential as chat. If you set no web credential, UC AI sends the API key in the header `x-goog-api-key`. A decision can also read images and PDF files in `p_files`.
+
+See [Decide](/products/uc-ai/docs/api/decide/) for the questions, the result, the limits, and the differences between the providers.
