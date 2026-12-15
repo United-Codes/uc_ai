@@ -20,6 +20,7 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: "UC AI",
+			favicon: "/favicon.ico",
 			logo: {
 				src: "./src/assets/logo/logo-horizontal-primary-dark.svg",
 			},

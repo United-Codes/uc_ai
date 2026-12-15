@@ -1,6 +1,6 @@
 ---
 title: FAQ
-description: Frequently Asked Questions about UC AI
+description: "Answers to common questions about UC AI: supported Oracle Database versions, AI providers, dependencies, access to database data, and model constants."
 sidebar:
     order: 1
 ---

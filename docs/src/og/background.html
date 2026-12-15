@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- Source of background.png, the background of the generated social images
+     (src/pages/og/[...slug].ts). Render it at 1200x630 with a headless browser
+     and save the screenshot as background.png. The logo, the title, and the
+     description are drawn on top by astro-og-canvas. -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Mulish:wght@600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1200px;height:630px;background:#2d2e82;font-family:Mulish,sans-serif;position:relative;overflow:hidden}
+.dots{position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.08) 1.6px,transparent 1.7px);background-size:16px 16px;-webkit-mask-image:radial-gradient(ellipse 55% 75% at 92% 35%,#000 0%,transparent 70%)}
+.foot{position:absolute;left:72px;right:72px;bottom:30px;display:flex;justify-content:space-between;align-items:center;border-top:1px solid rgba(255,255,255,.16);padding-top:18px}
+.l{color:#fff;font-weight:800;font-size:20px}
+.r{color:rgba(186,230,253,.85);font-weight:600;font-size:18px}
+</style></head><body><div class="dots"></div>
+<div class="foot"><div class="l">UC AI Documentation</div><div class="r">united-codes.com/ai/uc-ai</div></div>
+</body></html>
