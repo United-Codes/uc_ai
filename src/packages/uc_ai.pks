@@ -12,8 +12,8 @@ as
   * https://www.united-codes.com
   */
 
-  c_version     constant varchar2(16 char) := '26.5';
-  c_version_num constant number := 20260500;
+  c_version     constant varchar2(16 char) := '26.6';
+  c_version_num constant number := 20260600;
 
   subtype provider_type is varchar2(64 char);
   c_provider_openai     constant provider_type := 'openai';
