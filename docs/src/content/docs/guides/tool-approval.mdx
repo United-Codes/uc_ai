@@ -27,8 +27,7 @@ chat and the two calls that decide a request. The cards that the plug-in shows a
 in [What the user sees](#what-the-user-sees).
 </Aside>
 
-## What happens in a turn
-
+## Tool approval flow across chat turns
 The first turn stores the call. The next turn applies the decision.
 This example uses the tool `send_invoice` with the approval mode `always`.
 
@@ -248,7 +247,7 @@ depend on the session.
 UC AI runs the condition once for each call of the model. It does not run the
 condition again when the approved call runs. The other gates run again: the tags,
 the authorization scheme, the server condition, and for a client tool the chat
-turn. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
+turn. See [Tool visibility when a condition fails](/products/uc-ai/docs/guides/tools/#tool-visibility-when-a-condition-fails).
 
 ## Runs that can ask for approval
 
@@ -383,8 +382,7 @@ select approval_id, tool_code, tool_description, arguments,
 A row with `tool_changed` = `Y` cannot run: the tool changed after the request, or
 it does not exist any more. An approval of such a row fails.
 
-### Decide and continue
-
+### Approve or reject a tool request
 A page process can decide and continue in one call. The page item
 `P20_APPROVAL_ID` holds the id of the request, and the process uses the
 authorization scheme of the page. `p_decided_by` is the name that UC AI stores in
@@ -522,7 +520,7 @@ A resume runs one new turn in the session of the request:
 - The turn uses the agent version, the acting user, and the approver of the request.
   It uses the run context of the run that asked. The page values at the time of the
   decision do not change it.
-- The follow-up message is the fixed text of [the steps of a turn](#what-happens-in-a-turn).
+- The follow-up message is the fixed text of [the steps of a turn](#tool-approval-flow-across-chat-turns).
   UC AI adds `p_note` as a separate line.
 - UC AI applies every decided request whose placeholder is in the history of the
   session, and not only the request of the call.
@@ -740,8 +738,7 @@ in the section "The browser contract for approvals". A plug-in version that does
 not implement this contract shows no card. The request then expires after 60
 minutes.
 
-### The requests that wait
-
+### Pending requests in the plug-in response
 `AI_FETCH_MESSAGES` adds the member `approvals` at the top level of the response,
 next to `turn`. The server writes it on the initial load and on each poll with the
 direction `newer`. A page of older history never has it. The member lists the
@@ -771,8 +768,7 @@ is never an empty array.
 The user row of a resume turn has the member `approvalId` in the message list. The
 member is absent on every other row.
 
-### The decision
-
+### Approval decisions from the plug-in
 The browser calls the AJAX callback `AI_APPROVE` or `AI_DENY`. The parameter `x02`
 holds the session id, and `x03` holds the approval id. The browser sends nothing
 else. The server takes the user from `APP_USER`.
@@ -913,8 +909,7 @@ limit.
 - **A run without an approver refuses.** A nested run never inherits the approver.
 - **Code mode never reaches the tool.**
 
-### What you must do
-
+### Application checks for tool approval
 - **Keep the grants away from the code that a tool or a model can reach.** See
   [Trust boundary](#trust-boundary).
 - **Authorize the person who decides.** `uc_ai_tool_approval_api` does not check

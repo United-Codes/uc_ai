@@ -121,8 +121,7 @@ end list_invoices;
 The full `sc_desk_pkg.list_invoices` handler also returns credit amounts and
 coverage information. It returns a refusal when the run context has no contract ID.
 
-## Give the tools to the agent
-
+## Select the agent tools by tag
 Tools reach the model through the model configuration of the prompt profile. The
 three keys below are named after the package globals they override, but through
 an agent they live on the profile row, not in the package. The tag `scdesk`
@@ -260,7 +259,7 @@ context](/products/uc-ai/docs/guides/tools/#the-run-context) covers `_ctx`, the
 reserved name, and where else the run context applies.
 
 <LinkCard
-  title="Next lesson: Read execution logs and diagnose errors"
+  title="Next lesson: Diagnose agent failures with execution logs"
   description="Read the trace of this run, and learn how to find out why an agent called the wrong tool or no tool at all."
   href="/products/uc-ai/docs/tutorial/build-an-agent/04-see-what-it-did/"
 />

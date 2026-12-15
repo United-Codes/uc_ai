@@ -1,6 +1,6 @@
 ---
-title: Keep one user's conversation private
-description: A conversation belongs to the user who started it. See how the plug-in enforces that, and which column records the owner.
+title: "Restrict APEX Chat conversations to their owners"
+description: "Find the column that records the owner of each conversation. Use a SQL query to test the filter for another user."
 sidebar:
   order: 4
 ---
@@ -25,8 +25,7 @@ Two engineers open the same page. Each has a conversation. The conversation id i
 a value in a page item, and a page item is not a secret. Nothing so far stops the
 second engineer from reading the first one's chat.
 
-## What the plug-in does
-
+## How APEX Chat enforces conversation ownership
 Every request that touches a conversation is checked. The rule is small:
 
 - A conversation with **no rows** is open. The first message decides who owns it.
@@ -113,7 +112,7 @@ not enough.
 section of the plug-in guide.
 
 <LinkCard
-  title="Next lesson: Decide what happens when the page changes record"
-  description="The chat is bound to one contract. The user navigates to another. Choose what the region does."
+  title="Next lesson: Configure APEX Chat when the page changes records"
+  description="Use the Run Context Drift attribute to control how APEX Chat responds to a record change during a conversation."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/05-page-changes-record/"
 />

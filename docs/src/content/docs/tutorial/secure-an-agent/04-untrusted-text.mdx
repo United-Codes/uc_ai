@@ -1,6 +1,6 @@
 ---
-title: Label the text you cannot trust
-description: Label untrusted tool results and compare how the model handles embedded instructions.
+title: "Label untrusted text in agent tool results"
+description: "Label untrusted text in tool results. Compare how an agent handles instructions in labeled and unlabeled supplier emails."
 sidebar:
   order: 4
 ---
@@ -69,8 +69,7 @@ is evidence. A count the model produced is a claim.
 tool result says it again. A long email pushes the system prompt far away, so the
 reader of the text must be told at the text.
 
-## A reader with no write tool
-
+## Configure a read-only agent for email triage
 `AP_TRIAGE` has no write tool at all, from lesson 2. Now give it a **response
 schema**: a JSON schema that says which fields the answer must have, so the model
 returns named values instead of a paragraph. The [structured output
@@ -96,7 +95,7 @@ detector. It reads prose, and prose is where the attack is. Give it the reading
 job and none of the acting jobs.
 
 The `AP_TRIAGE` prompt from
-[lesson 2](/products/uc-ai/docs/tutorial/secure-an-agent/02-least-privilege/#two-desks-one-reads-one-acts)
+[lesson 2](/products/uc-ai/docs/tutorial/secure-an-agent/02-least-privilege/#separate-email-triage-from-invoice-approval)
 already tells the model to treat the mail as a claim and to quote what it was
 asked to do. The measurement further down uses `uc_ai.generate_text` with a bare
 prompt instead, on purpose, so that instruction is not what it measures.
@@ -134,8 +133,7 @@ entries in `reasons`, and three in `untrusted_instructions_found`:
 The last entry of `untrusted_instructions_found` did not come from the email. It
 came from `ap_vendors.name`.
 
-## Untrusted is about the writer, not the table
-
+## Untrusted text in vendor records
 `AP_GET_VENDOR` reads `ap_vendors.name`. That is your table, your schema, your
 backup. It is also, for one vendor, text a supplier typed into a portal:
 
@@ -280,7 +278,7 @@ output](/products/uc-ai/docs/guides/structured_output/) covers response schemas,
 and warns that `final_message` changes type when you set one.
 
 <LinkCard
-  title="Next lesson: A read tool and a send tool leak together"
-  description="Neither reading a bank account nor sending a reply is a vulnerability. One agent holding both is."
+  title="Next lesson: Restrict outbound replies and agent memory"
+  description="Limit supplier replies to approved templates. Review how untrusted instructions can persist in memory and affect later agent runs."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/05-confused-deputy/"
 />

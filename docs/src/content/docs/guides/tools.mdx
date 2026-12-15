@@ -1,7 +1,8 @@
 ---
-title: Tools / Functions
-description: "Give an AI model access to your data with tools in UC AI: register PL/SQL functions with parameters, and let the model read and write data."
+title: "PL/SQL tools for AI models"
+description: "Register PL/SQL functions as tools that AI models can call. Define the tool parameters and use the run context to limit which records a tool reads."
 sidebar:
+  label: "Tools / Functions"
   order: 30
 ---
 
@@ -188,8 +189,7 @@ begin
 end search;
 ```
 
-### What you must know
-
+### Rules for reading the run context
 `_ctx` is always present. It holds an empty object when the run carries no
 context. A tool that needs a value must decide what to do when the value is
 missing. A clear text result is better than an error, because the model can read
@@ -296,8 +296,7 @@ UC AI calls `apex_authorization.is_authorized` with this name. The check depends
 
 To restrict a tool in a run without the real session of the user, use a server condition. Pass the user in the run context, for example `{"user": "SMITH"}`, and compare it in the condition.
 
-### When a gate hides the tool
-
+### Tool visibility when a condition fails
 - **The tool is not offered.** The tool list that the model receives does not contain the tool. This check runs for each call to `uc_ai.generate_text`. In an APEX chat, each message of the user is a new call.
 - **A call for a tool that does not pass the checks gets an error result.** UC AI does not run the tool. The model receives the result `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and the run goes on. The result does not give the reason. UC AI does not call the [`before_tool_call` hook](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional) for such a call. UC AI writes a warning to the log. A tool counts as offered when all of these are true:
   - Tools are enabled for the run.

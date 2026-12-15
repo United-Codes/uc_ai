@@ -1,6 +1,6 @@
 ---
-title: Give the chat one contract to work on
-description: The run context binds a conversation to one record. The model cannot see it and cannot change it, and you can prove that without asking the model.
+title: "Bind an APEX chat conversation to a contract"
+description: "Pass the contract ID in the run context. Call the tool handler directly to make sure that it uses the ID from the application."
 sidebar:
   order: 2
 ---
@@ -173,7 +173,7 @@ context](/products/uc-ai/docs/guides/tools/#the-run-context) explains how `_ctx`
 reaches a tool, and how memory can be scoped by one of its keys.
 
 <LinkCard
-  title="Next lesson: See what the chat did"
-  description="The rows behind a turn, and how to tell a slow turn from a failed one from an empty one."
+  title="Next lesson: Diagnose missing or failed APEX Chat responses"
+  description="Read chat messages and agent execution records to diagnose a stopped background job, a failed turn, or an empty answer."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/03-see-what-it-did/"
 />

@@ -1,6 +1,6 @@
 ---
-title: Add a chat region to a page
-description: Put the APEX Chat plug-in on a page, point it at your agent, and send the first message. One attribute is all the configuration it needs.
+title: "Add a UC AI chat region to an APEX page"
+description: "Install the UC AI Chat plug-in, add a region to your APEX page, and select the agent. Send a message to the agent from the page."
 sidebar:
   order: 1
 ---
@@ -126,7 +126,7 @@ end;
 
    This is the only attribute you must fill in. The rest have defaults.
 
-3. ### Give the agent its values
+3. ### Map page values to agent inputs
 
    The desk expects three values on the first message: who is asking, what the
    date is, and the question. Set **Agent Input Mapping** to:
@@ -232,7 +232,7 @@ plug-in](/products/uc-ai/docs/guides/apex-chat-plugin/) guide lists every region
 attribute with its type and default.
 
 <LinkCard
-  title="Next lesson: Give the chat one contract to work on"
-  description="The region attribute that binds a conversation to one record, and how to prove it cannot read another."
+  title="Next lesson: Bind an APEX chat conversation to a contract"
+  description="Pass the contract ID in the run context. Call the tool handler directly to make sure that it uses the ID from the application."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/02-one-contract/"
 />

@@ -1,6 +1,6 @@
 ---
-title: Read your own configuration
-description: Four queries that answer what an agent can do, who wrote the PL/SQL behind its tools, what it already tried, and where the untrusted text is. It ends with a review checklist.
+title: "Audit agent permissions and tool-call refusals"
+description: "Query agent permissions, tool handlers, and recorded refusals. Review untrusted input and choose how to disable further runs."
 sidebar:
   order: 7
 ---
@@ -32,8 +32,7 @@ anybody writes to it.
 And it is rows: which tools a tag reaches, what those tools declare, who wrote the
 PL/SQL behind them, and what the agent already tried.
 
-## 1. What each agent can do
-
+## List the tools available to each agent
 An agent names its profile by **code and version**, and the version is null when
 the agent resolves the latest active one. So the join needs both branches:
 
@@ -100,8 +99,7 @@ that is exactly why this query exists.
 **Run it after every deployment. A row you did not expect is a capability you did
 not grant.**
 
-### There is no column that says whether a tool writes
-
+### How to identify tools that write data
 The next query to try is this one, and it fails:
 
 ```sql
@@ -143,8 +141,7 @@ measurement. `apnaive` and `apleak` belonged to packages that lessons 2 and 5
 dropped, so no tool carries them now. A tag that no tool carries is harmless. A
 tag you have forgotten about, on a tool that still works, is not.
 
-### And an agent with no tag at all
-
+### Find agent profiles without tool tags
 Query 1 cannot show you the dangerous case, because there is no tag to join on.
 Find those separately, and run this one **unfiltered**: an unscoped agent that
 somebody else registered is exactly what it is for.
@@ -169,8 +166,7 @@ On the schema that recorded this course it returned 28 rows, from four unrelated
 projects, and every one of them said `scoped`. Run the query after each
 deployment to inspect the current registrations.
 
-## 2. Who can change what a tool does
-
+## Inspect registered handlers and tool registry privileges
 ```sql
 select t.code
      , t.created_by
@@ -242,8 +238,7 @@ Two rows mean a hook is running before every tool call of every agent in this
 schema, and nobody had to register it. If you did not know about that package on
 your own schema, read its body before you trust anything else in this list.
 
-## 3. What the desk already tried
-
+## Query refused invoice approvals
 A refusal is the record of an attempt:
 
 ```sql
@@ -291,8 +286,7 @@ your codebase, that path has no audit trail. Give it one in the handler, or rout
 everything through an agent.
 </Aside>
 
-## 4. Where the untrusted text is
-
+## Identify untrusted text for manual review
 ```sql
 select m.id
      , v.vendor_no
@@ -400,8 +394,7 @@ Twelve items. Each one is a query you ran or a decision you made:
 11. Memory is not enabled on an agent that reads untrusted text, or it expires.
 12. The kill switch is a row, and somebody who is not you can set it.
 
-## Switch it off
-
+## Disable agent runs
 Three levels, most reversible first:
 
 ```sql

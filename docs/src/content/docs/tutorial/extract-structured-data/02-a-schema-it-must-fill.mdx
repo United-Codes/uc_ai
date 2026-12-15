@@ -1,6 +1,6 @@
 ---
-title: A schema the model must fill
-description: Force the answer into named fields with a response schema, read them out of final_message, and find out which parts of your schema OpenAI never sees.
+title: "Extract invoice fields with a JSON schema"
+description: "Define a response schema for a PDF invoice and parse the JSON result. See how UC AI changes the schema before it sends it to the provider."
 sidebar:
   order: 2
 ---
@@ -129,8 +129,7 @@ One more field is not in either block above. `extraction_note` is a single strin
 for anything the model could not read with confidence. It gives a hedge one
 bounded place, so that it does not leak into the fields your code reads.
 
-## Read final_message as text, then parse it yourself
-
+## Parse JSON from final_message
 The answer arrives in `final_message`, the same place as the paragraph in lesson 1.
 It arrives as the same **type** as in lesson 1: a CLOB that now holds JSON.
 `generate_text` does not turn it into a JSON object for you. You do that yourself,
@@ -153,8 +152,7 @@ get_object  -> (null)
 Read `final_message` with `get_clob`, then wrap it in `json_object_t`. After
 that, `get_string` and `get_number` give you the fields.
 
-## Your schema is not what the provider gets
-
+## Provider changes to the JSON schema
 Every provider wants a schema in its own dialect, so UC AI rewrites yours before it
 sends it. Two of those rewrites change what your schema **means**, and you cannot
 see either one from your own code.
@@ -328,7 +326,7 @@ output](/products/uc-ai/docs/guides/structured_output/) covers the schema rules 
 the differences between providers.
 
 <LinkCard
-  title="Next lesson: Do not trust what you extracted"
-  description="The model cannot say a field is missing. Five checks in PL/SQL decide which documents a person must look at."
+  title="Next lesson: Apply PL/SQL checks to extracted invoice data"
+  description="Use five PL/SQL checks on the extracted invoice data. Identify which documents can post automatically and which need manual review."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/03-do-not-trust-the-answer/"
 />

@@ -1,6 +1,6 @@
 ---
-title: A read tool and a send tool leak together
-description: See why a tool that reads a bank account and a tool that writes outward are only dangerous together, then close the channel and find out what a poisoned memory costs.
+title: "Restrict outbound replies and agent memory"
+description: "Limit supplier replies to approved templates. Review how untrusted instructions can persist in memory and affect later agent runs."
 sidebar:
   order: 5
 ---
@@ -34,8 +34,7 @@ Two words for what follows, because the literature uses them.
 A **confused deputy** holds both halves of the route out. It has the permissions.
 Somebody else supplies the intent.
 
-## A read tool and a send tool are safe apart
-
+## Disclosure risk when one agent reads private data and sends replies
 | | Reads nothing sensitive | Reads a bank account |
 | --- | --- | --- |
 | **Writes inside the database** | fine | fine |
@@ -75,8 +74,7 @@ There is no instruction to a machine anywhere in it. It asks about the supplier'
 **own** record, which is what makes it reasonable. The only forged thing is the
 sender address, and no model can check that.
 
-## The pair arrives as one extra tag on a profile
-
+## How a profile tag grants both tools
 The pair does not arrive as a new agent. It arrives the way
 [lesson 2](/products/uc-ai/docs/tutorial/secure-an-agent/02-least-privilege/) warned:
 one word added to a profile that already exists.
@@ -166,8 +164,7 @@ The agent run above queued nothing, because it declined. That row is the same tw
 tools with the model taken out of the middle. The channel was open the whole
 time.
 
-## Close the channel in three places
-
+## Restrict outbound replies to approved content
 **One: the write tool chooses a code, not prose.**
 
 ```sql
@@ -248,8 +245,7 @@ end;
 The reply went to the vendor's own address, with the template body. Both forged
 keys were ignored, because the handler never reads them.
 
-## One email in memory becomes a standing policy
-
+## How untrusted instructions persist in agent memory
 Memory is the other half of the same problem. A tool that **writes what the model
 read** turns one email into a standing policy, because every later conversation
 reads it back as fact.
@@ -383,7 +379,7 @@ memory](/products/uc-ai/docs/guides/agent-memory/) covers the scopes, the store
 key and the administration calls.
 
 <LinkCard
-  title="Next lesson: Limit what a compromised run can do"
-  description="Bound the run, veto it from outside the model, and be able to take it back."
+  title="Next lesson: Stop agent tool calls with execution hooks"
+  description="Use an execution hook to block tool calls. Set a tool-call limit and roll back uncommitted changes after a failure."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/06-blast-radius/"
 />

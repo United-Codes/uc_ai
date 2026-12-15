@@ -1,6 +1,6 @@
 ---
-title: Tell the program what your tools return
-description: Print what a program is told about your tools. Then correct it, and cut the same question to one tool call.
+title: "Describe tool results for code mode"
+description: "Inspect the tool catalog and describe the fields each tool returns. Restrict bulk data tools to generated programs and measure the result."
 sidebar:
   order: 4
 ---
@@ -30,8 +30,7 @@ because nothing in front of them named the field.
 A direct tool call and a `callTool` are told different things. This lesson prints
 both.
 
-## What the program is told about your tools
-
+## Inspect the code mode tool catalog
 UC AI writes a list of your tools into the description of `uc_ai__run_code`. That
 list is the **catalog**, and it is everything a program is told. Print it:
 
@@ -99,8 +98,7 @@ Two rules produce a description a program can use:
    shipment_id from CC_LIST_SHIPMENTS, not the shipment number` is the difference
    between a program that works and one that passes `"SHP-2047"` to a number.
 
-## Hide the two big tools from the model
-
+## Restrict the bulk data tools to code mode
 The same call changed something else. `p_code_mode_access` is now `'code'`:
 
 | Value | Meaning |
@@ -130,8 +128,7 @@ script must pass it explicitly. `01_tools_classic.sql` passes `'both'` for exact
 `create_tool_from_schema` is different: it defaults to `'both'`.
 </Aside>
 
-## Ask the same question again
-
+## Compare tool calls and token usage
 ```
 run                   program   calls       in     out  trips   secs  finish_reason
 ------------------------------------------------------------------------------------
@@ -259,7 +256,7 @@ be among them, and `uc_ai__run_code` must be.
 where](/products/uc-ai/docs/guides/programmatic-tool-calling/#choosing-which-tools-are-available-where).
 
 <LinkCard
-  title="Next lesson: What a program cannot do"
-  description="Prove the sandbox: no SQL, no write tool, no way past your hook, and a call budget that stops a runaway loop."
+  title="Next lesson: Test code mode sandbox restrictions"
+  description="Run tests for tool access, SQL access, execution hooks, and tool-call limits in the code mode sandbox. These tests require no model calls."
   href="/products/uc-ai/docs/tutorial/analyze-data-at-scale/05-what-a-program-cannot-do/"
 />

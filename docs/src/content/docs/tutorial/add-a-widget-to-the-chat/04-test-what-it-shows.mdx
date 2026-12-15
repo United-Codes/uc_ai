@@ -1,6 +1,6 @@
 ---
-title: Test what the widget can show
-description: Call the package with ids that a model must not be able to use. Read which ones the widget shows, which ones it rejects, and what the user sees.
+title: "Test invoice access in an APEX Chat widget"
+description: "Call the widget package directly to see which invoice IDs it accepts. See how APEX Chat displays a rejected widget."
 sidebar:
   order: 4
 ---
@@ -54,8 +54,7 @@ INV-2001 exists and belongs to contract 99
    part 2: kind=text, rejected=none of the invoices can be shown
 ```
 
-## Read the results
-
+## Read the invoice access test results
 | Case | What it establishes |
 | --- | --- |
 | 1, 2 | An invoice from the tool result is shown. The list keeps the order requested by the model |

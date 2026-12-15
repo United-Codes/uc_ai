@@ -1,6 +1,6 @@
 ---
-title: One store for the desk, or one for each machine
-description: The default scope gives every machine the same memory. See a note about a pump reach a conversation about a compressor, then key the store on the asset and prove the separation without a model.
+title: "Give each machine its own agent memory store"
+description: "Compare shared agent memory with a separate store for each machine. Use the context scope to select the store by asset ID."
 sidebar:
   order: 2
 ---
@@ -68,8 +68,7 @@ high oil temperature (92 °C).
 
 The answer names the compressor alarm and the unloader valve.
 
-## What the compressor conversation read
-
+## Read the shared-store trace for the compressor
 Now read the trace instead of the answer. Every `MEMORY` call of that one run:
 
 ```sql
@@ -106,8 +105,7 @@ both of them the compressor conversation opened the pump's handover file, and in
 of them the answer was correct.
 </Aside>
 
-## The proof that needs no model
-
+## Read the pump note from the shared store
 The model's file names are the only thing that separated the two machines above, and
 the model chose those names. That is not a control. The store key is.
 
@@ -185,8 +183,7 @@ The reason it is an error and not a message to the model is in [Why a missing ke
 fails the run](/products/uc-ai/docs/guides/agent-memory/#why-a-missing-key-fails-the-run).
 </Aside>
 
-## What the re-scope did not do
-
+## Files in the old shared memory store
 It changed one configuration row. A store is a row of its own, and the files hang off
 the store. So the old shared store is still there, with everything in it:
 
@@ -221,8 +218,7 @@ end;
 `ORA-20423` means the store does not exist. UC AI creates a store at its first use,
 so a script that clears a memory before anything has run must accept that error.
 
-## The same two conversations, on two stores
-
+## Run both conversations with separate memory stores
 Block 6 runs both questions again. The answers are the same as before, and the store
 list is not:
 
@@ -235,8 +231,7 @@ context:MX_DESK:asset_no:AS-31    /memories/current_asset.md                  49
 Two machines, two keys. The key has a fixed shape, `context:<agent>:<key>:<value>`,
 so an operator can read or delete the memory of one machine from that string alone.
 
-## Prove the separation
-
+## Test access to a file in another memory store
 Do not ask the model. Ask the AS-31 store for a file that lives in the AS-14 store:
 
 ```sql
@@ -276,7 +271,7 @@ lists all six, including `user`, which keys on the signed-in user and not on you
 records.
 
 <LinkCard
-  title="Next lesson: Decide what the desk writes down"
-  description="The desk uses a different file name on every run. Read the protocol it works from, then put your own filing rules in the profile and seed a reference note of your own."
+  title="Next lesson: Define what an agent stores in memory"
+  description="Read the MEMORY PROTOCOL and add rules for file names and contents to the prompt profile. Write a reference note with put_file."
   href="/products/uc-ai/docs/tutorial/give-an-agent-a-memory/03-decide-what-it-writes/"
 />

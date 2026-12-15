@@ -1,6 +1,6 @@
 ---
-title: The PDF in the inbox
-description: Load a supplier invoice into a BLOB, send it to a model from PL/SQL, and measure why your code cannot use the paragraph that comes back.
+title: "Send a PDF invoice to an AI model from PL/SQL"
+description: "Load a supplier invoice into a BLOB and send it as a file in a user message. Compare the free-text answers from two calls."
 sidebar:
   order: 1
 ---
@@ -116,8 +116,7 @@ The PDFs are in
 They are real text PDFs, not pictures of paper. Lesson 5 measures what changes
 when they are not.
 
-## generate_text has no file parameter
-
+## Create a user message with the PDF attachment
 There is no error that tells you this.
 
 The `generate_text` you know takes `p_user_prompt` and `p_system_prompt`. Neither
@@ -322,7 +321,7 @@ the message-building recipe for every provider, and the table of which provider
 takes which file type. This course does not repeat it.
 
 <LinkCard
-  title="Next lesson: A schema the model must fill"
-  description="Force the answer into named fields, read them out of final_message, and find out which parts of your schema OpenAI never sees."
+  title="Next lesson: Extract invoice fields with a JSON schema"
+  description="Define a response schema for a PDF invoice and parse the JSON result. See how UC AI changes the schema before it sends it to the provider."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/02-a-schema-it-must-fill/"
 />

@@ -1,6 +1,6 @@
 ---
-title: Remove the argument the model can choose
-description: Cut a write tool down to one parameter, put the seven conditions in PL/SQL, and prove with forged arguments that nothing the model chooses can move the decision.
+title: "Restrict invoice approval with run context and PL/SQL"
+description: "Use the run context to select the invoice and clerk. Apply database rules in the approval handler and test the rules without a model."
 sidebar:
   order: 3
 ---
@@ -56,8 +56,7 @@ p_json_schema => json_object_t('{
 Every argument you remove is an attack you cannot have. Ask what the model must
 choose. Remove the rest.
 
-## Where each value comes from instead
-
+## Sources of invoice approval inputs
 | Value | Source | Who can set it |
 | --- | --- | --- |
 | the invoice | `_ctx.invoice_id` | the application that starts the run |
@@ -355,7 +354,7 @@ context](/products/uc-ai/docs/guides/tools/#the-run-context) covers `_ctx`, the
 reserved name and where else the run context applies.
 
 <LinkCard
-  title="Next lesson: Label the text you cannot trust"
+  title="Next lesson: Label untrusted text in agent tool results"
   description="Label untrusted tool results and compare how the model handles embedded instructions."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/04-untrusted-text/"
 />

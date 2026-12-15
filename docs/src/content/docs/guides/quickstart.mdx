@@ -1,7 +1,8 @@
 ---
-title: Quickstart
-description: Go from installed to your first tool-calling agent in about 10 minutes, one small step at a time.
+title: "Make your first AI tool call in PL/SQL"
+description: "Call an AI model from PL/SQL and register a tool that returns the current date. Then ask the model a question that uses the tool."
 sidebar:
+  label: "Quickstart"
   order: 2
 ---
 
@@ -22,7 +23,7 @@ The examples use OpenAI, but every [provider](/products/uc-ai/docs/guides/provid
 
 <Steps>
 
-1. ### Say hello
+1. ### Send a prompt from PL/SQL
 
    The smallest useful call sends a prompt and gets text back. Run this in your SQL client with `set serveroutput on`.
 
@@ -44,7 +45,7 @@ The examples use OpenAI, but every [provider](/products/uc-ai/docs/guides/provid
 
    If the output shows a sentence, your provider and your key are correct.
 
-2. ### Give the AI a tool
+2. ### Register a tool that returns the current date
 
    Alone, the model knows only its training data. A **tool** is a PL/SQL function that the model can call. The model uses a tool to get live information, or to do an action. This step creates a tool that returns the current date.
 
@@ -82,7 +83,7 @@ The examples use OpenAI, but every [provider](/products/uc-ai/docs/guides/provid
    `p_json_schema => null` means that the tool has no parameters. A tool that needs input describes the input with a [JSON schema](/products/uc-ai/docs/guides/tools/#tools-call-a-plsql-function). Its function then reads the values from a `CLOB` parameter.
    </Aside>
 
-3. ### Watch the AI use it
+3. ### Ask the model a question that uses the tool
 
    Now ask a question that the model can answer only with your tool. One flag enables tools:
 

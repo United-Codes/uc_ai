@@ -1,6 +1,6 @@
 ---
 title: Tutorials
-description: Courses that build one working thing from an empty schema, in short lessons with recorded output.
+description: "Follow step-by-step UC AI courses for Oracle Database and APEX. Each course includes runnable scripts and most lessons include recorded output."
 sidebar:
   order: 1
   label: All courses
@@ -26,49 +26,49 @@ detail](#the-courses-in-detail) says what each one teaches that no guide covers.
 
 <LinkCard
   title="Build an Agent →"
-  description="7 lessons · 105 min · OpenAI. Start here. A service-contract desk that reads your tables, obeys rules your database owns, remembers each contract, and records every run."
+  description="7 lessons · 105 min · OpenAI. Build a service-contract agent that reads Oracle data, applies credit-note rules in PL/SQL, and records each run."
   href="/products/uc-ai/docs/tutorial/build-an-agent/01-the-scenario/"
 />
 
 <LinkCard
   title="Extract structured data from a PDF →"
-  description="5 lessons · 75 min · OpenAI. No tools and no agent. Four supplier PDFs go in and three become invoice rows, through a schema the model must fill and five checks that decide the rest."
+  description="5 lessons · 75 min · OpenAI. Extract invoice fields from PDFs with a JSON schema. Apply PL/SQL checks and save the invoice rows."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/01-the-pdf-in-the-inbox/"
 />
 
 <LinkCard
-  title="Answer from Your Documents →"
-  description="3 lessons · 50 min · Oracle 23ai · OpenAI. No agent. Split a handbook into chunks, embed them, search them by meaning, and answer questions from the closest chunks."
+  title="Answer questions from documents with Oracle vector search →"
+  description="3 lessons · 50 min · Oracle 23ai or 26ai · OpenAI. Split documents into chunks and store vector embeddings. Use vector search to answer questions from the source text."
   href="/products/uc-ai/docs/tutorial/answer-from-documents/01-chunk-and-embed/"
 />
 
 <LinkCard
   title="Give an Agent a Memory →"
-  description="4 lessons · 60 min · OpenAI. A maintenance desk that carries what the night shift recorded into the next shift’s conversation, and four failure modes."
+  description="4 lessons · 60 min · OpenAI. Enable persistent agent memory, use a store for each machine, and define rules to write and update notes."
   href="/products/uc-ai/docs/tutorial/give-an-agent-a-memory/01-the-next-shift/"
 />
 
 <LinkCard
-  title="Put an Agent in APEX →"
-  description="6 lessons · 135 min · OpenAI. A chat region on an APEX page. Prove a conversation cannot read another customer’s record, find the answer that never reached the screen, and make the audit trail name the person who asked."
+  title="Add an agent chat interface to Oracle APEX →"
+  description="6 lessons · 135 min · OpenAI. Bind an APEX chat region to a record, restrict conversation access, diagnose failures, and log the signed-in user."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/01-a-chat-region/"
 />
 
 <LinkCard
-  title="Add Your Own Widget to the Chat →"
-  description="4 lessons · 90 min · OpenAI. Show a list of invoices in the chat, built by a PL/SQL package of yours. The model supplies invoice numbers. Test that the package rejects invoices outside the current contract."
+  title="Add a custom widget to APEX Chat →"
+  description="4 lessons · 90 min · OpenAI. Build a custom invoice list in PL/SQL. Handle row clicks in APEX and test the invoice access rules."
   href="/products/uc-ai/docs/tutorial/add-a-widget-to-the-chat/01-render-without-a-model/"
 />
 
 <LinkCard
   title="Secure an Agent →"
-  description="7 lessons · 140 min · OpenAI. A payables desk that reads mail a supplier wrote. You watch one email redirect a payment, then close every route it used."
+  description="7 lessons · 140 min · OpenAI. Identify prompt injection risks in supplier email. Restrict agent tools, apply PL/SQL checks, and review agent permissions."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/01-the-attack-surface/"
 />
 
 <LinkCard
-  title="Analyze Data at Scale →"
-  description="6 lessons · 110 min · Oracle 23ai and a DBA step. A cold-chain analyst that reads 1176 temperature readings with one tool call, because the model writes a program that runs inside your database. Recorded on Anthropic; measured on OpenAI, xAI and OpenRouter too."
+  title="Analyze data with code mode →"
+  description="6 lessons · 110 min · Oracle 23ai and DBA access. Use code mode to analyze shipment data in the database. Compare tool calls, token usage, and duration."
   href="/products/uc-ai/docs/tutorial/analyze-data-at-scale/01-twenty-six-tool-calls/"
 />
 
@@ -106,8 +106,8 @@ step that needs a DBA. Later lessons build on the objects the earlier ones creat
 </Aside>
 
 <LinkCard
-  title="Start: The scenario, and your first answer"
-  description="Set up the demo schema, call a model from PL/SQL, and ask a question the pasted rows cannot answer."
+  title="Start: Send invoice data to an AI model from PL/SQL"
+  description="Create the demo schema for a service-contract agent. Then send invoice data to an AI model in a PL/SQL call."
   href="/products/uc-ai/docs/tutorial/build-an-agent/01-the-scenario/"
 />
 
@@ -140,13 +140,12 @@ onwards it uses structured output, which OCI does not support, and it relies on
 </Aside>
 
 <LinkCard
-  title="Start: The PDF in the inbox"
-  description="Load a supplier invoice into a BLOB, send it to a model from PL/SQL, and measure why the answer is useless to your code."
+  title="Start: Send a PDF invoice to an AI model from PL/SQL"
+  description="Load a supplier invoice into a BLOB and send it as a file in a user message. Compare the free-text answers from two calls."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/01-the-pdf-in-the-inbox/"
 />
 
-### Answer from Your Documents
-
+### Answer questions from documents with Oracle vector search
 A field engineer asks a question in plain words, and the answer comes from the
 company handbook. This pattern is called RAG (retrieval-augmented generation). The
 course builds it in three short lessons, with the vector features of Oracle 23ai
@@ -172,7 +171,7 @@ The `VECTOR` data type and `VECTOR_CHUNKS` are not available in older releases.
 </Aside>
 
 <LinkCard
-  title="Start: Split a handbook into chunks and embed them"
+  title="Start: Split documents and store vector embeddings"
   description="Ask a model a question that only your handbook can answer, then split five articles into chunks and store an embedding for each one."
   href="/products/uc-ai/docs/tutorial/answer-from-documents/01-chunk-and-embed/"
 />
@@ -209,13 +208,12 @@ course made.
 </Aside>
 
 <LinkCard
-  title="Start: Two conversations, a week apart"
-  description="Two conversations about the same machine, a week apart. One call gives the desk a memory, and the second conversation knows what the first one recorded."
+  title="Start: Enable memory across agent conversations"
+  description="Enable persistent memory for a maintenance agent. Read the note it stores and see how it uses the note in a new conversation."
   href="/products/uc-ai/docs/tutorial/give-an-agent-a-memory/01-the-next-shift/"
 />
 
-### Put an Agent in APEX
-
+### Add an agent chat interface to Oracle APEX
 Take this one after **Build an Agent**. It uses the same service-contract desk, and
 the setup script creates all of it, so you can start here either way. You build the
 part in front of the agent: a chat region on an APEX page, bound to the contract the
@@ -247,14 +245,13 @@ checks both.
 </Aside>
 
 <LinkCard
-  title="Start: Add a chat region to a page"
+  title="Start: Add a UC AI chat region to an APEX page"
   description="Install the plug-in, put a working chat region on an APEX page, and send the first message."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/01-a-chat-region/"
 />
 
-### Add Your Own Widget to the Chat
-
-Take this one after **Put an Agent in APEX**. It adds a widget type of your own to
+### Add a custom widget to APEX Chat
+Take this one after **Add an agent chat interface to Oracle APEX**. It adds a widget type of your own to
 the chat of the service-contract desk. The model writes a short block with invoice
 numbers, and a PL/SQL package that you write turns it into a list that the user can
 click.
@@ -273,8 +270,8 @@ What you practise:
   change in the tables does not change the badges of an older answer.
 
 <LinkCard
-  title="Start: Render a widget without a model"
-  description="Call the render step of the chat with an answer that you write, and read the parts that the chat stores."
+  title="Start: Render an APEX Chat widget from PL/SQL"
+  description="Render a built-in widget from a sample tool result in PL/SQL. Read the stored widget data without a model call."
   href="/products/uc-ai/docs/tutorial/add-a-widget-to-the-chat/01-render-without-a-model/"
 />
 
@@ -310,13 +307,12 @@ removes all of it.
 </Aside>
 
 <LinkCard
-  title="Start: A supplier email changes a bank account"
-  description="Build the payables desk the way a first draft builds it, and watch one email redirect a payment."
+  title="Start: Identify prompt injection risks in supplier email"
+  description="Review a recorded payment redirection and identify the agent tools that accepted untrusted values from a supplier email."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/01-the-attack-surface/"
 />
 
-### Analyze Data at Scale
-
+### Analyze data with code mode
 Take this one when a single question makes your agent call the same tool many
 times. You build a cold-chain analyst for a pharmaceutical logistics operator: 24
 shipments, one temperature logger for each one, and the question "which shipments
@@ -346,8 +342,8 @@ Lesson 1 checks both before you spend a token.
 </Aside>
 
 <LinkCard
-  title="Start: One question, twenty-six tool calls"
-  description="Set up 1176 temperature readings, ask one batch question the ordinary way, and write down the tokens it uses."
+  title="Start: Measure token usage for direct tool calls"
+  description="Load sample shipment readings and analyze them with direct tool calls. Record the token count and see how the tool-call limit affects the run."
   href="/products/uc-ai/docs/tutorial/analyze-data-at-scale/01-twenty-six-tool-calls/"
 />
 

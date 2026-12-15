@@ -1,6 +1,6 @@
 ---
-title: Ask the desk and handle the click
-description: Send a message to the desk the way the chat region does, read the stored widget, and receive the click on a row in an APEX page.
+title: "Display an invoice widget and handle row clicks in APEX"
+description: "Send an agent a chat message that requests an invoice widget. Read the stored widget and handle a row click on an APEX page."
 sidebar:
   order: 3
 ---
@@ -18,8 +18,7 @@ import AiOutput from "../../../../components/AiOutput.astro";
   course="add-a-widget-to-the-chat"
 />
 
-## Send a message the way the region does
-
+## Send an APEX Chat message from PL/SQL
 In lesson 2 you wrote the answer yourself. In this lesson the model writes it.
 
 The chat region does two things when a user sends a message. It writes one row to
@@ -209,7 +208,7 @@ show. It does not limit what the browser can send.
 - The click is a browser event. The page must check the id again on the server.
 
 <LinkCard
-  title="Next: Test what the widget can show"
-  description="Call the package directly with ids that a model must not be able to use."
+  title="Next: Test invoice access in an APEX Chat widget"
+  description="Call the widget package directly to see which invoice IDs it accepts. See how APEX Chat displays a rejected widget."
   href="/products/uc-ai/docs/tutorial/add-a-widget-to-the-chat/04-test-what-it-shows/"
 />

@@ -1,6 +1,6 @@
 ---
-title: Decide what happens when the page changes record
-description: The chat is bound to one contract. The user navigates to another. Choose what the region does.
+title: "Configure APEX Chat when the page changes records"
+description: "Use the Run Context Drift attribute to control how APEX Chat responds to a record change during a conversation."
 sidebar:
   order: 5
 ---
@@ -69,8 +69,7 @@ The conversation already holds messages about contract 88, and memory files can 
 stored under that binding. A move to another contract would show one customer's
 conversation under another customer's record.
 
-## The three values, and when to use each
-
+## Run Context Drift values
 The region attribute **Run Context Drift**, in the **Run Context** group, decides
 what the plug-in does before it sends anything:
 
@@ -126,7 +125,7 @@ costs nothing.
 in the plug-in guide.
 
 <LinkCard
-  title="Next lesson: Configure the chat interface for end users"
-  description="Hide the developer detail, record who ran each turn, and collect a rating you can report on."
+  title="Next lesson: Configure debug details, audit, and feedback in APEX Chat"
+  description="Control who sees debug details in APEX Chat. Record the signed-in user for each run and let users rate answers."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/06-ready-for-users/"
 />

@@ -1,6 +1,6 @@
 ---
-title: From the answer into your tables
-description: Walk the JSON into an invoice header and its lines, read money out of JSON without getting it wrong, and see what is left for a person to look at.
+title: "Save extracted invoice data to Oracle tables"
+description: "Store the raw JSON and write the invoice header and lines in one transaction. Query the documents that still need manual review."
 sidebar:
   order: 4
 ---
@@ -38,8 +38,7 @@ anything looks at it. Two reasons, and you use both in this lesson:
 The same row keeps the token counts and how long the run took. Lesson 5 builds a
 cost report from them.
 
-## Walk the JSON into rows
-
+## Map JSON fields to invoice rows
 The header is a list of assignments. The lines are one loop:
 
 ```sql
@@ -93,8 +92,7 @@ the page prints neither. That is why `inv_invoice_lines` has no check
 constraint on `quantity`, and why `line_total` has no positive check either: a
 discount line is negative.
 
-## Read money as a number, not as text
-
+## Read currency amounts as JSON numbers
 A JSON number always uses a dot: `7676.51`, never `7676,51`. Much of the world
 writes it the other way, and Oracle follows whatever session it runs in. So the
 same code gives a different answer for a colleague in Berlin.
@@ -175,8 +173,7 @@ null.
 Everything else **is** written, with `needs_review` set to `Y` and the reasons next
 to it. An invoice that is over its purchase order is still an invoice.
 
-## What is left for a person
-
+## Find invoices that need manual review
 The last block writes all four documents, then asks which of them still need a
 person:
 
@@ -243,7 +240,7 @@ row, and no invoice row.
 describes the whole result object.
 
 <LinkCard
-  title="Next lesson: Make it an agent"
-  description="Put the prompt and the schema on a profile, run it as an agent, and let UC AI keep the trace and the cost of every run for you."
+  title="Next lesson: Run PDF invoice extraction as a UC AI agent"
+  description="Store the extraction prompt and response schema in a prompt profile. Process the invoice inbox with an agent and read the logs and token counts."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/05-make-it-an-agent/"
 />

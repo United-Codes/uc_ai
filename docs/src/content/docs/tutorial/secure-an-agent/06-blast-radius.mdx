@@ -1,6 +1,6 @@
 ---
-title: Limit what a compromised run can do
-description: Assume a bad decision got through. Veto a tool call from outside the model, keep the kill switch in a row, roll the run back, and never hand an ORA error to a model.
+title: "Stop agent tool calls with execution hooks"
+description: "Use an execution hook to block tool calls. Set a tool-call limit and roll back uncommitted changes after a failure."
 sidebar:
   order: 6
 ---
@@ -363,7 +363,7 @@ hooks](/products/uc-ai/docs/guides/execution-hooks/) has the whole contract and
 the four hook points.
 
 <LinkCard
-  title="Next lesson: Read your own configuration"
-  description="Four queries that answer what this agent can do, what it tried, and how to switch it off."
+  title="Next lesson: Audit agent permissions and tool-call refusals"
+  description="Query agent permissions, tool handlers, and recorded refusals. Review untrusted input and choose how to disable further runs."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/07-review/"
 />

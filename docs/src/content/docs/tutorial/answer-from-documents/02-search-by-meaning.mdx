@@ -1,6 +1,6 @@
 ---
-title: Search the handbook by meaning
-description: Embed a question with UC AI and use VECTOR_DISTANCE to find the closest handbook chunks.
+title: "Search document chunks with Oracle vector search"
+description: "Generate an embedding for a question and use VECTOR_DISTANCE to find the handbook chunks that best match it."
 sidebar:
   order: 2
 ---
@@ -164,8 +164,7 @@ does not mention a service, so its embedding gives the search too little context
 Changing the chunk size or overlap in lesson 1 can keep the service and workshop
 details together.
 
-## When the handbook grows
-
+## Vector indexes for larger document collections
 The searches in this lesson compare the question with all 18 chunks. This is an
 exact search, and the sample does not need a vector index. For a larger handbook,
 an index can reduce search work, but its memory needs and behavior under document
@@ -174,7 +173,7 @@ data. Oracle's [vector index guidelines](https://docs.oracle.com/en/database/ora
 cover the choices.
 
 <LinkCard
-  title="Next lesson: Answer questions from the handbook"
+  title="Next lesson: Answer questions with Oracle vector search and UC AI"
   description="Send the closest chunks and the question to a model, and make it name the article of each fact."
   href="/products/uc-ai/docs/tutorial/answer-from-documents/03-answer-from-the-handbook/"
 />

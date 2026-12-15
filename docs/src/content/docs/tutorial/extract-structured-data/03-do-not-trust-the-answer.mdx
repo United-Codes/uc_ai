@@ -1,6 +1,6 @@
 ---
-title: Do not trust what you extracted
-description: A strict schema cannot say that a field is missing, so the answer always looks complete. Five checks in PL/SQL decide which documents a person must look at.
+title: "Apply PL/SQL checks to extracted invoice data"
+description: "Use five PL/SQL checks on the extracted invoice data. Identify which documents can post automatically and which need manual review."
 sidebar:
   order: 3
 ---
@@ -27,8 +27,7 @@ has to come from somewhere other than the model.
 
 This lesson builds the five checks that decide it. None of them calls a model.
 
-## When the document is not an invoice at all
-
+## Detect delivery notes in the invoice inbox
 `ferrotek-delivery-note.pdf` is a packing list. It has quantities and no prices, no
 totals and no VAT, and it prints this in a red box:
 
@@ -88,8 +87,7 @@ The schema had no field for the document type. The information did not reach you
 tables.
 </Aside>
 
-## Check that the invoice adds up
-
+## Compare line amounts with invoice totals
 An invoice is arithmetic. It has to add up, and it adds up the same way in every
 country:
 
@@ -159,8 +157,7 @@ The `nvl` is there for the same reason. An absent `document_type` gives NULL, an
 `NULL != 'INVOICE'` is NULL. Without the `nvl`, a document with no type at all
 passes the one check that exists to stop it.
 
-## The date 08/11/2026 means two different days
-
+## Send ambiguous invoice dates for review
 `halvorsen.pdf` prints its date as `08/11/2026`.
 
 In Cleveland, Ohio that is 11 August. In Leeds it is 8 November. The model picks one
@@ -256,8 +253,7 @@ end;
 An empty `po_number` lands in `no_data_found`, which is the right answer. An
 invoice with no purchase order is an invoice nobody agreed to.
 
-## What the five checks say about each document
-
+## Invoice check results by document
 Five checks, four documents:
 
 ```
@@ -319,7 +315,7 @@ output](/products/uc-ai/docs/guides/structured_output/) covers what each provide
 does with your schema.
 
 <LinkCard
-  title="Next lesson: From the answer into your tables"
-  description="Walk the JSON into an invoice header and its lines, read money out of JSON safely, and see what a person still has to look at."
+  title="Next lesson: Save extracted invoice data to Oracle tables"
+  description="Store the raw JSON and write the invoice header and lines in one transaction. Query the documents that still need manual review."
   href="/products/uc-ai/docs/tutorial/extract-structured-data/04-into-your-tables/"
 />

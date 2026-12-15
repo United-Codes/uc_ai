@@ -1,6 +1,6 @@
 ---
-title: Move code mode onto the agent, and measure it
-description: Move code mode onto a prompt profile, read the generated program out of the message log, and see the whole comparison.
+title: "Configure an agent to use code mode"
+description: "Enable code mode in a prompt profile and run its agent. Read the generated program in the message log and compare token usage and duration."
 sidebar:
   order: 6
 ---
@@ -27,8 +27,7 @@ with the code that calls the agent.
 **With the flag in your PL/SQL,** turning code mode off is a deployment. **With
 the flag on the prompt profile,** it is an update to one row.
 
-## Move the flag onto the prompt profile
-
+## Enable code mode in the prompt profile
 An agent has no model configuration of its own. It points at a prompt profile, and
 the profile carries `model_config_json`:
 
@@ -102,8 +101,7 @@ All three claims were accepted. Here is the full audit report for Ines.
 **Total filed: €1,920**
 </AiOutput>
 
-## The program is in the message log
-
+## Read the generated program in the message log
 An agent run records every message. The program is the `tool_input` of the
 `uc_ai__run_code` call, and `tool_input` is a CLOB, so the whole program is there:
 
@@ -265,8 +263,7 @@ Code mode earns most in the case this course built. The **question** varies at r
 time. The tools already exist. The answer needs a loop over a list, and the answer
 is small.
 
-## Who filed the claim
-
+## Claim attribution in the sample handler
 The claims are in the table, with the column that records who filed them:
 
 ```sql

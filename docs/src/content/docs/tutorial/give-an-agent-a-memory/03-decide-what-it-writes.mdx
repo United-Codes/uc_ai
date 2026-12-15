@@ -1,6 +1,6 @@
 ---
-title: Decide what the desk writes down
-description: The desk uses a new file name on every run. Read the MEMORY PROTOCOL it works from, add filing rules of your own to the prompt profile, and seed a reference note with put_file.
+title: "Define what an agent stores in memory"
+description: "Read the MEMORY PROTOCOL and add rules for file names and contents to the prompt profile. Write a reference note with put_file."
 sidebar:
   order: 3
 ---
@@ -47,8 +47,7 @@ A store you cannot predict is a store you cannot operate. You cannot write the q
 that reads the current handover for a machine. You cannot tell a second agent where to
 look. And you cannot tell whether a file is missing or only called something else.
 
-## The instructions the desk is working from
-
+## Read the MEMORY PROTOCOL
 When memory is on, UC AI appends one block to the rendered system prompt. Read it:
 
 ```sql
@@ -150,8 +149,7 @@ The script leaves the AS-31 store as it was. At the end of this lesson it still
 holds `/memories/current_asset.md`, which is a name the rules do not allow. That is
 what an unmigrated store looks like.
 
-## A reference note the planner writes
-
+## Add a reference note with put_file
 Nothing says the agent has to be the only author. `put_file` writes into the same
 filesystem, so a maintenance planner can put standing rules where the desk will read
 them:
@@ -222,8 +220,7 @@ And the trace says which file that came from:
     15 insert     /memories/handover.txt
 ```
 
-## What the store holds now
-
+## List the files after the run
 ```
 PATH                           CHAR_COUNT
 /memories/handover.txt                297
@@ -276,7 +273,7 @@ covers `put_file`, `list_files`, `delete_file` and the caps that stop a store gr
 without a limit.
 
 <LinkCard
-  title="Next lesson: A memory note that is out of date"
-  description="A note that was true in February is wrong by June. Rank your tables above the memory. The desk then corrects its own file."
+  title="Next lesson: Update outdated notes in agent memory"
+  description="Set a prompt rule that gives current work orders priority over stored notes. Read the memory file after the agent updates it."
   href="/products/uc-ai/docs/tutorial/give-an-agent-a-memory/04-a-note-gone-stale/"
 />

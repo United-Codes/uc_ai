@@ -1,6 +1,6 @@
 ---
-title: One question, twenty-six tool calls
-description: Set up the demo schema, ask one batch question with normal tool calling, and write down the tokens it uses.
+title: "Measure token usage for direct tool calls"
+description: "Load sample shipment readings and analyze them with direct tool calls. Record the token count and see how the tool-call limit affects the run."
 sidebar:
   order: 1
 ---
@@ -108,8 +108,7 @@ Check 3 looks for the sandbox. Check 4 uses it. If check 3 fails and check 4
 succeeds, the sandbox is there and your schema cannot see how it is wired.
 </Aside>
 
-## The rule the analyst has to apply
-
+## Temperature limits and claim rules
 A shipment has a product class. Each class has a limit:
 
 ```
@@ -223,8 +222,7 @@ several calls. So the number of calls that run can pass the configured number by
 the size of the last round. Set the value by rounds, not by calls.
 </Aside>
 
-## Run B: give it a budget of 40
-
+## Raise the tool-call limit to 40
 ```sql
 l_result := uc_ai.generate_text(
   p_user_prompt    => c_question
@@ -330,7 +328,7 @@ have to remember it.
 every parameter and the whole result structure.
 
 <LinkCard
-  title="Next lesson: One program instead of twenty-six calls"
-  description="Add one line, and let the model write a program that runs the loop inside the database."
+  title="Next lesson: Analyze shipment data with code mode"
+  description="Enable code mode so the model can call shipment tools from JavaScript inside Oracle Database. Compare tool calls and token usage."
   href="/products/uc-ai/docs/tutorial/analyze-data-at-scale/02-one-program-instead/"
 />

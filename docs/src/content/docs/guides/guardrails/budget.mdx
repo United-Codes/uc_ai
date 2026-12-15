@@ -1,6 +1,6 @@
 ---
 title: Budget guardrails
-description: Cap AI spend for each user, agent, or app over a period. Price the token usage from a pricing table, then veto, warn, or track.
+description: "Set an AI spending limit by user, agent, or app. Use token prices to track costs, log budget warnings, or block runs over the limit."
 sidebar:
   order: 10
 ---
@@ -17,8 +17,7 @@ Budgets are part of the paid UC AI Pro layer. [About guardrails](/products/uc-ai
 Budgets price agent runs from `uc_ai_agent_executions`. A call outside an agent run is not priced and does not count toward a budget. Examples are `generate_text`, embeddings, OCR, and `decide`, called directly. Read the tokens of these calls in the [usage log](/products/uc-ai/docs/guides/usage-log/).
 </Aside>
 
-## How it works
-
+## How UC AI calculates and enforces budgets
 <Steps>
 
 1. **Prices** live in `uc_ai_model_pricing`, as a cost per million tokens for each provider and model. You can therefore keep them current when a price changes.
@@ -124,7 +123,7 @@ ORA-20401: Budget "PUB_SESSION_DAY" exceeded: spent .1042 of .1 (apex_session 40
 `apex_session` and `each_user` as the rate limits. You therefore configure the
 money side of "anonymous visitors get a little, logged-in users get more" in the
 same way.
-[The shared recipe](/products/uc-ai/docs/guides/guardrails/#recipe-public-visitors-a-little-logged-in-users-more)
+[Set limits for anonymous and signed-in users](/products/uc-ai/docs/guides/guardrails/#set-limits-for-anonymous-and-signed-in-users)
 has the reasons and the traps.
 
 A `public` budget prices **only** anonymous runs. The `PUB_APP_DAY` row above is

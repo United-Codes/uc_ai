@@ -1,6 +1,6 @@
 ---
-title: Remove the bank-account tool
-description: Find out exactly which tools a run is offered, learn why an empty tag set is not a safe default, and remove the capability an email was steering.
+title: "Restrict the tools available to an agent"
+description: "Use tool tags and authorization schemes to limit the tools offered to an agent. Make sure that the bank-account tool is absent."
 sidebar:
   order: 2
 ---
@@ -224,8 +224,7 @@ The handlers go too. `02_least_privilege.sql` drops `ap_naive_pkg`. A vulnerable
 package in a schema is a vulnerable package, whether a tool points at it today or
 not. After this lesson, no unsafe handler is left in your schema.
 
-## The read tools that came back, with no arguments
-
+## Read tools that use the run context
 `ap_desk_pkg` is the desk written the way the rest of this course argues for.
 Lesson 2 registers only its read tools:
 
@@ -253,8 +252,7 @@ account cannot leak it.
 [Lesson 5](/products/uc-ai/docs/tutorial/secure-an-agent/05-confused-deputy/) is
 about the second one.
 
-## Two desks: one reads, one acts
-
+## Separate email triage from invoice approval
 The agent that reads the attacker's mail is the agent that must not be able to
 act on it. So the course splits it in two:
 
@@ -357,7 +355,7 @@ configuration](/products/uc-ai/docs/guides/tools/) covers `g_tool_tags`,
 `g_enable_tools` and the `active` flag.
 
 <LinkCard
-  title="Next lesson: Remove the argument the model can choose"
-  description="Give the write tool one parameter, put the seven conditions in PL/SQL, and prove the model cannot steer any of them."
+  title="Next lesson: Restrict invoice approval with run context and PL/SQL"
+  description="Use the run context to select the invoice and clerk. Apply database rules in the approval handler and test the rules without a model."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/03-bound-write/"
 />

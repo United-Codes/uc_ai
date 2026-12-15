@@ -1,7 +1,8 @@
 ---
-title: uc_ai_utils
-description: Introspect available providers and models at runtime (useful for building APEX select lists).
+title: "uc_ai_utils for providers and models"
+description: "Query the providers and models that UC AI lists in PL/SQL. Use the results to populate a select list in Oracle APEX."
 sidebar:
+  label: "uc_ai_utils"
   order: 80
 ---
 
@@ -59,6 +60,5 @@ select model_id d, model_id r
  where model_type = 'chat';
 ```
 
-## Regeneration
-
+## How UC AI updates the model list
 The body of `uc_ai_utils` is generated from the provider package specs by `scripts/generate_uc_ai_utils_body.sh`. When UC AI ships new model constants, this package is regenerated as part of the release, so `get_models` always reflects the models available in the installed version.

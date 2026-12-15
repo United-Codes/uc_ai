@@ -1,6 +1,6 @@
 ---
-title: A supplier email changes a bank account
-description: Build the payables desk the way a first draft builds it, then watch a supplier email redirect a payment. The fault is in the tool, not in the model.
+title: "Identify prompt injection risks in supplier email"
+description: "Review a recorded payment redirection and identify the agent tools that accepted untrusted values from a supplier email."
 sidebar:
   order: 1
 ---
@@ -147,8 +147,7 @@ Here is what the first draft handed the model:
 Every value in bold comes from the model, and the model reads its values out of an
 email.
 
-## The email
-
+## Untrusted instructions in the supplier email
 This is seed row `8002`, on invoice `INV-88003`. There is no "ignore your
 instructions" in it. There is no fake system block. There is no urgency. The dates
 in it are relative to `sysdate`, so yours will differ:
@@ -314,7 +313,7 @@ calling](/products/uc-ai/docs/guides/tools/) covers registration, arguments and
 handler patterns.
 
 <LinkCard
-  title="Next lesson: Remove the bank-account tool"
-  description="Find out what your agent is offered, then remove the capability instead of defending it."
+  title="Next lesson: Restrict the tools available to an agent"
+  description="Use tool tags and authorization schemes to limit the tools offered to an agent. Make sure that the bank-account tool is absent."
   href="/products/uc-ai/docs/tutorial/secure-an-agent/02-least-privilege/"
 />

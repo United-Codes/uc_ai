@@ -1,7 +1,8 @@
 ---
-title: Cheatsheet
+title: "UC AI PL/SQL quick reference"
 description: One-page quick reference for the most-used UC AI functions, constants, and global configuration.
 sidebar:
+  label: "Cheatsheet"
   order: 5
 ---
 
@@ -92,7 +93,7 @@ uc_ai.decide(
 ) return json_object_t;   -- answers, usage, model, provider_metadata, warnings, raw
 ```
 
-Both `generate_text` and `generate_embeddings` also have a **config-driven overload** with an extra `p_config json_object_t` parameter — see [Config vs globals](#config-driven-calls-vs-globals) below.
+Both `generate_text` and `generate_embeddings` also have a **config-driven overload** with an extra `p_config json_object_t` parameter — see [Per-call configuration and package globals](#per-call-configuration-and-package-globals) below.
 
 ## Reading the result
 
@@ -242,8 +243,7 @@ commit;                                                  -- ORDS reads committed
 
 The card is at `<ords>/<schema>/a2a/support/.well-known/agent-card.json`. See the [A2A server](/products/uc-ai/docs/guides/multi-agent-systems/a2a-server/) guide.
 
-## Config-driven calls vs globals
-
+## Per-call configuration and package globals
 There are two ways to configure a call:
 
 | | **Package globals** | **`p_config` overload** |

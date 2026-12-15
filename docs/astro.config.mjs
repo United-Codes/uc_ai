@@ -154,7 +154,7 @@ export default defineConfig({
 					collapsed: true,
 				},
 				{
-					label: "Other",
+					label: "Help and resources",
 					items: [{ autogenerate: { directory: "other" } }],
 				},
 			],

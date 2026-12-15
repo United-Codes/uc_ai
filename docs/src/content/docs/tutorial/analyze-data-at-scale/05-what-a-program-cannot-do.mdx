@@ -1,6 +1,6 @@
 ---
-title: What a program cannot do
-description: Prove the sandbox with five checks. None of them calls a model, so none of them costs anything.
+title: "Test code mode sandbox restrictions"
+description: "Run tests for tool access, SQL access, execution hooks, and tool-call limits in the code mode sandbox. These tests require no model calls."
 sidebar:
   order: 5
 ---
@@ -55,8 +55,7 @@ Code mode splits the work three ways:
 Lesson 6 runs that split end to end. This lesson proves the first half of it: that
 a program cannot reach the write tool at all.
 
-## Check 1: a program cannot call it
-
+## Test access to a direct-only tool
 The program below names the tool exactly, with the right arguments. Shipment 7 is
 `SHP-2047`, and 150 minutes at 720 EUR is the claim the database agrees with:
 
@@ -168,8 +167,7 @@ the hook for `uc_ai__run_code` itself. In a real model run the provider fires it
 for the meta-tool as well, and the number is 26.
 </Aside>
 
-## Check 4: a veto cannot be caught
-
+## Test whether a hook veto stops the run
 Now the hook refuses one tool, and the program catches the error and continues:
 
 ```js
@@ -193,8 +191,7 @@ This is the one code-mode failure that is **not** handed to the model as data. U
 AI records the veto and raises it after the sandbox returns. Catching the rejected
 promise in JavaScript does not prevent UC AI from raising the veto.
 
-## Check 5: the call budget
-
+## Test the tool-call limit for a program
 One program can make 100 tool calls. The number is a constant, and you cannot
 change it:
 
@@ -274,7 +271,7 @@ Lesson 6 gives `CC_FILE_CLAIM` to an agent, and the claims arrive there.
 model](/products/uc-ai/docs/guides/programmatic-tool-calling/#the-security-model).
 
 <LinkCard
-  title="Next lesson: Move code mode onto the agent, and measure it"
-  description="Move the flag onto a prompt profile, run the agent, read the program out of the message log, and see the whole comparison."
+  title="Next lesson: Configure an agent to use code mode"
+  description="Enable code mode in a prompt profile and run its agent. Read the generated program in the message log and compare token usage and duration."
   href="/products/uc-ai/docs/tutorial/analyze-data-at-scale/06-ship-it-and-measure/"
 />

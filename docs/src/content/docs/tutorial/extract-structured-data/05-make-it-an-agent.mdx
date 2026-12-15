@@ -1,6 +1,6 @@
 ---
-title: Make it an agent
-description: Move the prompt and the schema onto a versioned profile, run it as an agent, and read the trace and the cost that UC AI keeps for every run.
+title: "Run PDF invoice extraction as a UC AI agent"
+description: "Store the extraction prompt and response schema in a prompt profile. Process the invoice inbox with an agent and read the logs and token counts."
 sidebar:
   order: 5
 ---
@@ -32,8 +32,7 @@ a deployment, and you cannot tell afterwards which prompt read which invoice.
 One move solves both: put the prompt on a **prompt profile**, and put an **agent**
 in front of it.
 
-## Step 1: the prompt becomes a row
-
+## Store the extraction prompt in a profile
 A prompt profile holds the system prompt, the response schema, the provider and the
 model, as a row you can version.
 
@@ -63,8 +62,7 @@ resolves the latest **active** one. Without the `change_status` call the profile
 cannot be found at all.
 </Aside>
 
-## Step 2: the agent that records every run
-
+## Create an invoice extraction agent
 An agent of type `profile` is a name in front of a prompt profile. It does not make
 the model any smarter. What it adds is a record:
 
@@ -100,8 +98,7 @@ Three things about that block:
   `p_prompt_profile_code` still creates and activates the agent, and the first run
   fails.
 
-## Step 3: run it
-
+## Run the agent with one PDF invoice
 The agent takes its files as a `t_files` collection. Every entry needs the same
 three values you gave `create_file_content` in lesson 1: a media type, the BLOB,
 and a filename.

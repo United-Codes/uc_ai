@@ -1,7 +1,8 @@
 ---
-title: Rate limiting
-description: Cap how often AI runs happen. Agent runs, tool calls, and concurrent runs for each user, agent, app, or anonymous visitor, with rolling or calendar windows.
+title: "Rate limits for agent runs and tool calls"
+description: "Limit agent runs, concurrent runs, or tool calls. Apply limits by user, agent, or app over rolling or calendar periods."
 sidebar:
+  label: "Rate limiting"
   order: 20
 ---
 
@@ -84,7 +85,7 @@ reader of the table then sees the intent of the limit.
 
 With `audience` and the two per-caller scopes `apex_session` and `each_user`, a
 small set of rows gives anonymous visitors a small allowance and logged-in users
-a large one. [The shared recipe](/products/uc-ai/docs/guides/guardrails/#recipe-public-visitors-a-little-logged-in-users-more)
+a large one. [Set limits for anonymous and signed-in users](/products/uc-ai/docs/guides/guardrails/#set-limits-for-anonymous-and-signed-in-users)
 has the full setup, the reasons, and the traps.
 
 The short version:

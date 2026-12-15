@@ -1,7 +1,8 @@
 ---
-title: Client Tools in the Chat
-description: Let the model of an APEX Chat region start a fixed action in the browser of the user, for example refresh a region or open a page. The model never writes JavaScript.
+title: "Client tools for APEX Chat"
+description: "Configure client tools to let an APEX Chat agent request browser actions. Use built-in tools or register custom tools with their own handlers."
 sidebar:
+  label: "Client Tools in the Chat"
   order: 20
 ---
 
@@ -590,8 +591,7 @@ The new call goes through the approval gate again.
   of the session has the status `processing`, its snapshot holds the tool, and the
   running execution is the top-level execution of the turn. An error gives `false`.
 
-### What you must check
-
+### Policy and handler checks in your application
 - **The policy values.** Allow only values that are safe for every user of the
   application. The server cannot know which item or page is harmful to set or to
   open for one user.
@@ -637,7 +637,7 @@ turn does not enable the tool at the time of the call, the server does not run t
 validator. The model gets the result
 `{"error": "The tool NAME is not available anymore. Do not call it again."}`, and
 the run goes on. This is the result for every tool that was not offered. See
-[When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
+[Tool visibility when a condition fails](/products/uc-ai/docs/guides/tools/#tool-visibility-when-a-condition-fails).
 
 ## Limits of a turn
 

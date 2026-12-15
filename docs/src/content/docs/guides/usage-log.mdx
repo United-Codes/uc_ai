@@ -81,8 +81,7 @@ A call that raises an error writes a row with the status `error` and the SQL cod
 
 A failure to write the row never breaks the call. UC AI writes the failure to the UC AI log and continues.
 
-## What the row holds
-
+## Columns in the usage log
 | Column | Content |
 | --- | --- |
 | `call_type`, `provider`, `model` | The kind of call, the provider constant, and the model. For `ocr`, `transcribe` and `decide` without a model argument, the model that the provider reports. |

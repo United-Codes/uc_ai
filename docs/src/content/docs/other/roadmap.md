@@ -1,6 +1,6 @@
 ---
 title: Roadmap
-description: "Features that can come to UC AI in a future release. Feedback and contributions are welcome."
+description: "Review proposed features for future UC AI releases and see which features from the roadmap are already available."
 sidebar:
     order: 10
 ---

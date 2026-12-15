@@ -1,6 +1,6 @@
 ---
-title: See what the chat did
-description: Every turn leaves rows in two places. Read them to tell a slow turn from a failed one, and to find the answer that never reached the screen.
+title: "Diagnose missing or failed APEX Chat responses"
+description: "Read chat messages and agent execution records to diagnose a stopped background job, a failed turn, or an empty answer."
 sidebar:
   order: 3
 ---
@@ -167,8 +167,7 @@ response schema at the end. If you stop it half way, every later lesson answers
 with an empty bubble.
 </Aside>
 
-## Who ran it, and what it cost
-
+## User attribution and token usage
 `uc_ai_agent_executions` has one row for each run, with what it cost and who ran
 it:
 
@@ -223,7 +222,7 @@ plug-in](/products/uc-ai/docs/guides/apex-chat-plugin/#region-attributes) guide
 documents every Debug Config flag.
 
 <LinkCard
-  title="Next lesson: Keep one user's conversation private"
+  title="Next lesson: Restrict APEX Chat conversations to their owners"
   description="Who owns a conversation, and the column that records the owner."
   href="/products/uc-ai/docs/tutorial/put-an-agent-in-apex/04-private-conversations/"
 />

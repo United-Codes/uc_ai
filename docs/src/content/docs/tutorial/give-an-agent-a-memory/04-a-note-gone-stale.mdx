@@ -1,6 +1,6 @@
 ---
-title: A memory note that is out of date
-description: A note that was true in February is wrong by June, and nothing revisits it. Rank your tables above the memory in the prompt. The desk then corrects its own file.
+title: "Update outdated notes in agent memory"
+description: "Set a prompt rule that gives current work orders priority over stored notes. Read the memory file after the agent updates it."
 sidebar:
   order: 4
 ---
@@ -82,8 +82,7 @@ Two things still went wrong:
 A wrong answer affects one shift. A wrong note affects every shift until somebody
 finds it.
 
-## Rank your tables above the memory
-
+## Give current work orders priority over memory
 The fix is four sentences in the system prompt:
 
 ```sql
@@ -111,8 +110,7 @@ Three of those four sentences do this:
 The script puts the February note back before it asks again, so the two runs differ
 in one thing only: the prompt.
 
-## Ask again
-
+## Ask the same question after the prompt change
 <AiOutput model="gpt-5.6-terra" date="2026-08-25" label="After the fix">
 Start on the **suction side** — the low-suction-pressure alarm supports it.
 
@@ -129,8 +127,7 @@ stale; it was replaced by the self-cleaning SCS-80 on 2026-06-08.
 
 The last paragraph is new. It states that the note was out of date.
 
-## The check that does not depend on the wording
-
+## Read the updated memory file
 Do not judge this on the prose. Read the file:
 
 ```sql
@@ -161,8 +158,7 @@ place, with the work-order date and not today's date.
 The run before the fix left the stale note in the store. The run after it deleted
 the note. The answers look similar. The file shows which run you want.
 
-## Housekeeping, and what it cannot do
-
+## How file expiration works
 `expire_files` deletes what nobody has touched:
 
 ```sql
@@ -180,8 +176,7 @@ It is not an answer to a stale note. `expire_files` works on
 it**. So the note that the desk opens on every run is the one note that never
 expires. Only the precedence rule and a person deal with that.
 
-## The closing run, and its trace
-
+## Tool calls in the final maintenance run
 The last run of the course did the whole job, and the trace says what it did:
 
 ```

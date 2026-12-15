@@ -1,7 +1,8 @@
 ---
-title: About guardrails
-description: Governance for AI spend and frequency. Cost budgets and rate limits around every agent run, built on the execution hooks of UC AI.
+title: "Guardrails for agent costs and usage"
+description: "Use UC AI Pro to set budgets for agent costs and limit agent runs or tool calls. Choose which users, agents, or apps each limit applies to."
 sidebar:
+  label: "About guardrails"
   order: 1
 ---
 
@@ -15,8 +16,7 @@ Guardrails are part of the paid **UC AI Pro** layer. They install next to core U
 Guardrails are part of the commercial UC AI Pro layer, for support-pack customers. Core UC AI is the LGPL package. It gives the generic [execution hooks](/products/uc-ai/docs/guides/execution-hooks/) that Pro builds on. The enforcement mechanism is therefore open, and the guardrail features on top of it are the paid part.
 </Aside>
 
-## The two features
-
+## Budgets and rate limits
 <CardGrid>
   <LinkCard
     title="Budget guardrails"
@@ -37,12 +37,11 @@ Guardrails are part of the commercial UC AI Pro layer, for support-pack customer
 
 Both features share the same scope and **audience** vocabulary. Either one can
 express "anonymous visitors get a little, logged-in users get more". See
-[the recipe](#recipe-public-visitors-a-little-logged-in-users-more).
+[the recipe](#set-limits-for-anonymous-and-signed-in-users).
 
 Use them together. Budgets stop runaway *cost*. Rate limits stop runaway *frequency*: abuse, retry storms, and infinite tool loops.
 
-## How it plugs into core
-
+## How guardrails use execution hooks
 Core UC AI gives a generic [execution hook](/products/uc-ai/docs/guides/execution-hooks/): a package named `UC_AI_HOOK`. If this package is present and valid, UC AI calls it around every top-level `execute_agent` run, and before every tool call. In Pro, `UC_AI_HOOK` is a **dispatcher**. It sends each callback to every enabled feature in `uc_ai_pro_hook_subscribers`.
 
 ```text
@@ -133,8 +132,7 @@ targets `public` and `authenticated`, no limit governs your batch jobs.
 Install a new limit as `advisory` first. Watch the real usage in the status views. Then set it to `soft` to start the warnings. Set it to `hard` only when you trust the thresholds.
 </Aside>
 
-## Recipe: public visitors a little, logged-in users more
-
+## Set limits for anonymous and signed-in users
 The standard setup for an AI feature on a page that anonymous visitors can reach
 takes three rows:
 
@@ -177,8 +175,7 @@ The same three shapes work for [budgets](/products/uc-ai/docs/guides/guardrails/
 with `limit_amount` in place of `limit_count`. Examples are \$0.10 for each
 anonymous session per day, and \$5 for each logged-in user per day.
 
-### What to watch out for
-
+### Limits of per-session controls
 <Aside type="caution" title="An APEX session is not an identity">
 Always use a per-session limit together with the aggregate `public` cap above. A
 visitor who clears the cookies gets a new APEX session, and therefore a new
