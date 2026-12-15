@@ -241,3 +241,7 @@ Rerun all `generate_*.sh` scripts once more after any package changes made durin
 - Do not skip failing tests without triage. If a test fails, figure out why before deciding it's "transient".
 - Do not write release notes that just restate commit subjects. Explain *what changed for users* and *link to the docs*.
 - Do not delete deprecated model constants even if they 404 on the provider side — users may still reference them. Update tests to use current models instead.
+
+## Announce the release
+
+After the release is pushed and tagged, use [release-announcement](release-announcement/SKILL.md) for the social post and the "What's new" image.
