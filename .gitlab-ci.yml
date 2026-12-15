@@ -1,4 +1,4 @@
-image: oven/bun:1.2
+image: oven/bun:1.4
 
 stages:
   - build
