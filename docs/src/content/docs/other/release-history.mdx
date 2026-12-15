@@ -9,6 +9,13 @@ sidebar:
 
 Run `upgrade_uc_ai.sql` to upgrade to v26.6. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).
 
+**Highlights**:
+
+- **[Tool approval](/products/uc-ai/docs/guides/tool-approval/).** A tool can wait for the approval of a user before it runs. The chat shows the call with the buttons **Approve** and **Deny**. Other applications decide with the package `uc_ai_tool_approval_api`.
+- **[Client tools](/products/uc-ai/docs/guides/chat-client-tools/).** The model of a chat region can refresh a region, open a page, set an item, or show a message in the browser of the user. With `ask_user`, it asks the user up to four questions with options. Each built-in tool is off until you enable it for an application.
+- **[Usage log](/products/uc-ai/docs/guides/usage-log/).** The table `uc_ai_usage_log` records each call with the provider, the model, the token counts, and the duration. The log is on by default.
+- **[Transcription](/products/uc-ai/docs/api/transcribe/).** `uc_ai.transcribe` turns speech in an audio file into text with OpenAI, Mistral, xAI, or Google.
+
 **Features**:
 
 Tools:
