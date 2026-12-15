@@ -7,9 +7,10 @@ sidebar:
 
 import { Aside, LinkCard } from "@astrojs/starlight/components";
 
-A client tool lets the model start a fixed action in the browser of the chat user.
-The built-in actions refresh a region, open a page, set a page item, and show a
-message. You can add actions of your own, for example a chart.
+Four built-in client tools run actions in the browser. They refresh a region,
+open a page, set a page item, or show a message. The fifth tool, `ask_user`,
+shows a question card. The chat sends the answers as the next user message.
+You can add your own actions, such as a tool that shows a chart.
 
 The model does not write JavaScript. It calls a tool with arguments, the same way
 it calls any other tool. The server checks the arguments against a policy that you
@@ -23,7 +24,7 @@ Its function body does not run the action. The body is a validator: it returns
 <Aside type="note" title="Release and browser side">
 Client tools need UC AI 26.6 or later and the APEX Chat plug-in that ships with
 it. This page describes the policy, the checks, the stored actions, and the data
-that the browser gets. The plug-in has handlers for the four built-in tools. For a
+that the browser gets. The plug-in has handlers for the four built-in browser actions. For a
 custom tool, you register a handler with `uc.aiChat.registerClientTool`. See
 [Register a handler in the browser](#register-a-handler-in-the-browser).
 </Aside>
@@ -46,10 +47,8 @@ One chat turn goes through these steps:
 6. The browser claims each action once. If the claim succeeds, the browser runs
    the action.
 
-A client tool is fire-and-forget. The reply `queued` means that the arguments are
-valid and the server queued the action. The model gets no result of the action,
-and it does not know whether the browser ran it. The text of the reply tells the
-model this.
+For a browser action, `queued` means that the server accepted the arguments.
+The model receives no result from the browser action.
 
 The server stores the actions in the same transaction as the answer. If the turn
 fails, the plug-in queues no action. The model has received `queued` already when
@@ -662,9 +661,8 @@ values.
   claim the action first. The item or the region can be missing there or can be
   the wrong one. The only protection is the browser rule: a page acts only for the
   message that it sent.
-- **The model gets no result.** A client tool is fire-and-forget. The model does
-  not know whether the browser ran the action. Do not write a prompt that depends
-  on the result of an action.
+- **The model gets no browser action result.** Write prompts that can continue
+  without the result of an action.
 - **A dropped action is visible only in the log.** The model has received `queued`.
 - **The model must know the allowed values.** Name them in the prompt of the
   agent. Otherwise the first call fails and the model reads the values from the

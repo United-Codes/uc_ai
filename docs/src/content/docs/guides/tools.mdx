@@ -357,7 +357,7 @@ l_tool_id := uc_ai_tools_api.merge_tool_from_schema(
 );
 ```
 
-Use `uc_ai_tools_api.set_tool_approval` to change the policy of an existing tool. Only a run that can ask the user can stop for approval, and the APEX Chat plug-in is the only such run. In every other run, for example a call of `uc_ai.generate_text` from PL/SQL, the model gets a refusal and the tool does not run. A tool with an approval mode is never part of code mode. The page [Tool Approval](/products/uc-ai/docs/guides/tool-approval/) describes the modes, the condition, the failures, and the security model.
+Use `uc_ai_tools_api.set_tool_approval` to change the policy of an existing tool. APEX Chat asks for approval in the chat. To request approval from PL/SQL, pass `p_approver` to `execute_agent`. If a run cannot ask for approval, UC AI returns a refusal to the model and skips the tool call. A tool with an approval mode is never part of code mode. The page [Tool Approval](/products/uc-ai/docs/guides/tool-approval/) describes the modes, the condition, the failures, and the security model.
 
 ## Using tools
 

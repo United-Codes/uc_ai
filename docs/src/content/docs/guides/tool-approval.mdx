@@ -7,14 +7,14 @@ sidebar:
 
 import { Aside, LinkCard } from "@astrojs/starlight/components";
 
-A tool can require the approval of the user before it runs. The model calls the
-tool, but UC AI does not run it. UC AI stores the call and tells the model that
-the call waits. A person approves or denies the call. A new turn then runs the
-stored call, and the model continues with the real result.
+A tool can require user approval. When the model calls the tool, UC AI stores
+the request and tells the model that the call waits for approval. The current
+turn finishes. If the user approves the request, a new turn runs the stored call.
+If the user denies it, the new turn tells the model about the denial.
 
 Use approval for a tool that changes data, sends a message, or starts a payment.
-The approval is a property of the tool, not of the agent. Only a run that can ask
-stops for approval. See [Runs that can ask for approval](#runs-that-can-ask-for-approval).
+Set the approval policy on the tool. If the run can ask for approval, it can
+store an approval request. See [Runs that can ask for approval](#runs-that-can-ask-for-approval).
 
 <Aside type="note" title="Release and channels">
 Tool approval needs UC AI 26.6 or later. Two components can ask. The APEX Chat
@@ -29,8 +29,8 @@ in [What the user sees](#what-the-user-sees).
 
 ## What happens in a turn
 
-The first turn freezes the call. A second turn runs it. These steps describe a
-tool `send_invoice` with the approval mode `always`:
+The first turn stores the call. The next turn applies the decision.
+This example uses the tool `send_invoice` with the approval mode `always`.
 
 1. The user sends a message. The model calls `send_invoice`.
 2. UC AI does not run the tool. It stores the call in `UC_AI_TOOL_APPROVALS` with

@@ -7,11 +7,22 @@ sidebar:
 
 ## v26.6
 
-To upgrade, run the `upgrade_uc_ai.sql` script as for v26.5. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades). The script adds the column `uc_ai_tools.server_condition`. It also adds the columns `protocol_mode` and `protocol_text` to `uc_ai_memory_config`. It creates the table `uc_ai_usage_log`. If the table exists without the column `audio_seconds`, the script adds the column. It also allows the `call_type` value `transcribe`. For client tools and tool approval, the script adds the columns `uc_ai_tools.execution_target`, `uc_ai_tools.approval_mode`, `uc_ai_tools.approval_condition`, `uc_ai_chat_messages.client_tools`, and `uc_ai_chat_messages.approval_id`. It adds the tables `uc_ai_chat_client_policy`, `uc_ai_chat_client_actions`, and `uc_ai_tool_approvals`, and the view `uc_ai_v_tool_approvals`. It registers the five built-in client tools. Each existing tool gets the approval mode `never`, so no existing tool changes its behavior.
+Run `upgrade_uc_ai.sql` to upgrade to v26.6. See [Upgrades](/products/uc-ai/docs/guides/installation/#upgrades).
+
+Existing tools start with approval mode `never`. The usage log is on by default.
+
+The upgrade script makes these schema and tool changes.
+
+- Adds `server_condition`, `execution_target`, `approval_mode`, and `approval_condition` to `uc_ai_tools`.
+- Adds `protocol_mode` and `protocol_text` to `uc_ai_memory_config`.
+- Creates `uc_ai_usage_log`. If the table already exists without `audio_seconds`, the script adds that column. The script also allows `transcribe` as a value of `call_type`.
+- Adds `client_tools` and `approval_id` to `uc_ai_chat_messages`.
+- Creates the tables `uc_ai_chat_client_policy`, `uc_ai_chat_client_actions`, and `uc_ai_tool_approvals`. It also creates the view `uc_ai_v_tool_approvals`.
+- Registers the five built-in client tools.
 
 **Behavior notes**:
 
-- **UC AI writes a usage log row for every provider call.** After the upgrade, each call of `generate_text`, `generate_embeddings`, `embed`, `ocr`, `ocr_text`, `transcribe`, `transcribe_text`, and `decide` writes a row to `uc_ai_usage_log`. UC AI commits the row in an autonomous transaction. To turn the usage log off, set `uc_ai.g_usage_log` to `off`. To delete old rows, call `uc_ai_usage_api.purge`. See [Usage log](/products/uc-ai/docs/guides/usage-log/).
+- **The usage log is on by default.** UC AI writes one row for each supported function call and commits it in an autonomous transaction by default. A tool loop can send several provider requests within that call. See [Usage log](/products/uc-ai/docs/guides/usage-log/) for supported calls, configuration, and how to delete old rows.
 - **A call for a tool that was not offered returns an error result.** This applies to an inactive tool, a tool outside the tag set, a tool that a gate hides, and an unknown tool name. UC AI no longer raises `ORA-20504` and no longer stops the run. UC AI does not run the tool. The model receives a JSON result that says the tool is not available anymore, and the run goes on. See [When a gate hides the tool](/products/uc-ai/docs/guides/tools/#when-a-gate-hides-the-tool).
 - **The `before_tool_call` hook fires only for a call that runs.** If the model calls a tool that the run did not offer, UC AI does not call the hook. Audit, budget, and rate-limit hooks see only the calls that run. See [`before_tool_call`](/products/uc-ai/docs/guides/execution-hooks/#before_tool_call-optional).
 - **A tool with an approval mode does not run in a run that cannot ask.** The model gets the result `refused`. UC AI raises no error. This applies to `uc_ai.generate_text` from PL/SQL, to `execute_agent` without `p_approver`, to the A2A server, and to every nested run. Only a tool that you register with an approval mode is affected.
@@ -53,7 +64,7 @@ Tools:
 
 Usage log:
 
-- **[Record each provider call](/products/uc-ai/docs/guides/usage-log/).** The new table `uc_ai_usage_log` gets one row for each call of `generate_text`, `embed`, `generate_embeddings`, `ocr`, `ocr_text`, `transcribe`, `transcribe_text`, and `decide`. Decision agents write a row too. The row holds the provider, the model, the token counts, the finish reason, the duration, and the status. The token columns are `input_tokens`, `output_tokens`, `reasoning_tokens`, and `total_tokens`. If the call runs inside an agent run, the row holds the agent code, the execution ID, and the session ID. UC AI does not store prompts, results, files, or error messages.
+- **[Record calls to UC AI functions](/products/uc-ai/docs/guides/usage-log/).** The table `uc_ai_usage_log` records calls for text generation, embeddings, OCR, transcription, and typed decisions. Decision agents write a row too. The row holds the provider, the model, the token counts, the finish reason, the duration, and the status. The token columns are `input_tokens`, `output_tokens`, `reasoning_tokens`, and `total_tokens`. If the call runs inside an agent run, the row holds the agent code, the execution ID, and the session ID. UC AI does not store prompts, results, files, or error messages.
 
   The log is on by default. Set the new global `uc_ai.g_usage_log`, or the key `g_usage_log` in `p_config` or in the configuration of a prompt profile. A null value means `autonomous`:
 

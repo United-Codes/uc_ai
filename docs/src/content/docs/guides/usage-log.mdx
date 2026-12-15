@@ -1,11 +1,11 @@
 ---
 title: Usage Log
-description: Record one metadata-only row for every provider call, with the tokens, the duration, and the agent run that made the call. On by default.
+description: Record token counts, duration, and run metadata for calls to UC AI functions. On by default.
 sidebar:
   order: 75
 ---
 
-The usage log records one row in the table `uc_ai_usage_log` for each provider call: `generate_text`, `generate_embeddings`, `embed`, `ocr`, `transcribe`, and `decide`, inside and outside agent runs. The row holds metadata only. Use the usage log to read the token usage of your application. To read the record of one agent run, use the agent tables.
+When logging is on, UC AI writes one row to `uc_ai_usage_log` for each [supported call](#calls-that-write-a-row). A tool loop can send several provider requests within that call. Use the usage log to read the token usage of your application. To read the record of one agent run, use the agent tables.
 
 The usage log is on by default. UC AI writes each row in an autonomous transaction.
 
@@ -139,7 +139,13 @@ The `run_context` column of such a row holds the run context that the caller pas
 
 ### Keep text out of the run context
 
-The usage log commits each value of the run context and keeps the row after you delete the agent run. Put only identifiers in the run context, not content. A [prompt profile](/products/uc-ai/docs/guides/prompt-profiles/) can fill a placeholder from the run context. If you pass the text of a ticket in the run context to fill a placeholder, the usage log stores this text. Pass such text in the parameters of the run, or turn the usage log off with `uc_ai.g_usage_log := 'off'`.
+The usage log stores the run context and keeps the row after you delete the agent run.
+
+Put only identifiers in the run context. Pass text such as ticket descriptions in the parameters of the run. If you must pass text in the run context, turn off logging for the call.
+
+- If the run uses a prompt profile, set `g_usage_log` to `off` in the profile configuration.
+- If the call passes `p_config`, set `g_usage_log` to `off` in that object.
+- If the call uses package globals, set `uc_ai.g_usage_log` to `off`.
 
 ## Query the usage log
 

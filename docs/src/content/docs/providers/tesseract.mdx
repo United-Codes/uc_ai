@@ -28,10 +28,15 @@ Tesseract supports OCR only. `uc_ai.generate_text` and `uc_ai.generate_embedding
 
 ## Start the Tika server
 
-Choose one of the two variants. Use the first variant to read documents with the default configuration. Use the second variant if you need the options `language`, `ocr_strategy` or `config`.
+<Aside type="caution" title="Tika has no authentication">
+  Keep the Tika server on an internal network. Anyone who can reach the port can send documents to it. If you need authentication, put a proxy in front of Tika. Set a web credential as described in [Base URL and credential](#base-url-and-credential).
+</Aside>
+
+If you use the default OCR language and strategy, choose **Default OCR configuration**.
+If you need to set the language or strategy for individual calls, choose **Per-request OCR configuration**.
 
 <Tabs>
-<TabItem label="Without configuration">
+<TabItem label="Default OCR configuration">
 
 Start the container:
 
@@ -42,7 +47,7 @@ docker run -d --name tika -p 9998:9998 apache/tika:4.1.0-full
 The server reads a document with the default language of Tesseract, which is `eng`. A call with one of the options `language`, `ocr_strategy` or `config` raises `ORA-20302`.
 
 </TabItem>
-<TabItem label="With configuration">
+<TabItem label="Per-request OCR configuration">
 
 Per-request configuration is off in Tika by default. Create a file `tika-config.json` in an empty directory. This example turns it on and sets the languages `deu` and `eng`:
 
@@ -70,10 +75,6 @@ The entry `"allowPerRequestConfig": true` lets the options `language`, `ocr_stra
 </Tabs>
 
 The image `4.1.0-full` includes the "fast" LSTM models of Tesseract for the languages `deu`, `eng`, `fra`, `ita`, `jpn` and `spa`.
-
-<Aside type="caution" title="Tika has no authentication">
-  Keep the Tika server on an internal network. Anyone who can reach the port can send documents to it. To add authentication, put a proxy in front of Tika and set a web credential, as described in [Base URL and credential](#base-url-and-credential).
-</Aside>
 
 ## Network ACL
 

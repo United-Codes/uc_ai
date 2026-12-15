@@ -57,7 +57,7 @@ function transcribe_text (
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `p_audio` | `blob` | Yes | The audio file. An empty or null blob raises `ORA-20503`. |
-| `p_media_type` | `varchar2` | No | For example `audio/mpeg` or `audio/wav`. If the value is null or `application/octet-stream`, UC AI detects the type. See [Media types](#media-types). |
+| `p_media_type` | `varchar2` | Yes | The media type, for example `audio/mpeg` or `audio/wav`. Pass `null` or `application/octet-stream` to let UC AI detect the media type. See [Media types](#media-types). |
 | `p_provider` | `provider_type` | Yes | `uc_ai.c_provider_openai`, `uc_ai.c_provider_mistral`, `uc_ai.c_provider_xai` or `uc_ai.c_provider_google`. |
 | `p_model` | `model_type` | No | `null` selects the default model of the provider. See [Providers](#providers). |
 | `p_options` | `json_object_t` | No | Options for the call. See [Options](#options). |
