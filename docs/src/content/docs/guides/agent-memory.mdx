@@ -13,11 +13,15 @@ The tool implements the contract of the [Anthropic memory tool](https://platform
 
 The installer of UC AI creates the `MEMORY` tool row, so no tool setup is necessary. One tool row serves every agent, because the tool resolves the store of the caller at each call.
 
-## Quickstart
+## Enable memory for an agent
+
+Memory is off until you enable it for an agent. Call
+`uc_ai_memory.enable_for_agent` with the code of the agent:
 
 ```sql
 begin
   uc_ai_memory.enable_for_agent('SUPPORT_AGENT');
+  commit;
 end;
 /
 ```
@@ -36,6 +40,43 @@ This one call does three things:
 
 The agent now reads its memory at the start of each new conversation. It decides itself what to record. Every file is plain text. A directory exists only through the path, like a key in an object store.
 
+Step 2 works only for an agent of the type `profile`. For an agent of another
+type, add the tag `memory` and `"g_enable_tools": true` to the model
+configuration of its prompt profiles yourself. An APEX Chat region with a
+profile agent needs no other step. Its next new conversation uses memory. If the
+region attribute **Agent Version** pins an older version with another prompt
+profile, add the tag and the flag to that profile yourself.
+
+Two settings change how memory works. Both have a default, so the call above
+needs neither:
+
+- The **scope** decides which agents and users share one memory. The default is
+  `agent`. Read [Scopes: which agents share which
+  memory](#scopes-which-agents-share-which-memory).
+- The **protocol mode** decides when the model reads its memory. The default is
+  `auto`. The other modes are `on_demand` and `none`. Read [Set the protocol
+  mode](#set-the-protocol-mode).
+
+### Parameters of `enable_for_agent`
+
+| Parameter | Default for a new configuration | Meaning |
+| --- | --- | --- |
+| `p_agent_code` | — | The code of the agent. |
+| `p_scope` | `agent` | `agent`, `user`, `session`, `shared`, `global`, or `context`. Use the constants `uc_ai_memory.c_scope_*`. |
+| `p_store_code` | null | The name of the store for the scope `shared`. For the scope `context`, it lets several agents share one store for each value. |
+| `p_context_key` | null | The key of the run context for the scope `context`. |
+| `p_update_profile` | `true` | Adds the `memory` tool tag and `g_enable_tools` to the prompt profile of the agent. Set it to `false` when you add the tag yourself. |
+| `p_max_file_chars` | 100,000 | The maximum size of one file. Read [Size caps and housekeeping](#size-caps-and-housekeeping). |
+| `p_max_store_chars` | null | The maximum size of all files in one store. Null means no limit. |
+| `p_max_files` | 1,000 | The maximum number of files in one store. |
+| `p_protocol_mode` | `auto` | `auto`, `on_demand`, or `none`. Use the constants `uc_ai_memory.c_protocol_*`. |
+| `p_protocol_text` | null | Your own text instead of the built-in MEMORY PROTOCOL block. |
+
+The procedure does not commit. When the agent already has a memory configuration,
+the call updates it. The call always sets `p_scope`, `p_store_code`, and
+`p_context_key`, so give the scope again when you call it a second time. For the
+size caps and the protocol parameters, a null value keeps the stored value.
+
 ## Scopes: which agents share which memory
 
 Every memory file lives in a **store**, and one store is one virtual filesystem. You configure the store of each agent:
@@ -48,24 +89,6 @@ Every memory file lives in a **store**, and one store is one virtual filesystem.
 | `shared`  | explicitly named store    | several agents that work on one knowledge base             |
 | `global`  | whole installation        | one common memory for everything                           |
 | `context` | value of a run-context key | one memory per document, per case, or per tenant           |
-
-### Why a missing key fails the run
-
-A memory command reports an error as text, because the model must be able to read
-it. That is correct for "the path does not exist": the model reads it as an empty
-memory and continues.
-
-A store that cannot be resolved is different. It is a failure to reach the data,
-but it arrives on the same channel, and a model reads it the same way. It then
-tells the user that nothing is recorded, while the content is in the store and the
-run reports success. The user gets a confident, wrong answer, and the trace looks
-healthy unless you read `tool_output`.
-
-UC AI therefore fails such a run at the start, before the model sees anything. The
-developer gets the error, the end user does not get the wrong answer. For a
-failure that can only appear during a run, such as a store deleted mid-run, the
-MEMORY PROTOCOL tells the model to report that the memory could not be read
-instead of describing what it remembers.
 
 ### What `user` scope separates
 
@@ -143,6 +166,24 @@ Two rules apply to the value:
   dot, and hyphen. UC AI refuses any other value, because the store key is built
   by concatenation.
 
+### Why a missing key fails the run
+
+A memory command reports an error as text, because the model must be able to read
+it. That is correct for "the path does not exist": the model reads it as an empty
+memory and continues.
+
+A store that cannot be resolved is different. It is a failure to reach the data,
+but it arrives on the same channel, and a model reads it the same way. It then
+tells the user that nothing is recorded, while the content is in the store and the
+run reports success. The user gets a confident, wrong answer, and the trace looks
+healthy unless you read `tool_output`.
+
+UC AI therefore fails such a run at the start, before the model sees anything. The
+developer gets the error, the end user does not get the wrong answer. For a
+failure that can only appear during a run, such as a store deleted mid-run, the
+MEMORY PROTOCOL tells the model to report that the memory could not be read
+instead of describing what it remembers.
+
 ## What the agent records
 
 The MEMORY PROTOCOL tells the model what memory is for: what it learns that its
@@ -189,9 +230,9 @@ the system prompt that it started with. Lesson 3 of the shift handover course
 works through a store that needs a fixed layout: [Decide what the desk writes
 down](/products/uc-ai/docs/tutorial/give-an-agent-a-memory/03-decide-what-it-writes/).
 
-## Change the MEMORY PROTOCOL block
+## Set the protocol mode
 
-By default, UC AI appends the same MEMORY PROTOCOL block to every memory-enabled agent. The column `protocol_mode` of `uc_ai_memory_config` selects the block for one agent:
+The protocol mode decides when the model reads its memory. It selects the MEMORY PROTOCOL block that UC AI adds to the system prompt of the agent, or no block. The column `protocol_mode` of `uc_ai_memory_config` holds the mode:
 
 | Mode | System prompt of the agent |
 | --- | --- |

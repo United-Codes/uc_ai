@@ -101,15 +101,36 @@ answers in the next turn, like any other message.
 expire. The card stays after a reload until the user sends the next message. A
 message that the user types instead of the answers also removes the card.
 
-Enable the tool for an application or a page:
+#### Enable `ask_user`
 
-```sql
-begin
-  uc_ai_chat_client.allow_tool(p_app_id => 107, p_tool_code => 'ask_user');
-  commit;
-end;
-/
-```
+The tool is off until a policy row enables it. Do these steps:
+
+1. Call `allow_tool` for the application. To enable the tool on one page only,
+   also give `p_page_id`. The tool takes no value.
+
+   ```sql
+   begin
+     -- every page of application 107
+     uc_ai_chat_client.allow_tool(p_app_id => 107, p_tool_code => 'ask_user');
+     -- or only page 10
+     -- uc_ai_chat_client.allow_tool(p_app_id => 107, p_tool_code => 'ask_user', p_page_id => 10);
+     commit;
+   end;
+   /
+   ```
+
+2. Make sure that the model configuration of the prompt profile of the agent has
+   `"g_enable_tools": true`. If it lists `g_tool_tags`, add the tag
+   `apex_client`. Without `g_enable_tools`, the model does not see the tool. Read [Tags and
+   the prompt of the agent](#tags-and-the-prompt-of-the-agent).
+
+The next message in the chat uses the new policy. The model decides itself when
+to ask.
+
+To turn the tool off again, call `revoke_tool` with the same `p_page_id` that you
+gave to `allow_tool`, then commit. The section [Enable client tools with the
+policy](#enable-client-tools-with-the-policy) describes the policy procedures in
+full.
 
 ## Enable client tools with the policy
 

@@ -83,7 +83,7 @@ Agent memory:
   | `on_demand` | Memory is available. The model views it only when the user refers to an earlier conversation or a stored preference, or when the task needs earlier context. |
   | `none` | The agent gets no block. The `MEMORY` tool still works. Your own prompt describes how to use it. |
 
-  If `protocol_text` is set, your text replaces the built-in block. `uc_ai_memory.enable_for_agent` has the new parameters `p_protocol_mode` and `p_protocol_text`. To change the values of an agent that has memory, call the new procedure `uc_ai_memory.set_protocol(p_agent_code, p_protocol_mode, p_protocol_text)`. `uc_ai_memory.get_memory_protocol` has the new optional parameter `p_mode`. See [Change the MEMORY PROTOCOL block](/products/uc-ai/docs/guides/agent-memory/#change-the-memory-protocol-block).
+  If `protocol_text` is set, your text replaces the built-in block. `uc_ai_memory.enable_for_agent` has the new parameters `p_protocol_mode` and `p_protocol_text`. To change the values of an agent that has memory, call the new procedure `uc_ai_memory.set_protocol(p_agent_code, p_protocol_mode, p_protocol_text)`. `uc_ai_memory.get_memory_protocol` has the new optional parameter `p_mode`. See [Set the protocol mode](/products/uc-ai/docs/guides/agent-memory/#set-the-protocol-mode).
 
 UC AI Chat plug-in:
 

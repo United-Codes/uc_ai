@@ -389,6 +389,17 @@ remove it with `uc.aiChat.unregisterClientTool(name)`. Needs UC AI 26.6. See
 [Client Tools in the Chat](/products/uc-ai/docs/guides/chat-client-tools/) and
 [Register a handler in the browser](/products/uc-ai/docs/guides/chat-client-tools/#register-a-handler-in-the-browser).
 
+**Questions to the user** use the built-in client tool `ask_user`. The model asks
+1 to 4 questions with options, and the chat shows them as a card. No region
+attribute turns it on. Enable it with
+`uc_ai_chat_client.allow_tool(p_app_id, 'ask_user')`. See [Enable
+`ask_user`](/products/uc-ai/docs/guides/chat-client-tools/#enable-ask_user).
+
+**Agent memory** lets the agent keep notes across conversations. No region
+attribute turns it on. Enable it for the agent of the region with
+`uc_ai_memory.enable_for_agent`. See [Enable memory for an
+agent](/products/uc-ai/docs/guides/agent-memory/#enable-memory-for-an-agent).
+
 **Tool approval** lets a tool wait for the approval of the user. No region attribute
 turns it on. You set an approval mode on the tool with `p_approval_mode`. When the
 model calls such a tool, UC AI does not run it. The chat shows a card with the
