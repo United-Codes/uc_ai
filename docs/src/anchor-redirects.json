@@ -1,0 +1,172 @@
+{
+  "api/cheatsheet": {
+    "config-driven-calls-vs-globals": "per-call-configuration-and-package-globals"
+  },
+  "api/utils": {
+    "regeneration": "how-uc-ai-updates-the-model-list"
+  },
+  "guides/chat-client-tools": {
+    "what-you-must-check": "policy-and-handler-checks-in-your-application"
+  },
+  "guides/guardrails/budget": {
+    "how-it-works": "how-uc-ai-calculates-and-enforces-budgets"
+  },
+  "guides/guardrails": {
+    "the-two-features": "budgets-and-rate-limits",
+    "how-it-plugs-into-core": "how-guardrails-use-execution-hooks",
+    "recipe-public-visitors-a-little-logged-in-users-more": "set-limits-for-anonymous-and-signed-in-users",
+    "what-to-watch-out-for": "limits-of-per-session-controls"
+  },
+  "guides/tool-approval": {
+    "what-happens-in-a-turn": "tool-approval-flow-across-chat-turns",
+    "decide-and-continue": "approve-or-reject-a-tool-request",
+    "the-requests-that-wait": "pending-requests-in-the-plug-in-response",
+    "the-decision": "approval-decisions-from-the-plug-in",
+    "what-you-must-do": "application-checks-for-tool-approval"
+  },
+  "guides/tools": {
+    "what-you-must-know": "rules-for-reading-the-run-context",
+    "when-a-gate-hides-the-tool": "tool-visibility-when-a-condition-fails"
+  },
+  "guides/usage-log": {
+    "what-the-row-holds": "columns-in-the-usage-log"
+  },
+  "guides/use-cases": {
+    "how-it-works": "how-uc-ai-calls-models-from-oracle-database"
+  },
+  "": {
+    "perfect-for-oracle-developers": "uc-ai-in-plsql-and-oracle-apex"
+  },
+  "other/sample-apps": {
+    "practical-ai-in-plsql-made-easy": "uc-ai-webinar-sample-app"
+  },
+  "tutorial/add-a-widget-to-the-chat/03-ask-the-desk": {
+    "send-a-message-the-way-the-region-does": "send-an-apex-chat-message-from-plsql"
+  },
+  "tutorial/add-a-widget-to-the-chat/04-test-what-it-shows": {
+    "read-the-results": "read-the-invoice-access-test-results"
+  },
+  "tutorial/analyze-data-at-scale/01-twenty-six-tool-calls": {
+    "the-rule-the-analyst-has-to-apply": "temperature-limits-and-claim-rules",
+    "run-b-give-it-a-budget-of-40": "raise-the-tool-call-limit-to-40"
+  },
+  "tutorial/analyze-data-at-scale/03-read-the-program": {
+    "what-the-model-wrote": "generated-javascript-for-shipment-analysis",
+    "what-each-mistake-does": "results-of-the-javascript-sandbox-tests"
+  },
+  "tutorial/analyze-data-at-scale/04-the-catalog-is-the-api": {
+    "what-the-program-is-told-about-your-tools": "inspect-the-code-mode-tool-catalog",
+    "hide-the-two-big-tools-from-the-model": "restrict-the-bulk-data-tools-to-code-mode",
+    "ask-the-same-question-again": "compare-tool-calls-and-token-usage"
+  },
+  "tutorial/analyze-data-at-scale/05-what-a-program-cannot-do": {
+    "check-1-a-program-cannot-call-it": "test-access-to-a-direct-only-tool",
+    "check-4-a-veto-cannot-be-caught": "test-whether-a-hook-veto-stops-the-run",
+    "check-5-the-call-budget": "test-the-tool-call-limit-for-a-program"
+  },
+  "tutorial/analyze-data-at-scale/06-ship-it-and-measure": {
+    "move-the-flag-onto-the-prompt-profile": "enable-code-mode-in-the-prompt-profile",
+    "the-program-is-in-the-message-log": "read-the-generated-program-in-the-message-log",
+    "who-filed-the-claim": "claim-attribution-in-the-sample-handler"
+  },
+  "tutorial/answer-from-documents/02-search-by-meaning": {
+    "when-the-handbook-grows": "vector-indexes-for-larger-document-collections"
+  },
+  "tutorial/build-an-agent/03-tools-that-read": {
+    "give-the-tools-to-the-agent": "select-the-agent-tools-by-tag"
+  },
+  "tutorial/extract-structured-data/01-the-pdf-in-the-inbox": {
+    "generate_text-has-no-file-parameter": "create-a-user-message-with-the-pdf-attachment"
+  },
+  "tutorial/extract-structured-data/02-a-schema-it-must-fill": {
+    "read-final_message-as-text-then-parse-it-yourself": "parse-json-from-final_message",
+    "your-schema-is-not-what-the-provider-gets": "provider-changes-to-the-json-schema"
+  },
+  "tutorial/extract-structured-data/03-do-not-trust-the-answer": {
+    "when-the-document-is-not-an-invoice-at-all": "detect-delivery-notes-in-the-invoice-inbox",
+    "check-that-the-invoice-adds-up": "compare-line-amounts-with-invoice-totals",
+    "the-date-08112026-means-two-different-days": "send-ambiguous-invoice-dates-for-review",
+    "what-the-five-checks-say-about-each-document": "invoice-check-results-by-document"
+  },
+  "tutorial/extract-structured-data/04-into-your-tables": {
+    "walk-the-json-into-rows": "map-json-fields-to-invoice-rows",
+    "read-money-as-a-number-not-as-text": "read-currency-amounts-as-json-numbers",
+    "what-is-left-for-a-person": "find-invoices-that-need-manual-review"
+  },
+  "tutorial/extract-structured-data/05-make-it-an-agent": {
+    "step-1-the-prompt-becomes-a-row": "store-the-extraction-prompt-in-a-profile",
+    "step-2-the-agent-that-records-every-run": "create-an-invoice-extraction-agent",
+    "step-3-run-it": "run-the-agent-with-one-pdf-invoice"
+  },
+  "tutorial/give-an-agent-a-memory/01-the-next-shift": {
+    "what-the-call-changed": "changes-that-enable-the-memory-tool",
+    "the-same-two-conversations": "start-two-new-conversations-with-memory-enabled",
+    "what-the-desk-wrote": "read-the-note-that-the-agent-stored"
+  },
+  "tutorial/give-an-agent-a-memory/02-one-store-or-many": {
+    "what-the-compressor-conversation-read": "read-the-shared-store-trace-for-the-compressor",
+    "the-proof-that-needs-no-model": "read-the-pump-note-from-the-shared-store",
+    "what-the-re-scope-did-not-do": "files-in-the-old-shared-memory-store",
+    "the-same-two-conversations-on-two-stores": "run-both-conversations-with-separate-memory-stores",
+    "prove-the-separation": "test-access-to-a-file-in-another-memory-store"
+  },
+  "tutorial/give-an-agent-a-memory/03-decide-what-it-writes": {
+    "the-instructions-the-desk-is-working-from": "read-the-memory-protocol",
+    "a-reference-note-the-planner-writes": "add-a-reference-note-with-put_file",
+    "what-the-store-holds-now": "list-the-files-after-the-run"
+  },
+  "tutorial/give-an-agent-a-memory/04-a-note-gone-stale": {
+    "rank-your-tables-above-the-memory": "give-current-work-orders-priority-over-memory",
+    "ask-again": "ask-the-same-question-after-the-prompt-change",
+    "the-check-that-does-not-depend-on-the-wording": "read-the-updated-memory-file",
+    "housekeeping-and-what-it-cannot-do": "how-file-expiration-works",
+    "the-closing-run-and-its-trace": "tool-calls-in-the-final-maintenance-run"
+  },
+  "tutorial": {
+    "answer-from-your-documents": "answer-questions-from-documents-with-oracle-vector-search",
+    "put-an-agent-in-apex": "add-an-agent-chat-interface-to-oracle-apex",
+    "add-your-own-widget-to-the-chat": "add-a-custom-widget-to-apex-chat",
+    "analyze-data-at-scale": "analyze-data-with-code-mode"
+  },
+  "tutorial/publish-an-agent-over-a2a/04-prepare-the-endpoint-for-partners": {
+    "limit-what-a-hostile-key-can-do": "partner-api-key-exposure-and-access-limits"
+  },
+  "tutorial/put-an-agent-in-apex/03-see-what-it-did": {
+    "who-ran-it-and-what-it-cost": "user-attribution-and-token-usage"
+  },
+  "tutorial/put-an-agent-in-apex/04-private-conversations": {
+    "what-the-plug-in-does": "how-apex-chat-enforces-conversation-ownership"
+  },
+  "tutorial/put-an-agent-in-apex/05-page-changes-record": {
+    "the-three-values-and-when-to-use-each": "run-context-drift-values"
+  },
+  "tutorial/secure-an-agent/01-the-attack-surface": {
+    "the-email": "untrusted-instructions-in-the-supplier-email"
+  },
+  "tutorial/secure-an-agent/02-least-privilege": {
+    "the-read-tools-that-came-back-with-no-arguments": "read-tools-that-use-the-run-context",
+    "two-desks-one-reads-one-acts": "separate-email-triage-from-invoice-approval"
+  },
+  "tutorial/secure-an-agent/03-bound-write": {
+    "where-each-value-comes-from-instead": "sources-of-invoice-approval-inputs"
+  },
+  "tutorial/secure-an-agent/04-untrusted-text": {
+    "a-reader-with-no-write-tool": "configure-a-read-only-agent-for-email-triage",
+    "untrusted-is-about-the-writer-not-the-table": "untrusted-text-in-vendor-records"
+  },
+  "tutorial/secure-an-agent/05-confused-deputy": {
+    "a-read-tool-and-a-send-tool-are-safe-apart": "disclosure-risk-when-one-agent-reads-private-data-and-sends-replies",
+    "the-pair-arrives-as-one-extra-tag-on-a-profile": "how-a-profile-tag-grants-both-tools",
+    "close-the-channel-in-three-places": "restrict-outbound-replies-to-approved-content",
+    "one-email-in-memory-becomes-a-standing-policy": "how-untrusted-instructions-persist-in-agent-memory"
+  },
+  "tutorial/secure-an-agent/07-review": {
+    "1-what-each-agent-can-do": "list-the-tools-available-to-each-agent",
+    "there-is-no-column-that-says-whether-a-tool-writes": "how-to-identify-tools-that-write-data",
+    "and-an-agent-with-no-tag-at-all": "find-agent-profiles-without-tool-tags",
+    "2-who-can-change-what-a-tool-does": "inspect-registered-handlers-and-tool-registry-privileges",
+    "3-what-the-desk-already-tried": "query-refused-invoice-approvals",
+    "4-where-the-untrusted-text-is": "identify-untrusted-text-for-manual-review",
+    "switch-it-off": "disable-agent-runs"
+  }
+}

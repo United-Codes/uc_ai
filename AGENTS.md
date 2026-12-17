@@ -174,6 +174,9 @@ only mechanics there.
 `starlightLinksValidator` fails the build on anchors that other pages link to, and a
 guide heading can carry a lot of them — `guides/tools/#the-run-context` is linked from
 13 pages. `docs-voice` has the grep and the numbers.
+When you rename a published heading, add the old and the new anchor to
+`docs/src/anchor-redirects.json` (key: the page id). A script on that page then sends old
+external links to the new heading. The server cannot do this, because it never gets the part after `#`.
 
 ## Key Reference Files
 
